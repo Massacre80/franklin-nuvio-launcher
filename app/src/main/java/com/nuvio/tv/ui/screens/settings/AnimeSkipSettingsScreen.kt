@@ -42,9 +42,9 @@ import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.tv.material3.Border
-import androidx.tv.material3.Button
+import com.nuvio.tv.ui.input.Button
 import androidx.tv.material3.ButtonDefaults
-import androidx.tv.material3.Card
+import com.nuvio.tv.ui.input.Card
 import androidx.tv.material3.CardDefaults
 import androidx.tv.material3.ExperimentalTvMaterial3Api
 import androidx.tv.material3.MaterialTheme
@@ -61,7 +61,7 @@ fun AnimeSkipSettingsContent(
     val enabled by viewModel.enabled.collectAsStateWithLifecycle()
     var showDialog by remember { mutableStateOf(false) }
 
-    Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+    Column(verticalArrangement = Arrangement.spacedBy(com.jio.franklin.ui.theme.FranklinLayout.SectionGap)) {
         SettingsDetailHeader(
             title = stringResource(R.string.animeskip_title),
             subtitle = stringResource(R.string.animeskip_subtitle)
@@ -75,8 +75,8 @@ fun AnimeSkipSettingsContent(
             LazyColumn(
                 state = animeSkipListState,
                 modifier = Modifier.fillMaxSize(),
-                contentPadding = PaddingValues(bottom = NuvioTheme.spacing.sm),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
+                contentPadding = PaddingValues(bottom = SettingsListBottomPadding),
+                verticalArrangement = Arrangement.spacedBy(2.dp) // one connected group, like every settings group
             ) {
                 item(key = "animeskip_enabled") {
                     SettingsToggleRow(

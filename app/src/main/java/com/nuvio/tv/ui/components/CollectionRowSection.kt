@@ -6,6 +6,7 @@
 
 package com.nuvio.tv.ui.components
 
+import com.jio.franklin.ui.components.tvPointerClick
 import com.nuvio.tv.ui.theme.NuvioTheme
 import com.nuvio.tv.ui.util.contentTextDirection
 
@@ -287,7 +288,8 @@ private fun FolderCard(
             .onFocusChanged {
                 isFocused = it.isFocused
                 if (it.isFocused) onFocused()
-            },
+            }
+            .tvPointerClick(shape = shape, onLongClick = onLongClick, onClick = onClick),
         shape = CardDefaults.shape(shape = shape),
         colors = CardDefaults.colors(
             containerColor = NuvioTheme.colors.BackgroundCard,

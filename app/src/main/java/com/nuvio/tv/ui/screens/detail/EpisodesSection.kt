@@ -1,5 +1,10 @@
 package com.nuvio.tv.ui.screens.detail
 
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.foundation.shape.CircleShape
+import com.jio.franklin.ui.theme.FranklinTheme
+import com.jio.franklin.ui.theme.InterFontFamily
+import com.jio.franklin.ui.theme.JetBrainsMonoFontFamily
 import com.nuvio.tv.core.util.formatRuntimeMinutes
 import com.nuvio.tv.ui.util.RtlKeyUtils
 import com.nuvio.tv.ui.util.isRtlLayout
@@ -87,9 +92,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.nuvio.tv.core.util.parseEpisodeReleaseLocalDate
 import androidx.tv.material3.Border
-import androidx.tv.material3.Button
+import com.nuvio.tv.ui.input.Button
 import androidx.tv.material3.ButtonDefaults
-import androidx.tv.material3.Card
+import com.nuvio.tv.ui.input.Card
 import androidx.tv.material3.CardDefaults
 import androidx.tv.material3.ExperimentalTvMaterial3Api
 import androidx.tv.material3.Icon
@@ -228,7 +233,7 @@ fun SeasonTabs(
     }
 
     val defaultBringIntoViewSpec = LocalBringIntoViewSpec.current
-    val rowStartPaddingPx = with(LocalDensity.current) { NuvioTheme.spacing.xxxl.toPx() }
+    val rowStartPaddingPx = with(LocalDensity.current) { com.jio.franklin.ui.theme.FranklinLayout.ScreenMarginHorizontal.toPx() }
     val seasonBringIntoViewSpec = remember(defaultBringIntoViewSpec, rowStartPaddingPx, isRtl) {
         @Suppress("DEPRECATION", "OVERRIDE_DEPRECATION")
         object : BringIntoViewSpec {
@@ -274,7 +279,7 @@ fun SeasonTabs(
                 }
                 .focusGroup(),
             state = lazyListState,
-            contentPadding = PaddingValues(horizontal = NuvioTheme.spacing.xxxl, vertical = NuvioTheme.spacing.xl),
+            contentPadding = PaddingValues(horizontal = com.jio.franklin.ui.theme.FranklinLayout.ScreenMarginHorizontal, vertical = NuvioTheme.spacing.xl),
             horizontalArrangement = Arrangement.spacedBy(if (posterStyle != null) NuvioTheme.spacing.lg else NuvioTheme.spacing.md)
         ) {
             items(sortedSeasons, key = { it }) { season ->
@@ -543,6 +548,8 @@ fun EpisodesRow(
     scrollToEpisodeId: String? = null,
     onScrollToEpisodeHandled: () -> Unit = {},
     anchorEpisodeId: String? = null,
+    /** The episode Play would start: its card carries Paper's "Up next" pill. */
+    upNextEpisodeId: String? = null,
     windowResetKey: String? = null,
     ratingMedia: (Video) -> TrackingMediaReference? = { null },
     /**
@@ -731,7 +738,8 @@ fun EpisodesRow(
                 focusRequester = episodeFocusRequester,
                 isFocusEnabled = restoreEpisodeId.isNullOrBlank() || isRestoreTarget,
                 onFocused = episodeOnFocused,
-                onFocusRestored = episodeOnFocusRestored
+                onFocusRestored = episodeOnFocusRestored,
+                isUpNext = episode.id == upNextEpisodeId
             )
         }
     }
@@ -850,7 +858,8 @@ private fun EpisodeCard(
     focusRequester: FocusRequester,
     isFocusEnabled: Boolean = true,
     onFocused: (() -> Unit)? = null,
-    onFocusRestored: (() -> Unit)? = null
+    onFocusRestored: (() -> Unit)? = null,
+    isUpNext: Boolean = false
 ) {
     val context = LocalContext.current
     val density = LocalDensity.current
@@ -1021,6 +1030,7 @@ private fun EpisodeCard(
     val focusRingBorder = NuvioTheme.focusRing.border(NuvioTheme.spacing.xxs)
 
     LightweightCard(
+        onLongClick = onLongPress,
         onClick = {
             if (longPressTriggered) {
                 longPressTriggered = false
@@ -1141,7 +1151,50 @@ private fun EpisodeCard(
                 fallback = bgPainter
             )
 
-            Column(
+            if (cardMetrics.paperCompact) {
+                Row(
+                    modifier = Modifier
+                        .align(Alignment.BottomStart)
+                        .fillMaxWidth()
+                        .padding(
+                            start = cardMetrics.contentPadding,
+                            end = cardMetrics.contentPadding,
+                            bottom = cardMetrics.contentBottomPadding + if (showProgress) 4.dp else 0.dp
+                        ),
+                    verticalAlignment = Alignment.Bottom,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    FocusMarqueeText(
+                        text = episode.title.localizeEpisodeTitle(context),
+                        focused = isFocused && !suppressMarquee,
+                        style = PaperEpisodeTitleStyle,
+                        color = FranklinTheme.colors.onSurface,
+                        modifier = Modifier.weight(1f)
+                    )
+                    val code = remember(episode.episode, runtimeLabel) {
+                        listOfNotNull(episode.episode?.let { "E$it" }, runtimeLabel).joinToString(" \u00B7 ")
+                    }
+                    if (code.isNotEmpty()) {
+                        Text(text = code, style = PaperEpisodeCodeStyle, color = FranklinTheme.colors.onSurfaceVariant, maxLines = 1)
+                    }
+                }
+                if (isUpNext && !showCompletedBadge) {
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.TopStart)
+                            .padding(10.dp)
+                            .background(FranklinTheme.colors.primary, CircleShape)
+                            .padding(horizontal = 8.dp, vertical = 3.dp)
+                    ) {
+                        Text(
+                            text = stringResource(R.string.player_ui_up_next),
+                            style = PaperEpisodePillStyle,
+                            color = FranklinTheme.colors.onPrimary,
+                            maxLines = 1
+                        )
+                    }
+                }
+            } else Column(
                 modifier = Modifier
                     .align(Alignment.BottomStart)
                     .fillMaxWidth()
@@ -1419,7 +1472,9 @@ private data class EpisodeCardMetrics(
     val statusBadgeSize: Dp,
     val statusIconSize: Dp,
     val statusRewatchIconSize: Dp,
-    val statusBadgeInset: Dp
+    val statusBadgeInset: Dp,
+    /** Paper 11's 214x122 card: title and "E1 · 59m" only, on one line. */
+    val paperCompact: Boolean = false
 )
 
 @Composable
@@ -1480,15 +1535,16 @@ private fun rememberEpisodeCardMetrics(posterCardCornerRadiusDp: Int = 12): Epis
                 statusBadgeInset = 14.dp
             )
 
+            // The box (960dp wide): Paper 11's episode card, 214x122, radius 14, 13dp apart.
             screenWidthDp >= 760 -> EpisodeCardMetrics(
-                rowHorizontalPadding = NuvioTheme.spacing.xxxl,
+                rowHorizontalPadding = com.jio.franklin.ui.theme.FranklinLayout.ScreenMarginHorizontal,
                 rowVerticalPadding = NuvioTheme.spacing.lg,
-                itemSpacing = NuvioTheme.spacing.lg,
-                cardWidth = 320.dp,
-                cardHeight = 207.dp,
-                cornerRadius = userCornerRadius,
-                contentPadding = NuvioTheme.spacing.lg,
-                contentBottomPadding = 20.dp,
+                itemSpacing = 13.dp,
+                cardWidth = 214.dp,
+                cardHeight = 122.dp,
+                cornerRadius = 14.dp,
+                contentPadding = 12.dp,
+                contentBottomPadding = 10.dp,
                 episodeBadgeHorizontalPadding = NuvioTheme.spacing.sm,
                 episodeBadgeVerticalPadding = NuvioTheme.spacing.xs,
                 episodeBadgeCornerRadius = 6.dp,
@@ -1503,7 +1559,8 @@ private fun rememberEpisodeCardMetrics(posterCardCornerRadiusDp: Int = 12): Epis
                 statusBadgeSize = NuvioTheme.spacing.xl,
                 statusIconSize = 17.dp,
                 statusRewatchIconSize = 19.dp,
-                statusBadgeInset = NuvioTheme.spacing.md
+                statusBadgeInset = 10.dp,
+                paperCompact = true
             )
 
             else -> EpisodeCardMetrics(
@@ -1558,3 +1615,7 @@ private fun isSelectKey(keyCode: Int): Boolean {
 private fun episodePendingKey(video: Video): String {
     return "${video.id}:${video.season ?: -1}:${video.episode ?: -1}"
 }
+
+private val PaperEpisodeTitleStyle = TextStyle(fontFamily = InterFontFamily, fontWeight = FontWeight.Medium, fontSize = 13.sp, lineHeight = 16.sp)
+private val PaperEpisodeCodeStyle = TextStyle(fontFamily = JetBrainsMonoFontFamily, fontSize = 10.sp, lineHeight = 14.sp)
+private val PaperEpisodePillStyle = TextStyle(fontFamily = InterFontFamily, fontWeight = FontWeight.SemiBold, fontSize = 10.sp, lineHeight = 12.sp)

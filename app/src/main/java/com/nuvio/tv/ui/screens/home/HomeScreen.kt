@@ -1,5 +1,7 @@
 package com.nuvio.tv.ui.screens.home
 
+import com.jio.franklin.ui.components.tvPointerClick
+import com.jio.franklin.ui.theme.FranklinTheme
 import com.nuvio.tv.ui.theme.NuvioTheme
 
 import androidx.activity.compose.ReportDrawnWhen
@@ -11,7 +13,6 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.slideInVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -19,7 +20,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.onFocusChanged
-import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.unit.sp
 import androidx.compose.foundation.lazy.items
 import androidx.compose.runtime.Composable
@@ -363,7 +363,8 @@ fun HomeScreen(
                         onNavigateToDetail = onNavigateToDetailStable,
                         onContinueWatchingClick = onContinueWatchingClickStable,
                         onLaunchWatchNext = { watchNextViewModel.launch(it) },
-                        onRetryCatalogs = { viewModel.onEvent(HomeEvent.OnRetry) }
+                        onRetryCatalogs = { viewModel.onEvent(HomeEvent.OnRetry) },
+                        onNavigateToFolderDetail = onNavigateToFolderDetailStable
                     )
                 }
             }
@@ -443,7 +444,8 @@ fun HomeScreen(
                                     onNavigateToDetail = onNavigateToDetailStable,
                                     onContinueWatchingClick = onContinueWatchingClickStable,
                                     onLaunchWatchNext = { watchNextViewModel.launch(it) },
-                                    onRetryCatalogs = { viewModel.onEvent(HomeEvent.OnRetry) }
+                                    onRetryCatalogs = { viewModel.onEvent(HomeEvent.OnRetry) },
+                                    onNavigateToFolderDetail = onNavigateToFolderDetailStable
                                 )
                             }
                         }
@@ -879,7 +881,7 @@ private fun FranklinFreshHomeDashboard(
     androidx.compose.foundation.lazy.LazyColumn(
         modifier = Modifier
             .fillMaxSize()
-            .background(com.nuvio.tv.ui.theme.NuvioPrimitives.graphiteSurface),
+            .background(FranklinTheme.colors.surface),
         contentPadding = androidx.compose.foundation.layout.PaddingValues(top = 74.dp, bottom = 36.dp),
         verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(22.dp)
     ) {
@@ -893,9 +895,9 @@ private fun FranklinFreshHomeDashboard(
                     .background(
                         androidx.compose.ui.graphics.Brush.horizontalGradient(
                             colors = listOf(
-                                com.nuvio.tv.ui.theme.NuvioPrimitives.graphiteContainer,
-                                com.nuvio.tv.ui.theme.NuvioPrimitives.graphiteContainerLow,
-                                com.nuvio.tv.ui.theme.NuvioPrimitives.graphiteSurface
+                                FranklinTheme.colors.surfaceContainer,
+                                FranklinTheme.colors.surfaceContainerLow,
+                                FranklinTheme.colors.surface
                             )
                         )
                     )
@@ -910,32 +912,19 @@ private fun FranklinFreshHomeDashboard(
                 androidx.compose.foundation.layout.Column(
                     verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(12.dp)
                 ) {
-                    Box(
-                        modifier = Modifier
-                            .clip(androidx.compose.foundation.shape.CircleShape)
-                            .background(com.nuvio.tv.ui.theme.NuvioPrimitives.graphiteContainerHigh)
-                            .padding(horizontal = 10.dp, vertical = 4.dp)
-                    ) {
-                        Text(
-                            text = "JIO JHSD200 · AOSP 17 TV",
-                            fontFamily = com.nuvio.tv.ui.theme.JetBrainsMonoFamily,
-                            fontSize = 10.sp,
-                            letterSpacing = 0.8.sp,
-                            color = com.nuvio.tv.ui.theme.NuvioPrimitives.graphitePrimary
-                        )
-                    }
+                    // (A brand and device chip used to sit here: the launcher shows no brand.)
                     Text(
                         text = "Your TV, unified.",
                         fontFamily = com.nuvio.tv.ui.theme.InterFamily,
                         fontSize = 28.sp,
                         fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold,
-                        color = com.nuvio.tv.ui.theme.NuvioPrimitives.graphitePrimary
+                        color = FranklinTheme.colors.primary
                     )
                     Text(
                         text = statusNote ?: "Launch your streaming apps below, watch Live TV, or add Stremio addons in Settings for movies & shows.",
                         fontFamily = com.nuvio.tv.ui.theme.InterFamily,
                         fontSize = 13.sp,
-                        color = com.nuvio.tv.ui.theme.NuvioPrimitives.graphiteVariant
+                        color = FranklinTheme.colors.onSurfaceVariant
                     )
                     androidx.compose.foundation.layout.Row(
                         horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(8.dp),
@@ -991,31 +980,29 @@ private fun FranklinHeroActionButton(
 ) {
     var focused by remember { mutableStateOf(false) }
     val bg = when {
-        focused -> com.nuvio.tv.ui.theme.NuvioPrimitives.graphitePrimary
-        emphasized -> com.nuvio.tv.ui.theme.NuvioPrimitives.graphiteContainerHighest
-        else -> com.nuvio.tv.ui.theme.NuvioPrimitives.graphiteContainerHigh
+        focused -> FranklinTheme.colors.primary
+        emphasized -> FranklinTheme.colors.surfaceContainerHighest
+        else -> FranklinTheme.colors.surfaceContainerHigh
     }
     val fg = if (focused) {
-        com.nuvio.tv.ui.theme.NuvioPrimitives.graphiteOnPrimary
+        FranklinTheme.colors.onPrimary
     } else {
-        com.nuvio.tv.ui.theme.NuvioPrimitives.graphitePrimary
+        FranklinTheme.colors.primary
     }
     androidx.tv.material3.Surface(
         onClick = onClick,
         modifier = Modifier
             .height(36.dp)
             .onFocusChanged { focused = it.isFocused }
-            .pointerInput(onClick) {
-                detectTapGestures(onTap = { onClick() })
-            },
+            .tvPointerClick(shape = androidx.compose.foundation.shape.CircleShape, onClick = onClick),
         shape = androidx.tv.material3.ClickableSurfaceDefaults.shape(
             shape = androidx.compose.foundation.shape.CircleShape
         ),
         colors = androidx.tv.material3.ClickableSurfaceDefaults.colors(
             containerColor = bg,
-            focusedContainerColor = com.nuvio.tv.ui.theme.NuvioPrimitives.graphitePrimary,
+            focusedContainerColor = FranklinTheme.colors.primary,
             contentColor = fg,
-            focusedContentColor = com.nuvio.tv.ui.theme.NuvioPrimitives.graphiteOnPrimary
+            focusedContentColor = FranklinTheme.colors.onPrimary
         ),
         scale = androidx.tv.material3.ClickableSurfaceDefaults.scale(focusedScale = 1.0f)
     ) {

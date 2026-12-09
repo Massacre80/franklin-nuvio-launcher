@@ -5,7 +5,6 @@ package com.nuvio.tv.ui.screens.player
 import com.nuvio.tv.ui.util.isRtlLayout
 import com.nuvio.tv.ui.theme.NuvioTheme
 
-import android.util.Log
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutLinearInEasing
 import androidx.compose.animation.core.tween
@@ -69,16 +68,37 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.res.stringResource
 import kotlin.math.roundToInt
-import androidx.tv.material3.Card
+import com.nuvio.tv.ui.input.Card
 import androidx.tv.material3.Border
 import androidx.tv.material3.CardDefaults
 import androidx.tv.material3.ExperimentalTvMaterial3Api
 import androidx.tv.material3.Icon
-import androidx.tv.material3.IconButton
+import com.nuvio.tv.ui.input.IconButton
 import androidx.tv.material3.IconButtonDefaults
 import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.Text
 import com.nuvio.tv.R
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsFocusedAsState
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.unit.em
+import androidx.compose.ui.unit.sp
+import androidx.tv.material3.ClickableSurfaceDefaults
+import androidx.tv.material3.Glow
+import com.nuvio.tv.ui.input.Surface
+import com.jio.franklin.ui.theme.FranklinTheme
+import com.jio.franklin.ui.theme.JetBrainsMonoFontFamily
 import com.nuvio.tv.data.local.SUBTITLE_LANGUAGE_FORCED
 import com.nuvio.tv.data.local.SubtitleStyleSettings
 import com.nuvio.tv.domain.model.Subtitle
@@ -89,10 +109,6 @@ import com.nuvio.tv.ui.screens.player.autosync.AutoSyncedChip
 
 private const val SubtitleOffLanguageKey = "__off__"
 private const val SubtitleUnknownLanguageKey = "__unknown__"
-private const val SubtitleFocusTag = "SubtitleFocus"
-
-private const val RailFadeDurationMs = 120
-
 @Composable
 internal fun SubtitleSelectionOverlay(
     visible: Boolean,
@@ -147,23 +163,6 @@ internal fun SubtitleSelectionOverlay(
             unknownLabel = unknownLabel
         )
     }
-    val sessionInitialLanguageKey = remember(visible, languageItems, sessionSelectedSubtitleLanguageKey) {
-        sessionSelectedSubtitleLanguageKey.takeIf { key -> languageItems.any { it.key == key } }
-            ?: languageItems.firstOrNull { it.key != SubtitleOffLanguageKey }?.key
-            ?: SubtitleOffLanguageKey
-    }
-    val sessionInitialSelectedOptionId = remember(
-        visible,
-        sessionInitialLanguageKey,
-        sessionSelectedSubtitleLanguageKey
-    ) {
-        val optionId = selectedSubtitleOptionId(
-            internalTracks = sessionInternalTracks,
-            selectedInternalIndex = sessionSelectedInternalIndex,
-            selectedAddonSubtitle = sessionSelectedAddonSubtitle
-        )
-        optionId.takeIf { sessionInitialLanguageKey == sessionSelectedSubtitleLanguageKey }
-    }
     fun buildSessionOptions(languageKey: String, activeSelectedOptionId: String?): List<SubtitleOptionRailItem> {
         return buildSubtitleOptionRailItems(
             selectedLanguageKey = languageKey,
@@ -177,229 +176,44 @@ internal fun SubtitleSelectionOverlay(
         )
     }
 
-    val sessionInitialSubtitleOptions = remember(
-        visible,
-        sessionInitialLanguageKey,
-        sessionInitialSelectedOptionId,
-        sessionInternalTracks,
-        sessionAddonSubtitles,
-        sessionInstalledSubtitleAddonOrder
-    ) {
-        buildSessionOptions(sessionInitialLanguageKey, sessionInitialSelectedOptionId)
-    }
-    val sessionInitialOptionTargetId = remember(visible) {
-        sessionInitialSelectedOptionId
-            ?.takeIf { id -> sessionInitialSubtitleOptions.any { it.id == id } }
-            ?: sessionInitialSubtitleOptions.firstOrNull()?.id
-    }
-    var selectedLanguageKey by remember(visible) {
-        mutableStateOf(sessionInitialLanguageKey)
-    }
-    var selectedOptionId by remember(visible) {
-        mutableStateOf(sessionInitialSelectedOptionId)
-    }
-    val subtitleOptions = remember(
-        selectedLanguageKey,
-        selectedOptionId,
-        sessionInternalTracks,
-        sessionAddonSubtitles,
-        sessionInstalledSubtitleAddonOrder
-    ) {
-        if (selectedLanguageKey == sessionInitialLanguageKey && selectedOptionId == sessionInitialSelectedOptionId) {
-            sessionInitialSubtitleOptions
-        } else {
-            buildSessionOptions(selectedLanguageKey, selectedOptionId)
+    // Paper 12 · 04: every track in one list (Off first, then each language in the rail order),
+    // a Delay stepper and a Style row that opens the style editor in the same sheet.
+    val trackRows = remember(visible, languageItems, sessionAddonSubtitles) {
+        languageItems.filter { it.key != SubtitleOffLanguageKey }.flatMap { language ->
+            buildSessionOptions(language.key, null).map { SubtitleSheetRow(it, language.label) }
         }
     }
-    var lastFocusedLanguageKey by remember(visible) {
-        mutableStateOf(sessionInitialLanguageKey.takeIf { key -> languageItems.any { it.key == key } })
+    val sessionSelectedOptionId = remember(visible) {
+        selectedSubtitleOptionId(sessionInternalTracks, sessionSelectedInternalIndex, sessionSelectedAddonSubtitle)
     }
-    var optionFocusMemory by remember(visible) {
-        mutableStateOf<Map<String, String>>(
-            sessionInitialOptionTargetId
-                ?.let { mapOf(sessionInitialLanguageKey to it) }
-                ?: emptyMap()
-        )
-    }
-    var optionEntryLanguageKey by remember(visible) { mutableStateOf(sessionInitialLanguageKey) }
-    var styleEntryOptionId by remember(visible) { mutableStateOf(sessionInitialOptionTargetId) }
-    var activeRail by remember(visible) { mutableStateOf<OverlayFocusRail?>(null) }
-    var activeOptionFocusId by remember(visible) { mutableStateOf<String?>(sessionInitialOptionTargetId) }
-    var activeStyleFocusKey by remember(visible) { mutableStateOf<String?>(null) }
-    var lastStyleFocusKey by remember(visible) { mutableStateOf(persistedStyleFocusKey) }
-    var revealStyleRail by remember(visible) {
-        mutableStateOf(sessionInitialSelectedOptionId != null)
-    }
-    var languageFocusToken by remember(visible) { mutableStateOf(0) }
-    var optionFocusToken by remember(visible) { mutableStateOf(0) }
-    var styleFocusToken by remember(visible) { mutableStateOf(0) }
-    var pendingLanguageFocusKey by remember(visible) { mutableStateOf<String?>(null) }
-    var pendingOptionFocusId by remember(visible) { mutableStateOf<String?>(null) }
-    var pendingOptionFocusLanguageKey by remember(visible) { mutableStateOf<String?>(null) }
-    var pendingStyleFocusKey by remember(visible) { mutableStateOf<String?>(null) }
-    val overlaySessionKey = remember(visible) { Any() }
-    val languageInitialVisibleIndex = remember(visible, languageItems, sessionInitialLanguageKey) {
-        preferredVisibleStartIndex(languageItems.indexOfFirst { it.key == sessionInitialLanguageKey })
-    }
-    val optionInitialVisibleIndex = remember(visible, sessionInitialSubtitleOptions, sessionInitialSelectedOptionId) {
-        preferredVisibleStartIndex(sessionInitialSubtitleOptions.indexOfFirst { it.id == sessionInitialSelectedOptionId })
-    }
-    val languageListState = remember(overlaySessionKey) {
-        LazyListState(firstVisibleItemIndex = languageInitialVisibleIndex)
-    }
-    val optionListState = remember(overlaySessionKey) {
-        LazyListState(firstVisibleItemIndex = optionInitialVisibleIndex)
-    }
-    val styleListState = remember(overlaySessionKey) {
-        LazyListState(firstVisibleItemIndex = 0)
-    }
-    val languageItemRequesters = rememberFocusRequesterMap(languageItems.map { it.key })
-    val optionItemRequesters = rememberFocusRequesterMap(subtitleOptions.map { it.id })
-    val styleRequesters = rememberStyleFocusRequesters()
-    val optionRailVisible = selectedLanguageKey != SubtitleOffLanguageKey
-    val styleRailVisible = optionRailVisible && (revealStyleRail || subtitleOptions.any { it.isSelected })
-    val languageTargetKey: String? = remember(languageItems, lastFocusedLanguageKey, selectedLanguageKey) {
-        lastFocusedLanguageKey?.takeIf { key -> languageItems.any { it.key == key } }
-            ?: selectedLanguageKey.takeIf { key -> languageItems.any { it.key == key } }
-            ?: languageItems.firstOrNull()?.key
-    }
-    val optionTargetId: String? = remember(subtitleOptions, optionFocusMemory, selectedLanguageKey, selectedOptionId) {
-        selectedOptionId?.takeIf { id -> subtitleOptions.any { it.id == id } }
-            ?: optionFocusMemory[selectedLanguageKey]?.takeIf { id -> subtitleOptions.any { it.id == id } }
-            ?: subtitleOptions.firstOrNull()?.id
-    }
-    val styleTargetKey = remember(lastStyleFocusKey) {
-        lastStyleFocusKey ?: StyleFocusKey.DelaySet
-    }
-    val isAssTrackActive = remember(
-        useLibass,
-        isUsingMpv,
-        subtitleOptions,
-        selectedOptionId,
-        sessionInternalTracks,
-        sessionSelectedInternalIndex,
-        sessionSelectedAddonSubtitle
-    ) {
+    var selectedOptionId by remember(visible) { mutableStateOf(sessionSelectedOptionId) }
+    var stylePageOpen by remember(visible) { mutableStateOf(false) }
+    val selectedOption = trackRows.firstOrNull { it.option.id == selectedOptionId }?.option
+    val isAssTrackActive = remember(useLibass, isUsingMpv, selectedOption, sessionInternalTracks, sessionSelectedInternalIndex, sessionSelectedAddonSubtitle) {
         if (!useLibass && !isUsingMpv) return@remember false
-        val selectedOption = subtitleOptions.firstOrNull { it.id == selectedOptionId }
-        val isAss = when (selectedOption?.kind) {
-            SubtitleOptionKind.INTERNAL, SubtitleOptionKind.ADDON -> selectedOption.formatBadge == "ASS"
-            null -> sessionSelectedAddonSubtitle?.subtitleFormatBadge()?.let { it == "ASS" }
-                ?: (sessionInternalTracks.getOrNull(sessionSelectedInternalIndex)?.subtitleFormatBadge() == "ASS")
-        }
+        val isAss = selectedOption?.formatBadge?.let { it == "ASS" }
+            ?: sessionSelectedAddonSubtitle?.subtitleFormatBadge()?.let { it == "ASS" }
+            ?: (sessionInternalTracks.getOrNull(sessionSelectedInternalIndex)?.subtitleFormatBadge() == "ASS")
         isAss && (isUsingMpv || useLibass)
     }
     val supportsAssStyleCustomization = isAssTrackActive && isUsingMpv
     val isStyleDisabledByLibass = isAssTrackActive && !(supportsAssStyleCustomization && subtitleStyle.customizeAss)
-
-    fun requestLanguageFocus(targetKey: String?) {
-        val resolvedKey = targetKey
-            ?.takeIf { key -> languageItems.any { it.key == key } }
-            ?: languageItems.firstOrNull()?.key
-            ?: return
-        pendingLanguageFocusKey = resolvedKey
-        languageFocusToken += 1
+    val styleRequesters = rememberStyleFocusRequesters()
+    val styleListState = remember(visible) { LazyListState(firstVisibleItemIndex = 0) }
+    val offFocusRequester = remember { FocusRequester() }
+    val rowRequesters = rememberFocusRequesterMap(trackRows.map { it.option.id })
+    val styleRowFocusRequester = remember { FocusRequester() }
+    // Off, the "Track" label and the rows: the list's index of the selected row.
+    val initialIndex = remember(visible, trackRows) {
+        trackRows.indexOfFirst { it.option.id == sessionSelectedOptionId }.let { if (it < 0) 0 else it + 2 }
     }
+    val listState = remember(visible) { LazyListState(firstVisibleItemIndex = (initialIndex - 2).coerceAtLeast(0)) }
+    val inFile = trackRows.count { it.option.kind == SubtitleOptionKind.INTERNAL || it.option.addonSubtitle?.isStreamProvided == true }
+    val fromAddons = trackRows.size - inFile
+    val colors = FranklinTheme.colors
 
-    fun requestOptionFocus(
-        targetId: String?,
-        languageKey: String = selectedLanguageKey,
-        reason: String
-    ) {
-        val resolvedId = targetId ?: subtitleOptions.firstOrNull()?.id
-            ?: return
-        if (pendingOptionFocusId == resolvedId && pendingOptionFocusLanguageKey == languageKey) {
-            Log.d(
-                SubtitleFocusTag,
-                "option_restore_skip reason=duplicate_pending source=$reason language=$languageKey id=$resolvedId"
-            )
-            return
-        }
-        if (
-            activeRail == OverlayFocusRail.OPTION &&
-            languageKey == selectedLanguageKey &&
-            activeOptionFocusId == resolvedId
-        ) {
-            Log.d(
-                SubtitleFocusTag,
-                "option_restore_skip reason=already_focused source=$reason language=$languageKey id=$resolvedId"
-            )
-            return
-        }
-        pendingOptionFocusId = resolvedId
-        pendingOptionFocusLanguageKey = languageKey
-        Log.d(
-            SubtitleFocusTag,
-            "option_restore_schedule source=$reason language=$languageKey id=$resolvedId"
-        )
-        optionFocusToken += 1
-    }
-
-    fun requestStyleFocus(targetKey: String?, reason: String) {
-        val requestedKey = targetKey ?: StyleFocusKey.DelaySet
-        val resolvedKey = when {
-            requestedKey == StyleFocusKey.CustomizeAss && !supportsAssStyleCustomization -> {
-                StyleFocusKey.FontSizeDecrease
-            }
-            isStyleDisabledByLibass && !requestedKey.isAssAlwaysEnabledFocusKey(supportsAssStyleCustomization) -> {
-                if (supportsAssStyleCustomization) StyleFocusKey.CustomizeAss else StyleFocusKey.FontSizeDecrease
-            }
-            requestedKey.startsWith("${StyleFocusKey.OutlineColorPrefix}:") && !subtitleStyle.outlineEnabled -> {
-                StyleFocusKey.OutlineToggle
-            }
-            requestedKey.isHdrBrightnessFocusKey() && !isEditingHdrStyle -> StyleFocusKey.OpacityDecrease
-            else -> requestedKey
-        }.takeIf { key -> styleRequesters.containsKey(key) } ?: StyleFocusKey.DelaySet
-        if (
-            pendingStyleFocusKey == resolvedKey &&
-            activeRail == OverlayFocusRail.STYLE &&
-            activeStyleFocusKey == resolvedKey
-        ) {
-            Log.d(
-                SubtitleFocusTag,
-                "style_focus_skip reason=already_focused source=$reason key=$resolvedKey"
-            )
-            return
-        }
-        pendingStyleFocusKey = resolvedKey
-        Log.d(
-            SubtitleFocusTag,
-            "style_focus_schedule source=$reason key=$resolvedKey"
-        )
-        styleFocusToken += 1
-    }
-
-    fun moveFocusToLanguageRail() {
-        requestLanguageFocus(optionEntryLanguageKey)
-    }
-
-    fun moveFocusToOptionRail() {
-        optionEntryLanguageKey = lastFocusedLanguageKey ?: selectedLanguageKey
-        requestOptionFocus(
-            targetId = optionTargetId,
-            languageKey = selectedLanguageKey,
-            reason = "language_to_option"
-        )
-    }
-
-    fun moveFocusBackToOptionRail() {
-        val targetId = styleEntryOptionId?.takeIf { id -> subtitleOptions.any { it.id == id } }
-            ?: optionTargetId
-        requestOptionFocus(
-            targetId = targetId,
-            languageKey = selectedLanguageKey,
-            reason = "style_to_option"
-        )
-    }
-
-    fun moveFocusToStyleRail() {
-        styleEntryOptionId = optionFocusMemory[selectedLanguageKey]?.takeIf { id ->
-            subtitleOptions.any { it.id == id }
-        } ?: selectedOptionId?.takeIf { id ->
-            subtitleOptions.any { it.id == id }
-        } ?: subtitleOptions.firstOrNull()?.id
-        revealStyleRail = true
-        requestStyleFocus(targetKey = styleTargetKey, reason = "option_to_style")
+    androidx.activity.compose.BackHandler(enabled = visible && stylePageOpen) {
+        stylePageOpen = false
     }
 
     PlayerOverlayScaffold(
@@ -407,418 +221,378 @@ internal fun SubtitleSelectionOverlay(
         onDismiss = onDismiss,
         modifier = modifier,
         captureKeys = false,
-        contentPadding = PaddingValues(start = 52.dp, end = 52.dp, top = 36.dp, bottom = 76.dp)
+        overlayTint = Color.Transparent
     ) {
-        LaunchedEffect(visible) {
+        LaunchedEffect(visible, stylePageOpen) {
             if (!visible) return@LaunchedEffect
-            if (sessionInitialLanguageKey != SubtitleOffLanguageKey && sessionInitialSelectedOptionId != null) {
-                Log.d(
-                    SubtitleFocusTag,
-                    "overlay_open focus=option selectedLanguage=$sessionInitialLanguageKey selectedOption=$sessionInitialSelectedOptionId showStyle=true"
+            val target = if (stylePageOpen) {
+                styleRequesters[StyleFocusKey.FontSizeDecrease]
+            } else {
+                trackRows.firstOrNull { it.option.id == selectedOptionId }?.let { rowRequesters[it.option.id] }
+                    ?: offFocusRequester
+            }
+            repeat(6) { attempt ->
+                if (target?.requestFocusAfterFrames(frames = if (attempt == 0) 2 else 1) == true) return@LaunchedEffect
+            }
+        }
+        // Paper's right-side scrim: #121316 70% at the edge, gone by 70% across.
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .drawWithCache {
+                    val brush = Brush.horizontalGradient(
+                        0f to PlayerScrimBase.copy(alpha = 0f),
+                        0.30f to PlayerScrimBase.copy(alpha = 0f),
+                        0.55f to PlayerScrimBase.copy(alpha = 0x66 / 255f),
+                        1f to PlayerScrimBase.copy(alpha = 0xB3 / 255f)
+                    )
+                    onDrawBehind { drawRect(brush) }
+                }
+        )
+        Column(
+            modifier = Modifier
+                .align(Alignment.TopEnd)
+                .padding(16.dp)
+                .width(380.dp)
+                .fillMaxHeight()
+                .clip(RoundedCornerShape(36.dp))
+                .background(colors.surfaceContainer)
+                .border(1.dp, colors.outline, RoundedCornerShape(36.dp))
+                .padding(16.dp)
+                .focusGroup(),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
+            Column(
+                modifier = Modifier.padding(start = 6.dp, end = 2.dp, top = 2.dp),
+                verticalArrangement = Arrangement.spacedBy(2.dp)
+            ) {
+                Text(
+                    text = if (stylePageOpen) stringResource(R.string.subtitle_style_title) else stringResource(R.string.subtitle_dialog_title),
+                    style = PlayerType.title.copy(fontSize = 18.sp, lineHeight = 22.sp),
+                    color = colors.onSurface
                 )
-                requestOptionFocus(
-                    targetId = sessionInitialSelectedOptionId,
-                    languageKey = sessionInitialLanguageKey,
-                    reason = "overlay_open"
+                Text(
+                    text = if (stylePageOpen) {
+                        AnnotatedString(subtitleStyleSummary(subtitleStyle))
+                    } else {
+                        val tail = stringResource(R.string.player_ui_sub_tracks_tail, inFile, fromAddons)
+                        val tracks = stringResource(R.string.player_ui_sub_tracks)
+                        buildAnnotatedString {
+                            withStyle(SpanStyle(fontFamily = JetBrainsMonoFontFamily, fontSize = 10.sp)) { append(trackRows.size.toString()) }
+                            append(' ')
+                            append(tracks)
+                            if (trackRows.isNotEmpty()) append(tail)
+                        }
+                    },
+                    style = PlayerType.body(11.sp, lineHeight = 14.sp),
+                    color = colors.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            if (stylePageOpen) {
+                SubtitleStyleRail(
+                    subtitleStyle = subtitleStyle,
+                    isEditingHdrStyle = isEditingHdrStyle,
+                    subtitleDelayMs = subtitleDelayMs,
+                    listState = styleListState,
+                    onMoveLeft = { stylePageOpen = false },
+                    focusRequesters = styleRequesters,
+                    onStyleFocused = { persistedStyleFocusKey = it },
+                    onEvent = onEvent,
+                    isStyleDisabledByLibass = isStyleDisabledByLibass,
+                    supportsAssStyleCustomization = supportsAssStyleCustomization
                 )
             } else {
-                Log.d(
-                    SubtitleFocusTag,
-                    "overlay_open focus=language selectedLanguage=$sessionInitialLanguageKey showOption=${sessionInitialLanguageKey != SubtitleOffLanguageKey} showStyle=${sessionInitialSelectedOptionId != null}"
-                )
-                requestLanguageFocus(sessionInitialLanguageKey)
-            }
-        }
-
-        LaunchedEffect(visible, sessionInitialLanguageKey, languageItems) {
-            if (!visible) return@LaunchedEffect
-            val targetIndex = languageItems.indexOfFirst { it.key == sessionInitialLanguageKey }
-            if (targetIndex >= 0) {
-                languageListState.scrollItemIntoView(targetIndex)
-            }
-        }
-
-        LaunchedEffect(visible, selectedOptionId) {
-            if (visible && selectedOptionId != null) {
-                revealStyleRail = true
-            }
-        }
-
-        LaunchedEffect(visible, styleRailVisible, styleFocusToken) {
-            if (!visible || !styleRailVisible || styleFocusToken <= 0) return@LaunchedEffect
-            val targetKey = pendingStyleFocusKey ?: return@LaunchedEffect
-            val requester = styleRequesters[targetKey] ?: run {
-                pendingStyleFocusKey = null
-                return@LaunchedEffect
-            }
-            val targetIndex = styleListIndexForFocusKey(
-                focusKey = targetKey,
-                hasHdrBrightnessItem = isEditingHdrStyle,
-                hasCustomizeAssItem = supportsAssStyleCustomization
-            )
-            repeat(8) { attempt ->
-                styleListState.scrollItemIntoView(targetIndex)
-                Log.d(
-                    SubtitleFocusTag,
-                    "style_focus_request attempt=$attempt key=$targetKey activeRail=$activeRail activeStyleKey=$activeStyleFocusKey"
-                )
-                requester.requestFocusAfterFrames(frames = if (attempt == 0) 2 else 1)
-                if (activeRail == OverlayFocusRail.STYLE && activeStyleFocusKey == targetKey) {
-                    Log.d(
-                        SubtitleFocusTag,
-                        "style_focus_complete attempt=$attempt key=$targetKey"
-                    )
-                    pendingStyleFocusKey = null
-                    return@LaunchedEffect
-                }
-            }
-            Log.d(
-                SubtitleFocusTag,
-                "style_focus_timeout key=$targetKey activeStyleKey=$activeStyleFocusKey"
-            )
-            pendingStyleFocusKey = null
-        }
-
-        Column(verticalArrangement = Arrangement.Bottom) {
-            Text(
-                text = stringResource(R.string.subtitle_dialog_title),
-                style = MaterialTheme.typography.headlineMedium,
-                color = Color.White,
-                modifier = Modifier.padding(bottom = NuvioTheme.spacing.md)
-            )
-
-            Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-                SubtitleLanguageRail(
-                    items = languageItems,
-                    selectedLanguageKey = selectedLanguageKey,
-                    listState = languageListState,
-                    itemFocusRequesters = languageItemRequesters,
-                    focusTargetKey = pendingLanguageFocusKey,
-                    focusToken = languageFocusToken,
-                    onFocusRequestConsumed = {
-                        pendingLanguageFocusKey = null
-                    },
-                    onMoveRight = if (optionRailVisible && subtitleOptions.isNotEmpty()) ::moveFocusToOptionRail else null,
-                    onLanguageSelected = { languageKey ->
-                        Log.d(
-                            SubtitleFocusTag,
-                            "language_select key=$languageKey previous=$selectedLanguageKey"
-                        )
-                        selectedLanguageKey = languageKey
-                        lastFocusedLanguageKey = languageKey
-                        optionEntryLanguageKey = languageKey
-                        activeRail = OverlayFocusRail.LANGUAGE
-                        if (languageKey == SubtitleOffLanguageKey) {
-                            selectedOptionId = null
-                            revealStyleRail = false
-                            onDisableSubtitles()
-                        } else {
-                            val nextOptions = buildSessionOptions(languageKey, selectedOptionId)
-                            val nextSelectedId = selectedOptionId?.takeIf { id ->
-                                nextOptions.any { it.id == id }
-                            }
-                            val nextTargetId = nextSelectedId
-                                ?: optionFocusMemory[languageKey]?.takeIf { id ->
-                                    nextOptions.any { it.id == id }
-                                }
-                                ?: nextOptions.firstOrNull()?.id
-                            if (nextTargetId != null) {
-                                optionFocusMemory = optionFocusMemory + (languageKey to nextTargetId)
-                            }
-                            revealStyleRail = nextSelectedId != null
-                            requestOptionFocus(
-                                targetId = nextTargetId,
-                                languageKey = languageKey,
-                                reason = "language_select"
-                            )
-                        }
-                    },
-                    onLanguageFocused = { key ->
-                        lastFocusedLanguageKey = key
-                        optionEntryLanguageKey = key
-                        activeRail = OverlayFocusRail.LANGUAGE
-                        activeStyleFocusKey = null
-                    }
-                )
-
-                RailFadeIn(visible = optionRailVisible) {
-                    SubtitleOptionsRail(
-                        selectedLanguageKey = selectedLanguageKey,
-                        options = subtitleOptions,
-                        hasAvailableLanguages = languageItems.size > 1,
-                        isLoadingAddons = sessionIsLoadingAddons,
-                        listState = optionListState,
-                        itemFocusRequesters = optionItemRequesters,
-                        focusTargetId = pendingOptionFocusId,
-                        focusLanguageKey = pendingOptionFocusLanguageKey,
-                        focusToken = optionFocusToken,
-                        onFocusRequestConsumed = {
-                            pendingOptionFocusId = null
-                            pendingOptionFocusLanguageKey = null
-                        },
-                        onOptionFocused = {
-                            optionFocusMemory = optionFocusMemory + (selectedLanguageKey to it)
-                            styleEntryOptionId = it
-                            activeOptionFocusId = it
-                            activeRail = OverlayFocusRail.OPTION
-                            activeStyleFocusKey = null
-                        },
-                        onMoveLeft = ::moveFocusToLanguageRail,
-                        onMoveRight = ::moveFocusToStyleRail,
-                        onInternalTrackSelected = { optionId, trackIndex ->
-                            selectedOptionId = optionId
-                            optionFocusMemory = optionFocusMemory + (selectedLanguageKey to optionId)
-                            styleEntryOptionId = optionId
-                            activeOptionFocusId = optionId
-                            activeRail = OverlayFocusRail.OPTION
-                            onInternalTrackSelected(trackIndex)
-                            revealStyleRail = true
-                        },
-                        onAddonSubtitleSelected = { optionId, subtitle ->
-                            selectedOptionId = optionId
-                            optionFocusMemory = optionFocusMemory + (selectedLanguageKey to optionId)
-                            styleEntryOptionId = optionId
-                            activeOptionFocusId = optionId
-                            activeRail = OverlayFocusRail.OPTION
-                            onAddonSubtitleSelected(subtitle)
-                            revealStyleRail = true
-                        },
-                        onOptionLongPressed = { optionId ->
-                            activeOptionFocusId = optionId
-                            activeRail = OverlayFocusRail.OPTION
-                            if (optionId == selectedOptionId) {
-                                selectedOptionId = null
-                                revealStyleRail = false
-                                onDisableSubtitles()
-                            }
-                        }
-                    )
-                }
-
-                RailFadeIn(visible = styleRailVisible) {
-                    SubtitleStyleRail(
-                        subtitleStyle = subtitleStyle,
-                        isEditingHdrStyle = isEditingHdrStyle,
-                        subtitleDelayMs = subtitleDelayMs,
-                        listState = styleListState,
-                        onMoveLeft = ::moveFocusBackToOptionRail,
-                        focusRequesters = styleRequesters,
-                        onStyleFocused = {
-                            activeRail = OverlayFocusRail.STYLE
-                            activeStyleFocusKey = it
-                            pendingStyleFocusKey = null
-                            lastStyleFocusKey = it
-                            persistedStyleFocusKey = it
-                        },
-                        onEvent = onEvent,
-                        isStyleDisabledByLibass = isStyleDisabledByLibass,
-                        supportsAssStyleCustomization = supportsAssStyleCustomization
-                    )
-                }
-            }
-        }
-
-        AutoSyncStatusIndicator(
-            subtitleUrl = selectedAddonSubtitle?.url,
-            modifier = Modifier
-                .align(Alignment.BottomStart)
-                .offset(y = 40.dp)
-        )
-    }
-}
-
-@Composable
-private fun RailFadeIn(
-    visible: Boolean,
-    content: @Composable () -> Unit
-) {
-    if (!visible) return
-
-    val alpha = remember { Animatable(0f) }
-
-    LaunchedEffect(Unit) {
-        alpha.snapTo(0f)
-        alpha.animateTo(
-            targetValue = 1f,
-            animationSpec = tween(
-                durationMillis = RailFadeDurationMs,
-                easing = FastOutLinearInEasing
-            )
-        )
-    }
-
-    Box(modifier = Modifier.graphicsLayer(alpha = alpha.value)) {
-        content()
-    }
-}
-
-@Composable
-private fun SubtitleLanguageRail(
-    items: List<SubtitleLanguageRailItem>,
-    selectedLanguageKey: String,
-    listState: LazyListState,
-    itemFocusRequesters: Map<String, FocusRequester>,
-    focusTargetKey: String?,
-    focusToken: Int,
-    onFocusRequestConsumed: () -> Unit,
-    onMoveRight: (() -> Unit)?,
-    onLanguageSelected: (String) -> Unit,
-    onLanguageFocused: (String) -> Unit
-) {
-    LaunchedEffect(focusToken) {
-        if (focusToken <= 0) return@LaunchedEffect
-        val targetKey = focusTargetKey ?: return@LaunchedEffect
-        val targetIndex = items.indexOfFirst { it.key == targetKey }
-            .takeIf { it >= 0 }
-            ?: run {
-                onFocusRequestConsumed()
-                return@LaunchedEffect
-            }
-        Log.d(
-            SubtitleFocusTag,
-            "language_restore_request key=$targetKey index=$targetIndex selected=$selectedLanguageKey firstVisible=${listState.firstVisibleItemIndex}"
-        )
-        listState.scrollItemIntoView(targetIndex)
-        itemFocusRequesters[targetKey]?.requestFocusAfterFrames()
-        Log.d(
-            SubtitleFocusTag,
-            "language_restore_complete key=$targetKey index=$targetIndex firstVisible=${listState.firstVisibleItemIndex}"
-        )
-        onFocusRequestConsumed()
-    }
-
-    RailColumn(width = 200.dp, title = stringResource(R.string.subtitle_tab_languages)) {
-        LazyColumn(
-            state = listState,
-            verticalArrangement = Arrangement.spacedBy(NuvioTheme.spacing.xs),
-            contentPadding = PaddingValues(top = NuvioTheme.spacing.sm, bottom = NuvioTheme.spacing.sm),
-            modifier = Modifier
-                .heightIn(max = 720.dp)
-        ) {
-            items(items = items, key = { item -> item.key }) { item ->
-                SubtitleLanguageCard(
-                    item = item,
-                    isSelected = item.key == selectedLanguageKey,
-                    onClick = { onLanguageSelected(item.key) },
-                    focusRequester = itemFocusRequesters[item.key],
-                    onMoveRight = onMoveRight,
-                    onFocused = { onLanguageFocused(item.key) }
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun SubtitleOptionsRail(
-    selectedLanguageKey: String,
-    options: List<SubtitleOptionRailItem>,
-    hasAvailableLanguages: Boolean,
-    isLoadingAddons: Boolean,
-    listState: LazyListState,
-    itemFocusRequesters: Map<String, FocusRequester>,
-    focusTargetId: String?,
-    focusLanguageKey: String?,
-    focusToken: Int,
-    onFocusRequestConsumed: () -> Unit,
-    onOptionFocused: (String) -> Unit,
-    onMoveLeft: () -> Unit,
-    onMoveRight: () -> Unit,
-    onInternalTrackSelected: (String, Int) -> Unit,
-    onAddonSubtitleSelected: (String, Subtitle) -> Unit,
-    onOptionLongPressed: (String) -> Unit
-) {
-    LaunchedEffect(focusToken) {
-        if (focusToken <= 0) return@LaunchedEffect
-        val requestLanguageKey = focusLanguageKey
-            ?: run {
-                onFocusRequestConsumed()
-                return@LaunchedEffect
-            }
-        if (requestLanguageKey != selectedLanguageKey) {
-            Log.d(
-                SubtitleFocusTag,
-                "option_restore_drop reason=language_mismatch requestLanguage=$requestLanguageKey selectedLanguage=$selectedLanguageKey target=$focusTargetId"
-            )
-            onFocusRequestConsumed()
-            return@LaunchedEffect
-        }
-        val targetId = focusTargetId
-            ?.takeIf { id -> options.any { it.id == id } }
-            ?: run {
-                onFocusRequestConsumed()
-                return@LaunchedEffect
-            }
-        val targetIndex = options.indexOfFirst { it.id == targetId }
-            .takeIf { it >= 0 }
-            ?: run {
-                onFocusRequestConsumed()
-                return@LaunchedEffect
-            }
-        Log.d(
-            SubtitleFocusTag,
-            "option_restore_request language=$selectedLanguageKey id=$targetId index=$targetIndex firstVisible=${listState.firstVisibleItemIndex}"
-        )
-        listState.scrollItemIntoView(targetIndex)
-        itemFocusRequesters[targetId]?.requestFocusAfterFrames()
-        Log.d(
-            SubtitleFocusTag,
-            "option_restore_complete language=$selectedLanguageKey id=$targetId index=$targetIndex firstVisible=${listState.firstVisibleItemIndex}"
-        )
-        onFocusRequestConsumed()
-    }
-
-    RailColumn(width = 300.dp, title = stringResource(R.string.subtitle_dialog_title)) {
-        when {
-            selectedLanguageKey == SubtitleOffLanguageKey && hasAvailableLanguages -> {
-                OverlayEmptyCard(text = stringResource(R.string.subtitle_none))
-            }
-
-            options.isEmpty() && isLoadingAddons -> {
-                OverlayLoadingCard()
-            }
-
-            options.isEmpty() -> {
-                OverlayEmptyCard(text = stringResource(R.string.subtitle_no_subtitles_found))
-            }
-
-            else -> {
                 LazyColumn(
                     state = listState,
-                    verticalArrangement = Arrangement.spacedBy(NuvioTheme.spacing.xs),
-                    contentPadding = PaddingValues(top = NuvioTheme.spacing.sm, bottom = NuvioTheme.spacing.sm),
-                    modifier = Modifier
-                        .heightIn(max = 720.dp)
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(2.dp)
                 ) {
-                    items(items = options, key = { option -> option.id }) { option ->
-                        SubtitleOptionCard(
-                            item = option,
-                            focusRequester = itemFocusRequesters[option.id],
-                            onMoveLeft = onMoveLeft,
-                            onMoveRight = onMoveRight,
-                            onFocused = { onOptionFocused(option.id) },
+                    item(key = "label_track") { SheetSectionLabel(stringResource(R.string.player_ui_sub_track)) }
+                    item(key = "off") {
+                        SheetRow(
+                            title = noneLabel,
+                            subtitle = null,
+                            position = if (trackRows.isEmpty()) SheetRowPosition.Single else SheetRowPosition.First,
+                            selected = selectedOptionId == null,
+                            minHeight = 44.dp,
+                            focusRequester = offFocusRequester,
                             onClick = {
+                                selectedOptionId = null
+                                onDisableSubtitles()
+                            }
+                        )
+                    }
+                    if (sessionIsLoadingAddons && trackRows.isEmpty()) {
+                        item(key = "loading") {
+                            Box(Modifier.fillMaxWidth().padding(vertical = 12.dp), contentAlignment = Alignment.Center) { LoadingIndicator() }
+                        }
+                    }
+                    itemsIndexed(trackRows, key = { _, row -> row.option.id }) { index, row ->
+                        val option = row.option
+                        val isSelected = option.id == selectedOptionId
+                        SheetRow(
+                            title = if (option.kind == SubtitleOptionKind.INTERNAL) option.title else row.languageLabel,
+                            subtitle = buildAnnotatedString {
+                                val parts = listOfNotNull(
+                                    option.sourceLabel.takeIf { it.isNotBlank() },
+                                    option.title.takeIf { option.kind == SubtitleOptionKind.ADDON && it != row.languageLabel },
+                                    option.meta?.takeIf { option.kind == SubtitleOptionKind.INTERNAL }
+                                )
+                                option.formatBadge?.let {
+                                    withStyle(SpanStyle(fontFamily = JetBrainsMonoFontFamily, fontSize = 10.sp)) { append(it) }
+                                    if (parts.isNotEmpty()) append(" · ")
+                                }
+                                append(parts.joinToString(" · "))
+                            },
+                            position = if (index == trackRows.lastIndex) SheetRowPosition.Last else SheetRowPosition.Middle,
+                            selected = isSelected,
+                            focusRequester = rowRequesters[option.id],
+                            onClick = {
+                                selectedOptionId = option.id
                                 when (option.kind) {
-                                    SubtitleOptionKind.INTERNAL -> {
-                                        option.internalTrackIndex?.let { trackIndex ->
-                                            onInternalTrackSelected(option.id, trackIndex)
-                                        }
-                                    }
-
-                                    SubtitleOptionKind.ADDON -> {
-                                        option.addonSubtitle?.let { subtitle ->
-                                            onAddonSubtitleSelected(option.id, subtitle)
-                                        }
-                                    }
+                                    SubtitleOptionKind.INTERNAL -> option.internalTrackIndex?.let(onInternalTrackSelected)
+                                    SubtitleOptionKind.ADDON -> option.addonSubtitle?.let(onAddonSubtitleSelected)
                                 }
                             },
-                            onLongClick = { onOptionLongPressed(option.id) }
+                            onLongClick = {
+                                if (isSelected) {
+                                    selectedOptionId = null
+                                    onDisableSubtitles()
+                                }
+                            }
+                        )
+                    }
+                    item(key = "label_adjust") {
+                        Box(Modifier.padding(top = 12.dp)) { SheetSectionLabel(stringResource(R.string.player_ui_sub_adjust)) }
+                    }
+                    item(key = "delay") {
+                        SheetDelayRow(
+                            delayMs = subtitleDelayMs,
+                            onAdjust = { onEvent(PlayerEvent.OnAdjustSubtitleDelay(it, showOverlay = false)) },
+                            onOpenDelay = { onEvent(PlayerEvent.OnShowSubtitleDelayOverlay) }
+                        )
+                    }
+                    item(key = "style") {
+                        SheetRow(
+                            title = stringResource(R.string.player_ui_sub_style),
+                            subtitle = null,
+                            trailing = subtitleStyleSummary(subtitleStyle),
+                            position = SheetRowPosition.Last,
+                            selected = false,
+                            minHeight = 50.dp,
+                            chevron = true,
+                            focusRequester = styleRowFocusRequester,
+                            onClick = { stylePageOpen = true }
                         )
                     }
                 }
             }
+            AutoSyncStatusIndicator(subtitleUrl = selectedAddonSubtitle?.url)
         }
     }
+}
+
+private class SubtitleSheetRow(val option: SubtitleOptionRailItem, val languageLabel: String)
+
+private enum class SheetRowPosition { First, Middle, Last, Single }
+
+/** Paper's list corners: 20 at the group's ends, 4 between rows. */
+private fun SheetRowPosition.shape(): RoundedCornerShape = when (this) {
+    SheetRowPosition.First -> RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp, bottomStart = 4.dp, bottomEnd = 4.dp)
+    SheetRowPosition.Middle -> RoundedCornerShape(4.dp)
+    SheetRowPosition.Last -> RoundedCornerShape(topStart = 4.dp, topEnd = 4.dp, bottomStart = 20.dp, bottomEnd = 20.dp)
+    SheetRowPosition.Single -> RoundedCornerShape(20.dp)
+}
+
+@Composable
+private fun SheetSectionLabel(text: String) {
+    Text(
+        text = text,
+        style = PlayerType.body(11.sp, FontWeight.Medium, 14.sp, tracking = 0.01.em),
+        color = FranklinTheme.colors.focusSurface,
+        modifier = Modifier.padding(start = 4.dp, end = 4.dp, bottom = 4.dp)
+    )
+}
+
+/**
+ * One row of the sheet: surface-container-low at rest, -high when it is the chosen track (with a
+ * check), white while focused.
+ */
+@Composable
+private fun SheetRow(
+    title: String,
+    subtitle: AnnotatedString?,
+    position: SheetRowPosition,
+    selected: Boolean,
+    onClick: () -> Unit,
+    minHeight: androidx.compose.ui.unit.Dp = 54.dp,
+    trailing: String? = null,
+    chevron: Boolean = false,
+    focusRequester: FocusRequester? = null,
+    onLongClick: (() -> Unit)? = null,
+) {
+    val colors = FranklinTheme.colors
+    val interaction = remember { MutableInteractionSource() }
+    val focused by interaction.collectIsFocusedAsState()
+    val content = if (focused) colors.onPrimary else colors.onSurface
+    val muted = if (focused) PlayerMenuFocusedValue else colors.onSurfaceVariant
+    val shape = position.shape()
+    Surface(
+        onClick = onClick,
+        onLongClick = onLongClick,
+        interactionSource = interaction,
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = minHeight)
+            .then(if (focusRequester != null) Modifier.focusRequester(focusRequester) else Modifier),
+        shape = ClickableSurfaceDefaults.shape(shape = shape),
+        colors = ClickableSurfaceDefaults.colors(
+            containerColor = if (selected) colors.surfaceContainerHigh else FranklinTheme.colors.surfaceContainerLow,
+            contentColor = colors.onSurface,
+            focusedContainerColor = colors.primary,
+            focusedContentColor = colors.onPrimary,
+            pressedContainerColor = colors.primary,
+            pressedContentColor = colors.onPrimary,
+        ),
+        scale = ClickableSurfaceDefaults.scale(focusedScale = 1f),
+        border = ClickableSurfaceDefaults.border(border = Border.None, focusedBorder = Border.None),
+        glow = ClickableSurfaceDefaults.glow(glow = Glow.None, focusedGlow = Glow.None),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = minHeight)
+                .padding(start = 18.dp, end = 18.dp, top = 8.dp, bottom = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
+            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(
+                    text = title,
+                    style = PlayerType.body(14.sp, if (selected) FontWeight.SemiBold else FontWeight.Medium, 18.sp),
+                    color = content,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                if (subtitle != null && subtitle.isNotEmpty()) {
+                    Text(
+                        text = subtitle,
+                        style = PlayerType.body(11.sp, lineHeight = 14.sp),
+                        color = muted,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+            if (trailing != null) {
+                Text(
+                    text = trailing,
+                    style = PlayerType.body(12.sp, lineHeight = 16.sp),
+                    color = muted,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.widthIn(max = 180.dp)
+                )
+            }
+            if (chevron) {
+                Icon(imageVector = PlayerIcons.ChevronRight, contentDescription = null, tint = muted, modifier = Modifier.size(12.dp))
+            } else if (selected) {
+                Icon(imageVector = PlayerIcons.Check, contentDescription = null, tint = content, modifier = Modifier.size(16.dp))
+            }
+        }
+    }
+}
+
+
+/** Delay: − value + as a connected trio; the value opens the full delay tool (auto-sync). */
+@Composable
+private fun SheetDelayRow(delayMs: Int, onAdjust: (Int) -> Unit, onOpenDelay: () -> Unit) {
+    val colors = FranklinTheme.colors
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = 50.dp)
+            .background(FranklinTheme.colors.surfaceContainerLow, SheetRowPosition.First.shape())
+            .padding(start = 18.dp, end = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween
+    ) {
+        Text(
+            text = stringResource(R.string.subtitle_tab_delay),
+            style = PlayerType.body(14.sp, FontWeight.Medium, 18.sp),
+            color = colors.onSurface
+        )
+        Row(horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+            DelayButton("−", RoundedCornerShape(topStart = 17.dp, bottomStart = 17.dp, topEnd = 6.dp, bottomEnd = 6.dp), 34.dp, stringResource(R.string.cd_decrease)) {
+                onAdjust(-SUBTITLE_DELAY_STEP_MS)
+            }
+            DelayButton(formatSheetDelay(delayMs), RoundedCornerShape(6.dp), 64.dp, null, small = true, onClick = onOpenDelay)
+            DelayButton("+", RoundedCornerShape(topStart = 6.dp, bottomStart = 6.dp, topEnd = 17.dp, bottomEnd = 17.dp), 34.dp, stringResource(R.string.cd_increase)) {
+                onAdjust(SUBTITLE_DELAY_STEP_MS)
+            }
+        }
+    }
+}
+
+@Composable
+private fun DelayButton(
+    text: String,
+    shape: RoundedCornerShape,
+    width: androidx.compose.ui.unit.Dp,
+    description: String?,
+    small: Boolean = false,
+    onClick: () -> Unit
+) {
+    val colors = FranklinTheme.colors
+    Surface(
+        onClick = onClick,
+        modifier = Modifier
+            .size(width = width, height = 34.dp)
+            .then(if (description != null) Modifier.semantics { contentDescription = description } else Modifier),
+        shape = ClickableSurfaceDefaults.shape(shape = shape),
+        colors = ClickableSurfaceDefaults.colors(
+            containerColor = colors.surfaceContainerHigh,
+            contentColor = colors.onSurface,
+            focusedContainerColor = colors.primary,
+            focusedContentColor = colors.onPrimary,
+            pressedContainerColor = colors.primary,
+            pressedContentColor = colors.onPrimary,
+        ),
+        scale = ClickableSurfaceDefaults.scale(focusedScale = 1f),
+        border = ClickableSurfaceDefaults.border(border = Border.None, focusedBorder = Border.None),
+        glow = ClickableSurfaceDefaults.glow(glow = Glow.None, focusedGlow = Glow.None),
+    ) {
+        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+            Text(
+                text = text,
+                style = PlayerType.mono(if (small) 11.sp else 14.sp, lineHeight = if (small) 14.sp else 16.sp),
+                maxLines = 1
+            )
+        }
+    }
+}
+
+/** "+0.0 s", "−0.3 s": Paper's delay value. */
+private fun formatSheetDelay(delayMs: Int): String {
+    val seconds = kotlin.math.abs(delayMs) / 1000f
+    val sign = if (delayMs < 0) "−" else "+"
+    return sign + String.format(java.util.Locale.ROOT, "%.1f s", seconds)
+}
+
+/** "120% · Bold · Outline": what the style editor is set to, from the settings it edits. */
+@Composable
+private fun subtitleStyleSummary(style: SubtitleStyleSettings): String {
+    val bold = stringResource(R.string.subtitle_style_bold)
+    val outline = stringResource(R.string.player_ui_sub_outline)
+    val shadow = stringResource(R.string.player_ui_sub_shadow)
+    return listOfNotNull(
+        "${style.size}%",
+        bold.takeIf { style.bold },
+        outline.takeIf { style.outlineEnabled },
+        shadow.takeIf { style.shadowEnabled }
+    ).joinToString(" · ")
 }
 
 @Composable
@@ -1177,334 +951,6 @@ private fun RailColumn(
 }
 
 @Composable
-private fun SubtitleLanguageCard(
-    item: SubtitleLanguageRailItem,
-    isSelected: Boolean,
-    onClick: () -> Unit,
-    focusRequester: FocusRequester?,
-    onMoveRight: (() -> Unit)?,
-    onFocused: () -> Unit
-) {
-    val textColor = if (isSelected) NuvioTheme.colors.OnSecondary else Color.White
-    val isRtl = isRtlLayout()
-    val moveToOptionsKey = if (isRtl) android.view.KeyEvent.KEYCODE_DPAD_LEFT else android.view.KeyEvent.KEYCODE_DPAD_RIGHT
-
-    Card(
-        onClick = onClick,
-        modifier = Modifier
-            .fillMaxWidth()
-            .semantics {
-                role = Role.RadioButton
-                this.selected = isSelected
-            }
-            .then(if (focusRequester != null) Modifier.focusRequester(focusRequester) else Modifier)
-            .onPreviewKeyEvent { event ->
-                when (event.nativeKeyEvent.keyCode) {
-                    moveToOptionsKey -> {
-                        val moveRight = onMoveRight ?: return@onPreviewKeyEvent false
-                        when (event.nativeKeyEvent.action) {
-                            android.view.KeyEvent.ACTION_DOWN -> {
-                                moveRight()
-                                true
-                            }
-
-                            android.view.KeyEvent.ACTION_UP -> true
-                            else -> false
-                        }
-                    }
-
-                    else -> false
-                }
-            }
-            .onFocusChanged {
-                if (it.isFocused) {
-                    Log.d(
-                        SubtitleFocusTag,
-                        "language_focused key=${item.key} label=${item.label}"
-                    )
-                    onFocused()
-                }
-            },
-        colors = overlayCardColors(selected = isSelected),
-        shape = CardDefaults.shape(RoundedCornerShape(NuvioTheme.radii.md)),
-        border = overlayCardBorder(),
-        scale = CardDefaults.scale(focusedScale = 1f, pressedScale = 1f)
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 10.dp, vertical = NuvioTheme.spacing.sm),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Text(
-                text = item.label,
-                style = MaterialTheme.typography.bodyLarge,
-                color = textColor,
-                maxLines = 1,
-                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f, fill = false)
-            )
-            if (item.count > 0) {
-                androidx.compose.foundation.layout.Spacer(modifier = Modifier.width(6.dp))
-                CountBadge(count = item.count, selected = isSelected)
-            }
-        }
-    }
-}
-
-@Composable
-private fun SubtitleOptionCard(
-    item: SubtitleOptionRailItem,
-    focusRequester: FocusRequester?,
-    onMoveLeft: () -> Unit,
-    onMoveRight: () -> Unit,
-    onFocused: () -> Unit,
-    onClick: () -> Unit,
-    onLongClick: () -> Unit
-) {
-    val titleColor = if (item.isSelected) NuvioTheme.colors.OnSecondary else Color.White
-    val metaColor = if (item.isSelected) {
-        NuvioTheme.colors.OnSecondary.copy(alpha = 0.72f)
-    } else {
-        NuvioTheme.colors.TextTertiary
-    }
-    val isRtl = isRtlLayout()
-    val moveLeftKey = if (isRtl) android.view.KeyEvent.KEYCODE_DPAD_RIGHT else android.view.KeyEvent.KEYCODE_DPAD_LEFT
-    val moveRightKey = if (isRtl) android.view.KeyEvent.KEYCODE_DPAD_LEFT else android.view.KeyEvent.KEYCODE_DPAD_RIGHT
-
-    Card(
-        onClick = onClick,
-        onLongClick = onLongClick,
-        modifier = Modifier
-            .fillMaxWidth()
-            .semantics {
-                role = Role.RadioButton
-                this.selected = item.isSelected
-            }
-            .then(if (focusRequester != null) Modifier.focusRequester(focusRequester) else Modifier)
-            .onPreviewKeyEvent { event ->
-                when (event.nativeKeyEvent.keyCode) {
-                    moveLeftKey -> {
-                        when (event.nativeKeyEvent.action) {
-                            android.view.KeyEvent.ACTION_DOWN -> {
-                                onMoveLeft()
-                                true
-                            }
-
-                            android.view.KeyEvent.ACTION_UP -> true
-                            else -> false
-                        }
-                    }
-
-                    moveRightKey -> {
-                        when (event.nativeKeyEvent.action) {
-                            android.view.KeyEvent.ACTION_DOWN -> {
-                                onMoveRight()
-                                true
-                            }
-
-                            android.view.KeyEvent.ACTION_UP -> true
-                            else -> false
-                        }
-                    }
-
-                    else -> false
-                }
-            }
-            .onFocusChanged {
-                if (it.isFocused) {
-                    Log.d(
-                        SubtitleFocusTag,
-                        "option_focused id=${item.id} title=${item.title} selected=${item.isSelected}"
-                    )
-                    onFocused()
-                }
-            },
-        colors = overlayCardColors(selected = item.isSelected),
-        shape = CardDefaults.shape(RoundedCornerShape(NuvioTheme.radii.md)),
-        border = overlayCardBorder(),
-        scale = CardDefaults.scale(focusedScale = 1f, pressedScale = 1f)
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = NuvioTheme.spacing.md, vertical = 9.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Column(
-                modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                Row( // AutoSync hook: room for the "Auto synced" chip beside the source
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    SourceChip(
-                        label = item.sourceLabel,
-                        selected = item.isSelected,
-                        modifier = Modifier.weight(1f, fill = false)
-                    )
-                    item.addonSubtitle?.let { AutoSyncedChip(it.url, item.isSelected) } // AutoSync hook
-                }
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        text = item.title,
-                        style = MaterialTheme.typography.bodyLarge,
-                        color = titleColor,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f, fill = false)
-                    )
-                    item.formatBadge?.let { badge ->
-                        SubtitleFormatBadge(label = badge, selected = item.isSelected)
-                    }
-                }
-                if (!item.meta.isNullOrBlank()) {
-                    Text(
-                        text = item.meta,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = metaColor,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-            }
-            if (item.isSelected) {
-                Icon(
-                    imageVector = Icons.Default.Check,
-                    contentDescription = null,
-                    tint = NuvioTheme.colors.OnSecondary
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun CountBadge(
-    count: Int,
-    selected: Boolean
-) {
-    Box(
-        modifier = Modifier
-            .background(
-                color = if (selected) {
-                    Color.White.copy(alpha = 0.18f)
-                } else {
-                    NuvioTheme.colors.Secondary.copy(alpha = 0.85f)
-                },
-                shape = RoundedCornerShape(999.dp)
-            )
-            .padding(horizontal = NuvioTheme.spacing.sm, vertical = 3.dp)
-    ) {
-        Text(
-            text = count.toString(),
-            style = MaterialTheme.typography.labelSmall,
-            color = if (selected) NuvioTheme.colors.OnSecondary else NuvioTheme.colors.OnSecondary
-        )
-    }
-}
-
-@Composable
-private fun SourceChip(label: String, selected: Boolean = false, modifier: Modifier = Modifier) {
-    Box(
-        modifier = modifier
-            .background(
-                if (selected) {
-                    NuvioTheme.colors.OnSecondary.copy(alpha = 0.14f)
-                } else {
-                    Color.White.copy(alpha = 0.08f)
-                },
-                RoundedCornerShape(999.dp)
-            )
-            .then(
-                if (selected) {
-                    Modifier.border(
-                        width = NuvioTheme.spacing.hairline,
-                        color = NuvioTheme.colors.OnSecondary.copy(alpha = 0.22f),
-                        shape = RoundedCornerShape(999.dp)
-                    )
-                } else {
-                    Modifier
-                }
-            )
-            .padding(horizontal = NuvioTheme.spacing.sm, vertical = 3.dp)
-    ) {
-        Text(
-            text = label,
-            style = MaterialTheme.typography.labelSmall,
-            color = if (selected) {
-                NuvioTheme.colors.OnSecondary.copy(alpha = 0.9f)
-            } else {
-                Color.White.copy(alpha = 0.78f)
-            },
-            maxLines = 1,
-            overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
-        )
-    }
-}
-
-@Composable
-private fun SubtitleFormatBadge(label: String, selected: Boolean) {
-    Box(
-        modifier = Modifier
-            .background(
-                if (selected) {
-                    NuvioTheme.colors.OnSecondary.copy(alpha = 0.14f)
-                } else {
-                    Color.White.copy(alpha = 0.08f)
-                },
-                RoundedCornerShape(999.dp)
-            )
-            .padding(horizontal = NuvioTheme.spacing.sm, vertical = 3.dp)
-    ) {
-        Text(
-            text = label,
-            style = MaterialTheme.typography.labelSmall,
-            color = if (selected) {
-                NuvioTheme.colors.OnSecondary.copy(alpha = 0.9f)
-            } else {
-                Color.White.copy(alpha = 0.78f)
-            },
-            maxLines = 1,
-            softWrap = false
-        )
-    }
-}
-
-@Composable
-private fun OverlayLoadingCard() {
-    Box(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 6.dp, vertical = 10.dp),
-        contentAlignment = Alignment.Center
-    ) {
-        LoadingIndicator(modifier = Modifier.size(NuvioTheme.spacing.xl))
-    }
-}
-
-@Composable
-private fun OverlayEmptyCard(text: String) {
-    Box(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 6.dp, vertical = 10.dp)
-    ) {
-        Text(
-            text = text,
-            style = MaterialTheme.typography.bodyLarge,
-            color = NuvioTheme.colors.TextTertiary
-        )
-    }
-}
-
-@Composable
 internal fun OverlaySectionCard(
     title: String,
     modifier: Modifier = Modifier,
@@ -1825,18 +1271,6 @@ private fun overlayCardColors(selected: Boolean) = CardDefaults.colors(
     focusedContainerColor = if (selected) NuvioTheme.colors.Secondary else Color.Transparent
 )
 
-@Composable
-private fun overlayCardBorder() = CardDefaults.border(
-    border = Border(
-        border = BorderStroke(NuvioTheme.spacing.xxs, Color.Transparent),
-        shape = RoundedCornerShape(NuvioTheme.radii.md)
-    ),
-    focusedBorder = Border(
-        border = NuvioTheme.focusRing.border(NuvioTheme.spacing.xxs),
-        shape = RoundedCornerShape(NuvioTheme.radii.md)
-    )
-)
-
 /** Accessible name for a colour swatch: its own RGB value, as that is the only colour
  *  description available on this screen (there are no per-colour name resources). */
 private fun overlaySwatchColorLabel(color: Color): String {
@@ -1874,20 +1308,8 @@ internal object StyleFocusKey {
     const val ShadowSizeIncrease = "shadow_size_increase"
 }
 
-private enum class OverlayFocusRail {
-    LANGUAGE,
-    OPTION,
-    STYLE
-}
-
 private fun String.isHdrBrightnessFocusKey(): Boolean =
     this == StyleFocusKey.HdrBrightnessDecrease || this == StyleFocusKey.HdrBrightnessIncrease
-
-private fun String.isAssAlwaysEnabledFocusKey(supportsAssStyleCustomization: Boolean): Boolean =
-    this == StyleFocusKey.DelaySet ||
-        this == StyleFocusKey.FontSizeDecrease ||
-        this == StyleFocusKey.FontSizeIncrease ||
-        (supportsAssStyleCustomization && this == StyleFocusKey.CustomizeAss)
 
 /** Optional ASS toggle sits after delay, and HDR brightness sits right after opacity. */
 private fun styleListIndexForFocusKey(
@@ -1977,11 +1399,6 @@ private suspend fun androidx.compose.foundation.lazy.LazyListState.scrollItemInt
 ) {
     if (layoutInfo.visibleItemsInfo.any { it.index == targetIndex }) return
     scrollToItem((targetIndex - contextItemsBefore).coerceAtLeast(0))
-}
-
-private fun preferredVisibleStartIndex(targetIndex: Int): Int {
-    if (targetIndex < 0) return 0
-    return (targetIndex - 1).coerceAtLeast(0)
 }
 
 private data class SubtitleLanguageRailItem(

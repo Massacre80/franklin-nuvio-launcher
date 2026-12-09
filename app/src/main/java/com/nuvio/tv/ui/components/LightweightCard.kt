@@ -1,5 +1,6 @@
 package com.nuvio.tv.ui.components
 
+import com.jio.franklin.ui.components.tvPointerClick
 import androidx.compose.ui.graphics.nativePaint
 import android.os.Build
 import android.view.KeyEvent as AndroidKeyEvent
@@ -76,6 +77,8 @@ fun LightweightCard(
     focusedBorder: Border = Border.None,
     focusedGlow: Glow = Glow.None,
     focusedScale: Float = 1f,
+    /** Press and hold with a mouse (or touch): the card's options, when it has them. */
+    onLongClick: (() -> Unit)? = null,
     content: @Composable ColumnScope.() -> Unit
 ) {
     val interactionSource = remember { MutableInteractionSource() }
@@ -130,13 +133,20 @@ fun LightweightCard(
                     }
                     true
                 }
+                // Mouse / touch: click focuses the card and selects it, hold opens its options,
+                // hover draws the shared veil. Before focusable, so the click can focus it.
+                .tvPointerClick(shape = shape, onLongClick = onLongClick, onClick = onClick)
                 .focusable(interactionSource = interactionSource)
                 .semantics(mergeDescendants = true) {
                     onClick {
                         onClick()
                         true
                     }
-                    onLongClick { false }
+                    onLongClick {
+                        val long = onLongClick ?: return@onLongClick false
+                        long()
+                        true
+                    }
                 }
                 .graphicsLayer {
                     scaleX = scale.value

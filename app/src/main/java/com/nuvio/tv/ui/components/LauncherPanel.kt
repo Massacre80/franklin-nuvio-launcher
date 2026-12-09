@@ -2,6 +2,7 @@
 
 package com.nuvio.tv.ui.components
 
+import com.jio.franklin.ui.components.tvPointerClick
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -98,7 +99,8 @@ fun LauncherRow(
         onClick = onClick,
         onLongClick = onLongClick,
         enabled = enabled,
-        modifier = modifier.fillMaxWidth().heightIn(min = 52.dp),
+        modifier = modifier.fillMaxWidth().heightIn(min = 52.dp)
+            .tvPointerClick(enabled = enabled, shape = RowShape, onLongClick = onLongClick, onClick = onClick),
         shape = ClickableSurfaceDefaults.shape(RowShape),
         colors = ClickableSurfaceDefaults.colors(
             containerColor = RowFill,
@@ -206,8 +208,8 @@ fun LauncherToggleRow(
         description = description,
         onClick = onToggle,
         modifier = modifier,
-        // The same switch as Nuvio's own settings.
-        valueContent = { com.nuvio.tv.ui.screens.settings.SettingsTogglePill(checked = checked, enabled = true) }
+        // The same switch as the launcher's settings.
+        valueContent = { com.jio.franklin.ui.components.FranklinM3eSwitch(checked = checked, inverted = false) }
     )
 }
 

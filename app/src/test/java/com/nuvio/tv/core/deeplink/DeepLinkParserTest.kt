@@ -70,4 +70,24 @@ class DeepLinkParserTest {
     fun doesNotTreatNonHostStremioLinkAsAddonInstall() {
         assertNull(DeepLinkParser.parse("stremio://detail/series/tt0944947"))
     }
+
+    @Test
+    fun parsesDetailDeepLinkWithAddon() {
+        assertEquals(
+            AppDeepLink.Meta(type = "anime", id = "kitsu:1376", addonBaseUrl = "https://anime.example.com/abc"),
+            DeepLinkParser.parse("nuvio://detail/anime/kitsu%3A1376?addon=https%3A%2F%2Fanime.example.com%2Fabc")
+        )
+        // Without an add-on, unchanged: known types only, no add-on.
+        assertEquals(
+            AppDeepLink.Meta(type = "series", id = "tt0944947"),
+            DeepLinkParser.parse("nuvio://detail/series/tt0944947")
+        )
+        assertNull(DeepLinkParser.parse("nuvio://detail/anime/kitsu%3A1376"))
+    }
+
+    @Test
+    fun parsesSearchDeepLink() {
+        assertEquals(AppDeepLink.Search("the office"), DeepLinkParser.parse("nuvio://search?q=the%20office"))
+        assertNull(DeepLinkParser.parse("nuvio://search"))
+    }
 }

@@ -2,9 +2,17 @@
 
 package com.nuvio.tv.ui.screens.player
 
-import com.nuvio.tv.ui.theme.NuvioPrimitives
-import com.nuvio.tv.ui.theme.NuvioTheme
 
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.text.font.FontWeight
+import androidx.tv.material3.Border
+import androidx.tv.material3.ClickableSurfaceDefaults
+import androidx.tv.material3.Glow
+import com.nuvio.tv.ui.input.Surface
+import com.jio.franklin.ui.theme.FranklinTheme
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.EnterExitState
 import androidx.compose.animation.core.Animatable
@@ -13,19 +21,12 @@ import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -34,19 +35,15 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.onFocusChanged
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.tv.material3.Card
-import androidx.tv.material3.CardDefaults
 import androidx.tv.material3.Icon
 import androidx.tv.material3.Text
 import androidx.compose.ui.res.stringResource
@@ -76,7 +73,9 @@ fun SkipIntroButton(
     downFocusRequester: FocusRequester? = null,
     upFocusRequester: FocusRequester? = null,
     rightFocusRequester: FocusRequester? = null,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    /** The interval's time left, in mono (Paper "0:42"); told whether the pill is focused. */
+    remaining: (@Composable (focused: Boolean) -> Unit)? = null,
 ) {
 
     var lastType by remember { mutableStateOf(interval?.type) }
@@ -158,9 +157,15 @@ fun SkipIntroButton(
             transitionSpec = { tween(if (targetState == EnterExitState.Visible) 300 else 200) },
             label = "skipIntroAlpha"
         ) { state -> if (state == EnterExitState.Visible) 1f else 0f }
-        Card(
+        val colors = FranklinTheme.colors
+        // Paper 12 · 05: a 40dp pill, white only while focused. The auto-hide countdown that the
+        // old underline showed is now a faint fill inside the pill (read in the draw phase).
+        val showCountdown = !(controlsVisible || autoHidden || dismissed)
+        val fillColor = if (isFocused) colors.onPrimary.copy(alpha = 0x14 / 255f) else colors.onSurface.copy(alpha = 0x14 / 255f)
+        Surface(
             onClick = onSkip,
             modifier = Modifier
+                .height(40.dp)
                 .graphicsLayer {
                     alpha = contentAlpha
                     compositingStrategy = CompositingStrategy.ModulateAlpha
@@ -206,45 +211,47 @@ fun SkipIntroButton(
                     isFocused = it.isFocused
                     if (it.isFocused) onFocused?.invoke()
                 },
-            colors = CardDefaults.colors(
-                containerColor = NuvioPrimitives.neutral875.copy(alpha = 0.85f),
-                focusedContainerColor = NuvioTheme.colors.Secondary
+            shape = ClickableSurfaceDefaults.shape(shape = RoundedCornerShape(50)),
+            colors = ClickableSurfaceDefaults.colors(
+                containerColor = PlayerControlRestingFill,
+                contentColor = colors.onSurface,
+                focusedContainerColor = colors.primary,
+                focusedContentColor = colors.onPrimary,
+                pressedContainerColor = colors.primary,
+                pressedContentColor = colors.onPrimary,
             ),
-            shape = CardDefaults.shape(shape = RoundedCornerShape(NuvioTheme.radii.md))
+            scale = ClickableSurfaceDefaults.scale(focusedScale = 1f),
+            border = ClickableSurfaceDefaults.border(border = Border.None, focusedBorder = Border.None),
+            glow = ClickableSurfaceDefaults.glow(glow = Glow.None, focusedGlow = Glow.None),
         ) {
-            androidx.compose.foundation.layout.Column(
-                modifier = Modifier.width(IntrinsicSize.Max)
+            val content = if (isFocused) colors.onPrimary else colors.onSurface
+            Row(
+                modifier = Modifier
+                    .fillMaxHeight()
+                    .drawBehind {
+                        if (showCountdown) {
+                            val w = size.width * progress.value
+                            if (w > 0f) drawRect(fillColor, size = Size(w, size.height))
+                        }
+                    }
+                    .padding(start = 18.dp, end = 20.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 18.dp, vertical = NuvioTheme.spacing.md),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.SkipNext,
-                        contentDescription = null,
-                        tint = if (isFocused) NuvioTheme.colors.OnSecondary else Color.White,
-                        modifier = Modifier.size(20.dp)
-                    )
-                    Text(
-                        text = getSkipLabel(lastType, targetsPostCredits),
-                        color = if (isFocused) NuvioTheme.colors.OnSecondary else Color.White,
-                        fontSize = 14.sp,
-                        modifier = Modifier.padding(start = NuvioTheme.spacing.sm)
-                    )
-                }
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(NuvioTheme.spacing.xs)
-                        .clip(RoundedCornerShape(bottomStart = NuvioTheme.spacing.md, bottomEnd = NuvioTheme.spacing.md))
-                        .background(Color.White.copy(alpha = if (controlsVisible || autoHidden || dismissed) 0f else 0.15f))
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth(progress.value)
-                            .height(NuvioTheme.spacing.xs)
-                            .background(NuvioPrimitives.neutral875.copy(alpha = if (controlsVisible || autoHidden || dismissed) 0f else 0.85f))
-                    )
+                Icon(
+                    imageVector = PlayerIcons.Skip,
+                    contentDescription = null,
+                    tint = content,
+                    modifier = Modifier.size(14.dp)
+                )
+                Text(
+                    text = getSkipLabel(lastType, targetsPostCredits),
+                    style = PlayerType.body(14.sp, FontWeight.SemiBold, 18.sp),
+                    color = content,
+                    maxLines = 1
+                )
+                if (remaining != null) {
+                    Box(modifier = Modifier.padding(start = 4.dp)) { remaining(isFocused) }
                 }
             }
         }

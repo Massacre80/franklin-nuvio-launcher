@@ -507,7 +507,7 @@ data class LiveTvSettings(
     val showRecentGroup: Boolean = true,
     val compactRows: Boolean = false,
     /** Each show's start and end time under its title in the guide (taller rows). */
-    val showProgramTimes: Boolean = false,
+    val showProgramTimes: Boolean = true,
     /** Episode numbers ("S2 E5") in the guide, show info and the player's banner. */
     val showEpisodeNumbers: Boolean = true,
     /** Guide Size: COMPACT, STANDARD, LARGE or XLARGE (blank = from the old Slimmer Rows switch). */
@@ -634,11 +634,8 @@ data class LiveTvSettings(
     /** Pages taken off the side menu (ids as above; Live TV, Sports and On Demand use their own switches). */
     val sideMenuHidden: String = "",
     /** Calendar in the side menu even before any show's bell is rung. */
-    val calendarInMenu: Boolean = false,
-    /** Side menu: the thin line above the first Live TV page. */
-    val sideMenuLine: Boolean = true,
-    /** Side menu: draw everything a little smaller when the pages don't fit, instead of scrolling. */
-    val sideMenuFit: Boolean = true,
+    /** Calendar always in the top bar (the default; the original bar had it as a fixed tab). */
+    val calendarInMenu: Boolean = true,
     /** Calendar: your shows' next episodes in Home's Upcoming row. */
     val calendarUpcomingRow: Boolean = true,
     /** Calendar: a "new episode" card in Continue Watching for shows you rang the bell on. */

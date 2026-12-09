@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+    Android's search (global search and ACTION_SEARCH). The suggestion authority is
+    <applicationId>.search, the AssistantSearchProvider's: the string is generated per build
+    variant in app/build.gradle.kts (resource XML can't use manifest placeholders).
+-->
+<searchable xmlns:android="http://schemas.android.com/apk/res/android"
+    android:label="@string/app_name"
+    android:searchSettingsDescription="@string/assistant_search_settings_description"
+    android:searchSuggestAuthority="@string/assistant_search_authority"
+    android:searchSuggestIntentAction="android.intent.action.VIEW"
+    android:includeInGlobalSearch="true" />

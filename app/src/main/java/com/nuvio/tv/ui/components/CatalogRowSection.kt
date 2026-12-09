@@ -1,5 +1,6 @@
 package com.nuvio.tv.ui.components
 
+import com.jio.franklin.ui.components.tvPointerClick
 import androidx.compose.ui.semantics.clearAndSetSemantics
 
 import com.nuvio.tv.ui.theme.NuvioTheme
@@ -509,7 +510,8 @@ fun CatalogRowSection(
                         modifier = Modifier
                             .width(seeAllCardWidth)
                             .height(seeAllCardHeight)
-                            .then(directionalFocusModifier),
+                            .then(directionalFocusModifier)
+                            .tvPointerClick(shape = seeAllCardShape, onClick = onSeeAll),
                         shape = CardDefaults.shape(shape = seeAllCardShape),
                         colors = CardDefaults.colors(
                             containerColor = NuvioTheme.colors.BackgroundCard,

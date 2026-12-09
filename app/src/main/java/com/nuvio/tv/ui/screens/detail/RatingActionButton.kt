@@ -47,9 +47,16 @@ import androidx.tv.material3.ExperimentalTvMaterial3Api
 import androidx.tv.material3.Icon
 import androidx.tv.material3.LocalContentColor
 import androidx.tv.material3.MaterialTheme
-import androidx.tv.material3.Surface
+import com.nuvio.tv.ui.input.Surface
 import androidx.tv.material3.Text
 import com.nuvio.tv.R
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.unit.sp
+import androidx.tv.material3.Glow
+import com.jio.franklin.ui.theme.FranklinTheme
+import com.jio.franklin.ui.theme.JetBrainsMonoFontFamily
 import com.nuvio.tv.ui.theme.NuvioMotion
 import com.nuvio.tv.ui.theme.NuvioTheme
 import kotlin.math.PI
@@ -60,13 +67,15 @@ import kotlin.math.sin
 internal fun RatingActionButton(
     rating: Double?,
     onClick: () -> Unit,
-    onFocused: () -> Unit = {}
+    onFocused: () -> Unit = {},
+    /** Its place in the hero's connected group (Paper 11). */
+    shape: Shape = RoundedCornerShape(6.dp),
+    upFocusRequester: FocusRequester = FocusRequester.Cancel
 ) {
     val rated = rating != null
     val twirl = remember { Animatable(0f) }
     var shown by remember { mutableStateOf(rating) }
     var focused by remember { mutableStateOf(false) }
-    val shape = RoundedCornerShape(percent = 50)
     val label = rating?.let { stringResource(R.string.rating_value, formatRating(it)) }
         ?: stringResource(R.string.rating_rate)
     val description = "${stringResource(R.string.rating_your_rating)}, $label"
@@ -86,46 +95,44 @@ internal fun RatingActionButton(
                 focused = state.isFocused
                 if (state.isFocused) onFocused()
             }
-            .focusProperties { up = FocusRequester.Cancel }
+            .focusProperties { up = upFocusRequester }
             .semantics {
                 role = Role.Button
                 contentDescription = description
             },
         shape = ClickableSurfaceDefaults.shape(shape = shape),
         colors = ClickableSurfaceDefaults.colors(
-            containerColor = NuvioTheme.colors.BackgroundCard,
-            focusedContainerColor = NuvioTheme.colors.Secondary,
-            contentColor = NuvioTheme.colors.TextPrimary,
-            focusedContentColor = NuvioTheme.colors.OnSecondary
+            containerColor = Color(0xD931343D),
+            focusedContainerColor = FranklinTheme.colors.primary,
+            pressedContainerColor = FranklinTheme.colors.primary,
+            contentColor = if (rated) FranklinTheme.colors.onSurface else FranklinTheme.colors.onSurfaceVariant,
+            focusedContentColor = FranklinTheme.colors.onPrimary,
+            pressedContentColor = FranklinTheme.colors.onPrimary
         ),
-        border = ClickableSurfaceDefaults.border(
-            focusedBorder = Border(
-                border = NuvioTheme.focusRing.border(NuvioTheme.spacing.xxs),
-                shape = shape
-            )
-        ),
-        scale = ClickableSurfaceDefaults.scale(focusedScale = 1.1f)
+        border = ClickableSurfaceDefaults.border(border = Border.None, focusedBorder = Border.None),
+        glow = ClickableSurfaceDefaults.glow(glow = Glow.None, focusedGlow = Glow.None),
+        scale = ClickableSurfaceDefaults.scale(focusedScale = 1f)
     ) {
         Row(
             modifier = Modifier
-                .height(NuvioTheme.spacing.xxxl)
-                .defaultMinSize(minWidth = NuvioTheme.spacing.xxxl)
+                .height(36.dp)
+                .defaultMinSize(minWidth = 40.dp)
                 .animateContentSize(
                     animationSpec = tween(
                         durationMillis = NuvioMotion.tokens.durations.fast,
                         easing = NuvioMotion.tokens.easings.standard
                     )
                 )
-                .padding(horizontal = if (rated) 16.dp else 0.dp),
+                .padding(horizontal = if (rated) 13.dp else 0.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.Center
         ) {
             Icon(
                 imageVector = if (rated) Icons.Rounded.Star else Icons.Rounded.StarOutline,
                 contentDescription = null,
-                tint = if (rated && !focused) NuvioTheme.colors.Secondary else LocalContentColor.current,
+                tint = LocalContentColor.current,
                 modifier = Modifier
-                    .size(NuvioTheme.spacing.xl)
+                    .size(14.dp)
                     .graphicsLayer {
                         val progress = twirl.value
                         val pop = 1f + 0.3f * sin(PI * progress.coerceIn(0f, 1f)).toFloat()
@@ -147,7 +154,7 @@ internal fun RatingActionButton(
                     Text(
                         text = formatRating(value),
                         modifier = Modifier.padding(start = 6.dp),
-                        style = MaterialTheme.typography.labelLarge,
+                        style = TextStyle(fontFamily = JetBrainsMonoFontFamily, fontSize = 11.sp, lineHeight = 14.sp),
                         fontWeight = FontWeight.Bold,
                         maxLines = 1
                     )

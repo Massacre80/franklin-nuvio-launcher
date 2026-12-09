@@ -28,7 +28,9 @@ object DeepLinkParser {
 
         return when (host) {
             "meta" -> parseMetaFromParameters(parsedUrl) ?: parseMetaFromPath(pathSegments)
-            "detail", "details", "open", "watch" -> parseMetaFromPath(pathSegments)
+            "detail", "details", "open", "watch" -> parseMetaFromPath(pathSegments, parsedUrl)
+            "search" -> firstParameter(queryParameters(parsedUrl), "q", "query")
+                ?.let(AppDeepLink::Search)
             "movie", "movies", "series", "show", "shows", "tv" -> {
                 val type = normalizeMediaType(host)
                 val id = pathSegments.firstOrNull()?.let(::normalizeId).orEmpty()
@@ -63,11 +65,20 @@ object DeepLinkParser {
         return if (type.isBlank() || id.isBlank()) null else AppDeepLink.Meta(type = type, id = id)
     }
 
-    private fun parseMetaFromPath(pathSegments: List<String>): AppDeepLink.Meta? {
+    private fun parseMetaFromPath(pathSegments: List<String>, parsedUrl: URI? = null): AppDeepLink.Meta? {
         if (pathSegments.size < 2) return null
-        val type = normalizeMediaType(pathSegments[0])
+        // Optional `?addon=<url-encoded base url>`: the add-on that serves this id. With it the
+        // type is the add-on's own (as given), since that add-on is asked for exactly that type.
+        val addonBaseUrl = parsedUrl
+            ?.let { firstParameter(queryParameters(it), "addon") }
+            ?.takeIf { it.startsWith("http://", ignoreCase = true) || it.startsWith("https://", ignoreCase = true) }
+        val type = if (addonBaseUrl != null) {
+            pathSegments[0].trim()
+        } else {
+            normalizeMediaType(pathSegments[0])
+        }
         val id = normalizeId(pathSegments[1])
-        return if (type.isBlank() || id.isBlank()) null else AppDeepLink.Meta(type = type, id = id)
+        return if (type.isBlank() || id.isBlank()) null else AppDeepLink.Meta(type = type, id = id, addonBaseUrl = addonBaseUrl)
     }
 
     private fun parseProviderMetaDeepLink(

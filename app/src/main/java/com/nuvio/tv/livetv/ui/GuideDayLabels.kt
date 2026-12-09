@@ -55,6 +55,12 @@ internal class GuideDayLabels(private val locale: Locale, private val zone: Zone
 
     fun twoLineDate(ms: Long): String = "${weekday.format(Date(ms))}\n${monthDay.format(Date(ms))}"
 
+    /** The ruler's times (Paper "Live TV v3 · Guide": "11:00", no am/pm), with the weekday off today. */
+    fun dayClockShort(ms: Long, now: Long, use24h: Boolean): String {
+        val time = formatClockShort(ms, use24h)
+        return if (localDay(ms) == localDay(now)) time else "${weekday.format(Date(ms))} $time"
+    }
+
     fun dayClock(ms: Long, now: Long, use24h: Boolean): String {
         val time = formatClock(ms, use24h)
         return if (localDay(ms) == localDay(now)) time else "${weekday.format(Date(ms))} $time"

@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Settings → System → Assistant. -->
+    <string name="settings_section_assistant">Assistant</string>
+    <!-- Android's search settings: what this app's search covers. -->
+    <string name="assistant_search_settings_description">Live TV channels, Continue Watching, your Calendar and add-on catalogs</string>
+</resources>

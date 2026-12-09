@@ -388,11 +388,6 @@ private const val WIDE_COLUMNS = 3
 private const val WIDE_FIRST = 12
 private const val WIDE_MORE = 24
 
-private fun channelInitials(name: String): String =
-    name.substringAfterLast(':').substringAfterLast('|').trim()
-        .split(' ', '-', '_').filter { it.firstOrNull()?.isLetterOrDigit() == true }
-        .take(2).joinToString("") { it.first().uppercase() }
-
 /**
  * The channel picked in search, playing full size behind the results under a dark veil so the
  * results stay readable. Goes when search closes (unless it was opened full screen).

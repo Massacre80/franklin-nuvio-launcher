@@ -104,7 +104,7 @@ class HomeViewModel @Inject constructor(
         mdbListRepository
     ),
     /** Fires when the default network comes back / validates; drives home auto-recovery. */
-    internal val networkRecovery: com.nuvio.tv.core.network.SourceNetworkRecovery? = null
+    internal val networkRecovery: com.nuvio.tv.core.network.SourceNetworkRecovery
 ) : ViewModel() {
     companion object {
         internal const val TAG = "HomeViewModel"

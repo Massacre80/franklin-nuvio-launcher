@@ -318,6 +318,7 @@ fun ContentCard(
                     onClick()
                 }
             },
+            onLongClick = onLongPress,
             modifier = Modifier
                 .fillMaxWidth()
                 .onFocusChanged { state ->

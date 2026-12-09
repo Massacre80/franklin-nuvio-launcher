@@ -127,7 +127,7 @@ fun CollectionSection(
                 style = MaterialTheme.typography.titleLarge,
                 color = NuvioTheme.colors.TextPrimary,
                 modifier = Modifier
-                    .padding(start = NuvioTheme.spacing.xxxl, end = NuvioTheme.spacing.xxxl, bottom = NuvioTheme.spacing.sm)
+                    .padding(start = com.jio.franklin.ui.theme.FranklinLayout.ScreenMarginHorizontal, end = com.jio.franklin.ui.theme.FranklinLayout.ScreenMarginHorizontal, bottom = NuvioTheme.spacing.sm)
             )
         }
         LazyRow(
@@ -143,7 +143,7 @@ fun CollectionSection(
                     }
                 }
                 .focusGroup(),
-            contentPadding = PaddingValues(horizontal = NuvioTheme.spacing.xxxl, vertical = 6.dp),
+            contentPadding = PaddingValues(horizontal = com.jio.franklin.ui.theme.FranklinLayout.ScreenMarginHorizontal, vertical = 6.dp),
             horizontalArrangement = Arrangement.spacedBy(NuvioTheme.spacing.md)
         ) {
             itemsIndexed(

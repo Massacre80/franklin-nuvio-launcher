@@ -37,7 +37,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import androidx.tv.material3.Button
+import com.nuvio.tv.ui.input.Button
 import androidx.tv.material3.ButtonDefaults
 import androidx.tv.material3.ExperimentalTvMaterial3Api
 import androidx.tv.material3.Icon
@@ -68,7 +68,7 @@ fun CalendarScreen(
         modifier = Modifier
             .fillMaxSize()
             .background(NuvioTheme.colors.Background)
-            .padding(top = if (showBuiltInHeader) NuvioTheme.spacing.xl else 74.dp)
+            .padding(top = com.nuvio.tv.LocalLauncherScreenPadding.current.calculateTopPadding())
     ) {
         CalendarHeader(
             showBuiltInHeader = showBuiltInHeader,
@@ -120,7 +120,7 @@ private fun CalendarHeader(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = NuvioTheme.spacing.xxxl),
+            .padding(horizontal = com.jio.franklin.ui.theme.FranklinLayout.ScreenMarginHorizontal),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Text(

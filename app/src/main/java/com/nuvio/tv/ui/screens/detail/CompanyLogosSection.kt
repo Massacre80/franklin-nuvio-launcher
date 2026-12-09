@@ -54,7 +54,7 @@ import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.tv.material3.Border
-import androidx.tv.material3.Card
+import com.nuvio.tv.ui.input.Card
 import androidx.tv.material3.CardDefaults
 import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.Text
@@ -160,7 +160,7 @@ fun CompanyLogosSection(
             text = title,
             style = MaterialTheme.typography.titleLarge,
             color = NuvioTheme.colors.TextPrimary,
-            modifier = Modifier.padding(horizontal = NuvioTheme.spacing.xxxl)
+            modifier = Modifier.padding(horizontal = com.jio.franklin.ui.theme.FranklinLayout.ScreenMarginHorizontal)
         )
 
         LazyRow(
@@ -175,7 +175,7 @@ fun CompanyLogosSection(
                 }
                 .focusGroup(),
             state = listState,
-            contentPadding = PaddingValues(horizontal = NuvioTheme.spacing.xxxl, vertical = 6.dp),
+            contentPadding = PaddingValues(horizontal = com.jio.franklin.ui.theme.FranklinLayout.ScreenMarginHorizontal, vertical = 6.dp),
             horizontalArrangement = Arrangement.spacedBy(NuvioTheme.spacing.md)
         ) {
             itemsIndexed(

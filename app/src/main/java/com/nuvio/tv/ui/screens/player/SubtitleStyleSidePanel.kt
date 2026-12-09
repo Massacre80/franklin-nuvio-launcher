@@ -2,6 +2,9 @@
 
 package com.nuvio.tv.ui.screens.player
 
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.text.font.FontWeight
+import com.jio.franklin.ui.theme.FranklinTheme
 import com.nuvio.tv.ui.theme.NuvioTheme
 import com.nuvio.tv.ui.util.keepLtr
 
@@ -52,11 +55,11 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.toggleableState
 import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.unit.dp
-import androidx.tv.material3.Card
+import com.nuvio.tv.ui.input.Card
 import androidx.tv.material3.CardDefaults
 import androidx.tv.material3.ExperimentalTvMaterial3Api
 import androidx.tv.material3.Icon
-import androidx.tv.material3.IconButton
+import com.nuvio.tv.ui.input.IconButton
 import androidx.tv.material3.IconButtonDefaults
 import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.Text
@@ -109,7 +112,7 @@ internal fun SubtitleStyleSidePanel(
             .width(760.dp)
             .height(330.dp)
             .clip(RoundedCornerShape(bottomStart = 20.dp, bottomEnd = 20.dp))
-            .background(Color(0xFF101010))
+            .background(FranklinTheme.colors.surfaceContainer)
             .padding(start = NuvioTheme.spacing.lg, end = NuvioTheme.spacing.lg, top = 22.dp, bottom = 10.dp)
     ) {
         Box(
@@ -123,8 +126,8 @@ internal fun SubtitleStyleSidePanel(
             ) {
                 Text(
                     text = stringResource(R.string.subtitle_style_title),
-                    style = MaterialTheme.typography.titleMedium,
-                    color = Color.White
+                    style = PlayerType.body(16.sp, FontWeight.SemiBold, 20.sp),
+                    color = FranklinTheme.colors.onSurface
                 )
                 if (supportsAssStyleCustomization) {
                     Row(
@@ -133,8 +136,8 @@ internal fun SubtitleStyleSidePanel(
                     ) {
                         Text(
                             text = stringResource(R.string.subtitle_style_customize_ass),
-                            style = MaterialTheme.typography.labelMedium,
-                            color = Color.White.copy(alpha = 0.8f)
+                            style = PlayerType.body(11.sp, FontWeight.Medium, 14.sp),
+                            color = FranklinTheme.colors.onSurfaceVariant
                         )
                         SubtitleStyleToggleButton(
                             isEnabled = subtitleStyle.customizeAss,
@@ -288,8 +291,8 @@ internal fun SubtitleStyleSidePanel(
                             )
                             Text(
                                 text = stringResource(R.string.subtitle_style_color),
-                                style = MaterialTheme.typography.labelSmall,
-                                color = Color.White.copy(alpha = 0.7f)
+                                style = PlayerType.body(11.sp, lineHeight = 14.sp),
+                                color = FranklinTheme.colors.onSurfaceVariant
                             )
                         }
                         Row(horizontalArrangement = Arrangement.spacedBy(NuvioTheme.spacing.sm)) {
@@ -343,16 +346,18 @@ internal fun SubtitleStyleSidePanel(
                     Card(
                         onClick = { dispatchStyleEvent(PlayerEvent.OnResetSubtitleDefaults) },
                         colors = CardDefaults.colors(
-                            containerColor = Color.White.copy(alpha = 0.1f),
-                            focusedContainerColor = Color.White.copy(alpha = 0.2f)
+                            containerColor = FranklinTheme.colors.surfaceContainerHigh,
+                            contentColor = FranklinTheme.colors.onSurface,
+                            focusedContainerColor = FranklinTheme.colors.onSurface,
+                            focusedContentColor = FranklinTheme.colors.onPrimary
                         ),
-                        shape = CardDefaults.shape(RoundedCornerShape(NuvioTheme.radii.md))
+                        shape = CardDefaults.shape(RoundedCornerShape(12.dp)),
+                        scale = CardDefaults.scale(focusedScale = 1f)
                     ) {
                         Text(
                             text = stringResource(R.string.subtitle_style_reset),
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = Color.White.copy(alpha = 0.8f),
-                            modifier = Modifier.padding(horizontal = NuvioTheme.spacing.lg, vertical = 10.dp)
+                            style = PlayerType.body(12.5.sp, FontWeight.Medium, 16.sp),
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 9.dp)
                         )
                     }
                 }
@@ -370,8 +375,9 @@ private fun SubtitleStyleSection(
 ) {
     Box(
         modifier = modifier
-            .clip(RoundedCornerShape(14.dp))
-            .background(Color.White.copy(alpha = 0.06f))
+            .clip(RoundedCornerShape(12.dp))
+            .background(FranklinTheme.colors.surfaceContainerLow)
+            .border(1.dp, Color.White.copy(alpha = 0x0A / 255f), RoundedCornerShape(12.dp))
             .padding(NuvioTheme.spacing.md)
     ) {
         Column(
@@ -383,8 +389,8 @@ private fun SubtitleStyleSection(
             ) {
                 Text(
                     text = title,
-                    style = MaterialTheme.typography.labelMedium,
-                    color = Color.White.copy(alpha = 0.8f)
+                    style = PlayerType.body(11.sp, FontWeight.Medium, 14.sp),
+                    color = FranklinTheme.colors.onSurfaceVariant
                 )
             }
         }
@@ -410,13 +416,13 @@ private fun SubtitleStyleSettingRow(
         if (!label.isNullOrBlank()) {
             Text(
                 text = label,
-                style = MaterialTheme.typography.bodySmall,
-                color = Color.White,
+                style = PlayerType.body(12.sp, lineHeight = 16.sp),
+                color = FranklinTheme.colors.onSurface,
                 modifier = Modifier.padding(bottom = 6.dp)
             )
         }
         Row(
-            horizontalArrangement = Arrangement.spacedBy(NuvioTheme.spacing.sm),
+            horizontalArrangement = Arrangement.spacedBy(3.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             content()
@@ -431,18 +437,26 @@ private fun SubtitleStyleStepperButton(
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val end = icon == Icons.Default.Add
+    val shape = if (end) {
+        RoundedCornerShape(topStart = 6.dp, bottomStart = 6.dp, topEnd = 17.dp, bottomEnd = 17.dp)
+    } else {
+        RoundedCornerShape(topStart = 17.dp, bottomStart = 17.dp, topEnd = 6.dp, bottomEnd = 6.dp)
+    }
+    val colors = FranklinTheme.colors
     IconButton(
         onClick = onClick,
-        modifier = modifier.size(NuvioTheme.spacing.xxl),
+        modifier = modifier.size(34.dp),
         colors = IconButtonDefaults.colors(
-            containerColor = Color.White.copy(alpha = 0.16f),
-            focusedContainerColor = Color.White.copy(alpha = 0.28f),
-            contentColor = Color.White,
-            focusedContentColor = Color.White
+            containerColor = colors.surfaceContainerHigh,
+            focusedContainerColor = colors.onSurface,
+            contentColor = colors.onSurface,
+            focusedContentColor = colors.onPrimary
         ),
-        shape = IconButtonDefaults.shape(shape = RoundedCornerShape(10.dp))
+        scale = IconButtonDefaults.scale(focusedScale = 1f),
+        shape = IconButtonDefaults.shape(shape = shape)
     ) {
-        Icon(icon, contentDescription = contentDescription, modifier = Modifier.size(NuvioTheme.spacing.lg))
+        Icon(icon, contentDescription = contentDescription, modifier = Modifier.size(16.dp))
     }
 }
 
@@ -450,16 +464,17 @@ private fun SubtitleStyleStepperButton(
 private fun SubtitleStyleValueDisplay(text: String) {
     Box(
         modifier = Modifier
-            .widthIn(min = 52.dp)
-            .clip(RoundedCornerShape(10.dp))
-            .background(Color.White.copy(alpha = 0.12f))
-            .padding(horizontal = 10.dp, vertical = 5.dp),
+            .widthIn(min = 64.dp)
+            .height(34.dp)
+            .clip(RoundedCornerShape(6.dp))
+            .background(FranklinTheme.colors.surfaceContainerHigh)
+            .padding(horizontal = 10.dp),
         contentAlignment = Alignment.Center
     ) {
         Text(
             text = text.keepLtr(),
-            style = MaterialTheme.typography.bodySmall,
-            color = Color.White,
+            style = PlayerType.mono(11.sp, lineHeight = 14.sp),
+            color = FranklinTheme.colors.onSurface,
             maxLines = 1,
             softWrap = false
         )
@@ -519,16 +534,18 @@ private fun SubtitleStyleToggleButton(
             toggleableState = if (isEnabled) ToggleableState.On else ToggleableState.Off
         },
         colors = CardDefaults.colors(
-            containerColor = if (isEnabled) Color.White.copy(alpha = 0.18f) else Color.White.copy(alpha = 0.08f),
-            focusedContainerColor = Color.White.copy(alpha = 0.28f)
+            containerColor = if (isEnabled) FranklinTheme.colors.surfaceContainerHighest else FranklinTheme.colors.surfaceContainerHigh,
+            contentColor = if (isEnabled) FranklinTheme.colors.onSurface else FranklinTheme.colors.onSurfaceVariant,
+            focusedContainerColor = FranklinTheme.colors.onSurface,
+            focusedContentColor = FranklinTheme.colors.onPrimary
         ),
-        shape = CardDefaults.shape(RoundedCornerShape(10.dp))
+        scale = CardDefaults.scale(focusedScale = 1f),
+        shape = CardDefaults.shape(RoundedCornerShape(8.dp))
     ) {
         Text(
             text = if (isEnabled) stringResource(R.string.subtitle_style_on) else stringResource(R.string.subtitle_style_off),
-            style = MaterialTheme.typography.bodySmall,
-            color = if (isEnabled) Color.White else Color.White.copy(alpha = 0.55f),
-            modifier = Modifier.padding(horizontal = NuvioTheme.spacing.md, vertical = 6.dp)
+            style = PlayerType.body(12.sp, FontWeight.Medium, 16.sp),
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp)
         )
     }
 }

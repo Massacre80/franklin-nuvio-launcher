@@ -1,5 +1,6 @@
 package com.nuvio.tv.ui.screens.detail
 
+import androidx.compose.ui.unit.sp
 import com.nuvio.tv.ui.util.isRtlLayout
 import com.nuvio.tv.ui.components.LocalPlaybackAvailability
 import com.nuvio.tv.ui.navigation.LocalDetailChildClosedEpoch
@@ -119,7 +120,7 @@ import androidx.compose.foundation.lazy.layout.LazyLayoutCacheWindow
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.ui.draw.clip
 import androidx.tv.material3.Border
-import androidx.tv.material3.Card
+import com.nuvio.tv.ui.input.Card
 import androidx.tv.material3.CardDefaults
 import androidx.tv.material3.ExperimentalTvMaterial3Api
 import androidx.tv.material3.MaterialTheme
@@ -188,6 +189,54 @@ private enum class PeopleSectionTab {
     MORE_LIKE_THIS,
     TRAILER,
     COLLECTION
+}
+
+/** Paper 11 · Detail 01 "Section header": Episodes, then "Season 1 · 8 episodes", and what's further down. */
+@Composable
+private fun EpisodesHeader(season: Int, count: Int, below: String?) {
+    val colors = com.jio.franklin.ui.theme.FranklinTheme.colors
+    val inter = com.jio.franklin.ui.theme.InterFontFamily
+    val seasonLabel = if (season == 0) stringResource(R.string.episodes_specials) else stringResource(R.string.episodes_season, season)
+    val word = androidx.compose.ui.res.pluralStringResource(R.plurals.detail_ui_episode_word, count)
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = com.jio.franklin.ui.theme.FranklinLayout.ScreenMarginHorizontal)
+            .padding(top = 8.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(
+            stringResource(R.string.detail_ui_episodes),
+            style = androidx.compose.ui.text.TextStyle(fontFamily = inter, fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold, fontSize = 12.sp, lineHeight = 16.sp),
+            color = colors.onSurface
+        )
+        Spacer(Modifier.width(10.dp))
+        Text(
+            androidx.compose.ui.text.buildAnnotatedString {
+                append(seasonLabel)
+                if (count > 0) {
+                    append(" · ")
+                    pushStyle(androidx.compose.ui.text.SpanStyle(fontFamily = com.jio.franklin.ui.theme.JetBrainsMonoFontFamily, fontSize = 10.sp))
+                    append(count.toString())
+                    pop()
+                    append(" ")
+                    append(word)
+                }
+            },
+            style = androidx.compose.ui.text.TextStyle(fontFamily = inter, fontSize = 11.sp, lineHeight = 14.sp),
+            color = colors.onSurfaceVariant,
+            maxLines = 1
+        )
+        Spacer(Modifier.weight(1f))
+        below?.let {
+            Text(
+                "$it ↓",
+                style = androidx.compose.ui.text.TextStyle(fontFamily = inter, fontSize = 11.sp, lineHeight = 14.sp),
+                color = colors.onSurfaceMuted,
+                maxLines = 1
+            )
+        }
+    }
 }
 
 private data class PeopleTabItem(
@@ -1458,7 +1507,8 @@ private fun MetaDetailsContent(
     val selectedSeasonFocusRequester = remember { FocusRequester() }
     val heroPlayButtonFocusRequester = remember { FocusRequester() }
     var synopsisTruncated by remember(meta.id, meta.description) { mutableStateOf(false) }
-    val heroPlayFocusRequester = if (synopsisTruncated || !(shufflePoolEmpty || isPlayEnabled)) null else heroPlayButtonFocusRequester
+    // The hero buttons are its last row now (the synopsis sits above them), so up lands on Play.
+    val heroPlayFocusRequester = if (!(shufflePoolEmpty || isPlayEnabled)) null else heroPlayButtonFocusRequester
     val randomEpisodeFocusRequester = remember { FocusRequester() }
     val castTabFocusRequester = remember { FocusRequester() }
     val moreLikeTabFocusRequester = remember { FocusRequester() }
@@ -1492,6 +1542,7 @@ private fun MetaDetailsContent(
     var restoreOnNextResume by rememberSaveable { mutableStateOf(false) }
     var consumeReturnEpisodeFocusOnClear by rememberSaveable(meta.id) { mutableStateOf(false) }
     var initialHeroFocusRequested by rememberSaveable(meta.id) { mutableStateOf(false) }
+    var heroHasFocus by remember { mutableStateOf(false) }
     var showHeroPlayOptionsDialog by rememberSaveable(meta.id) { mutableStateOf(false) }
     var showRatingDialog by rememberSaveable(meta.id) { mutableStateOf(false) }
     val titleRatingMedia = remember(meta) { meta.ratingReference() }
@@ -2655,7 +2706,11 @@ private fun MetaDetailsContent(
         ) {
             // Hero as first item in the lazy column
             item(key = "hero", contentType = "hero") {
-                Box(modifier = Modifier.bringIntoViewResponder(heroNoScrollResponder)) {
+                Box(
+                    modifier = Modifier
+                        .bringIntoViewResponder(heroNoScrollResponder)
+                        .onFocusChanged { heroHasFocus = it.hasFocus }
+                ) {
                     HeroContentSection(
                         meta = meta,
                         nextEpisode = nextEpisode,
@@ -2729,8 +2784,19 @@ private fun MetaDetailsContent(
             }
 
             // Season tabs and episodes for series
-            val showSeasonTabs = isSeries && seasons.isNotEmpty() && !(seasons.size == 1 && meta.apiType.equals("other", ignoreCase = true))
+            // Paper 11 · Detail 01: a header names the season and its episodes; the season tabs
+            // only come when there is more than one season to pick from.
+            val showSeasonTabs = isSeries && seasons.size > 1
             val showEpisodesRow = isSeries && seasons.isNotEmpty()
+            if (showEpisodesRow) {
+                item(key = "episodes_header", contentType = "episodes_header") {
+                    EpisodesHeader(
+                        season = selectedSeason,
+                        count = episodesForSeason.size,
+                        below = visiblePeopleTabItems.takeIf { it.isNotEmpty() }?.joinToString(" · ") { it.label }
+                    )
+                }
+            }
             if (showSeasonTabs) {
                 item(key = "season_tabs", contentType = "season_tabs") {
                     Box(
@@ -2901,6 +2967,9 @@ private fun MetaDetailsContent(
                                     initialEpisodeScrollDone = true
                                 },
                                 anchorEpisodeId = lastFocusedEpisodeIdBySeason[rowSeason],
+                                upNextEpisodeId = nextToWatch?.takeIf { !it.isResume || it.nextSeason != null }?.let { ntw ->
+                                    ntw.nextVideoId ?: rowEpisodes.firstOrNull { it.season == ntw.nextSeason && it.episode == ntw.nextEpisode }?.id
+                                },
                                 windowResetKey = meta.id,
                                 ratingMedia = { video -> meta.ratingReference(video) },
                                 isInteractive = isCurrentRow
@@ -2939,6 +3008,12 @@ private fun MetaDetailsContent(
                 }
 
                 item(key = "cast_or_more_like", contentType = "horizontal_row") {
+                    // Paper 11 · Detail 02: under the hero (no episodes between) the row waits at 50%.
+                    val peekDim by animateFloatAsState(
+                        targetValue = if (heroHasFocus && !showEpisodesRow) 0.5f else 1f,
+                        animationSpec = tween(durationMillis = 160),
+                        label = "peopleRowPeek"
+                    )
                     val visiblePeopleTabsList = visiblePeopleTabItems.map { it.tab }
                     val visiblePeopleSection = if (hasVisiblePeopleTabs) {
                         activePeopleTab
@@ -2951,6 +3026,11 @@ private fun MetaDetailsContent(
 
                     Crossfade(
                         targetState = visiblePeopleSection,
+                        modifier = Modifier.graphicsLayer {
+                            alpha = peekDim
+                            // Alpha per draw: no offscreen layer for the Mali to fill.
+                            compositingStrategy = androidx.compose.ui.graphics.CompositingStrategy.ModulateAlpha
+                        },
                         animationSpec = tween(durationMillis = 160),
                         label = "peopleSectionSwitch"
                     ) { section ->
@@ -3686,7 +3766,7 @@ private fun PeopleSectionTabs(
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(top = 20.dp, start = NuvioTheme.spacing.xxxl, end = NuvioTheme.spacing.xxxl),
+            .padding(top = 20.dp, start = com.jio.franklin.ui.theme.FranklinLayout.ScreenMarginHorizontal, end = com.jio.franklin.ui.theme.FranklinLayout.ScreenMarginHorizontal),
         verticalArrangement = Arrangement.spacedBy(NuvioTheme.spacing.sm)
     ) {
         @Composable

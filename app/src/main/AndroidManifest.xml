@@ -94,7 +94,7 @@
     <application
         android:name=".NuvioApplication"
         android:allowBackup="false"
-        android:banner="@mipmap/banner"
+        android:banner="@drawable/banner"
         android:icon="@mipmap/ic_launcher"
         android:label="@string/app_name"
         android:largeHeap="true"
@@ -130,6 +130,21 @@
                 <action android:name="com.nuvio.tv.livetv.LAUNCHER_ROWS" />
             </intent-filter>
         </receiver>
+
+        <!--
+            Search for the voice assistant and Android's global search (res/xml/searchable.xml):
+            live channels, Continue Watching, the Calendar and add-on catalogs. Read-only, and only
+            for callers holding GLOBAL_SEARCH. Columns and paths: assistant/AssistantSearchContract.
+        -->
+        <provider
+            android:name=".assistant.AssistantSearchProvider"
+            android:authorities="${applicationId}.search"
+            android:exported="true"
+            android:readPermission="android.permission.GLOBAL_SEARCH">
+            <path-permission
+                android:pathPrefix="/"
+                android:readPermission="android.permission.GLOBAL_SEARCH" />
+        </provider>
 
         <!-- Live TV fork: the pictures for the launcher's home screen rows. -->
         <provider
@@ -176,6 +191,15 @@
             android:exported="false"
             android:foregroundServiceType="mediaPlayback" />
 
+        <!-- Settings > Advanced > Restart launcher: reopens the app from a process of its own. -->
+        <activity
+            android:name="com.nuvio.tv.core.runtime.RestartActivity"
+            android:exported="false"
+            android:process=":restart"
+            android:excludeFromRecents="true"
+            android:noHistory="true"
+            android:theme="@android:style/Theme.Translucent.NoTitleBar" />
+
         <activity
             android:name=".MainActivity"
             android:exported="true"
@@ -207,109 +231,34 @@
 
                 <data android:scheme="stremio" />
             </intent-filter>
+            <!-- Android's search: opens Search with the query (see captureDeepLinkIntent). -->
+            <intent-filter>
+                <action android:name="android.intent.action.SEARCH" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+            <meta-data
+                android:name="android.app.searchable"
+                android:resource="@xml/searchable" />
         </activity>
 
-        <activity
-            android:name=".launcher.AppIconDefault"
-            android:banner="@mipmap/banner"
-            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|density|uiMode|keyboard|keyboardHidden|navigation|layoutDirection|fontScale|locale"
-            android:enabled="true"
+        <!-- Screensaver (com.nuvio.tv.screensaver): artwork with a clock between background and
+             subject. The ROM makes it the default dream (config_dreamsDefaultComponent). -->
+        <service
+            android:name=".screensaver.ArtDreamService"
             android:exported="true"
-            android:icon="@mipmap/ic_launcher"
-            android:label="@string/app_name"
-            android:launchMode="singleTop"
-            android:theme="@style/Theme.MyApplication.Launcher">
+            android:label="@string/screensaver_label"
+            android:permission="android.permission.BIND_DREAM_SERVICE">
             <intent-filter>
-                <action android:name="android.intent.action.MAIN" />
-                <category android:name="android.intent.category.LAUNCHER" />
-                <category android:name="android.intent.category.LEANBACK_LAUNCHER" />
+                <action android:name="android.service.dreams.DreamService" />
+                <category android:name="android.intent.category.DEFAULT" />
             </intent-filter>
-        </activity>
-
-        <activity
-            android:name=".launcher.AppIconArcticBlue"
-            android:banner="@mipmap/banner_arctic_blue"
-            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|density|uiMode|keyboard|keyboardHidden|navigation|layoutDirection|fontScale|locale"
-            android:enabled="false"
-            android:exported="true"
-            android:icon="@mipmap/ic_launcher_arctic_blue"
-            android:label="@string/app_name"
-            android:launchMode="singleTop"
-            android:theme="@style/Theme.MyApplication.Launcher">
-            <intent-filter>
-                <action android:name="android.intent.action.MAIN" />
-                <category android:name="android.intent.category.LAUNCHER" />
-                <category android:name="android.intent.category.LEANBACK_LAUNCHER" />
-            </intent-filter>
-        </activity>
-
-        <activity
-            android:name=".launcher.AppIconEmerald"
-            android:banner="@mipmap/banner_emerald"
-            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|density|uiMode|keyboard|keyboardHidden|navigation|layoutDirection|fontScale|locale"
-            android:enabled="false"
-            android:exported="true"
-            android:icon="@mipmap/ic_launcher_emerald"
-            android:label="@string/app_name"
-            android:launchMode="singleTop"
-            android:theme="@style/Theme.MyApplication.Launcher">
-            <intent-filter>
-                <action android:name="android.intent.action.MAIN" />
-                <category android:name="android.intent.category.LAUNCHER" />
-                <category android:name="android.intent.category.LEANBACK_LAUNCHER" />
-            </intent-filter>
-        </activity>
-
-        <activity
-            android:name=".launcher.AppIconRoseGold"
-            android:banner="@mipmap/banner_rose_gold"
-            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|density|uiMode|keyboard|keyboardHidden|navigation|layoutDirection|fontScale|locale"
-            android:enabled="false"
-            android:exported="true"
-            android:icon="@mipmap/ic_launcher_rose_gold"
-            android:label="@string/app_name"
-            android:launchMode="singleTop"
-            android:theme="@style/Theme.MyApplication.Launcher">
-            <intent-filter>
-                <action android:name="android.intent.action.MAIN" />
-                <category android:name="android.intent.category.LAUNCHER" />
-                <category android:name="android.intent.category.LEANBACK_LAUNCHER" />
-            </intent-filter>
-        </activity>
-
-        <activity
-            android:name=".launcher.AppIconCopper"
-            android:banner="@mipmap/banner_copper"
-            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|density|uiMode|keyboard|keyboardHidden|navigation|layoutDirection|fontScale|locale"
-            android:enabled="false"
-            android:exported="true"
-            android:icon="@mipmap/ic_launcher_copper"
-            android:label="@string/app_name"
-            android:launchMode="singleTop"
-            android:theme="@style/Theme.MyApplication.Launcher">
-            <intent-filter>
-                <action android:name="android.intent.action.MAIN" />
-                <category android:name="android.intent.category.LAUNCHER" />
-                <category android:name="android.intent.category.LEANBACK_LAUNCHER" />
-            </intent-filter>
-        </activity>
-
-        <activity
-            android:name=".launcher.AppIconGraphite"
-            android:banner="@mipmap/banner_graphite"
-            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|density|uiMode|keyboard|keyboardHidden|navigation|layoutDirection|fontScale|locale"
-            android:enabled="false"
-            android:exported="true"
-            android:icon="@mipmap/ic_launcher_graphite"
-            android:label="@string/app_name"
-            android:launchMode="singleTop"
-            android:theme="@style/Theme.MyApplication.Launcher">
-            <intent-filter>
-                <action android:name="android.intent.action.MAIN" />
-                <category android:name="android.intent.category.LAUNCHER" />
-                <category android:name="android.intent.category.LEANBACK_LAUNCHER" />
-            </intent-filter>
-        </activity>
+        </service>
+        <!-- ML Kit would otherwise start itself with every launch of the app; the screensaver
+             starts it only when it first cuts out a subject (MlKit.initialize). -->
+        <provider
+            android:name="com.google.mlkit.common.internal.MlKitInitProvider"
+            android:authorities="${applicationId}.mlkitinitprovider"
+            tools:node="remove" />
 
         <profileable android:shell="true" />
     </application>

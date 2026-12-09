@@ -55,11 +55,11 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.tv.material3.Border
-import androidx.tv.material3.Button
+import com.nuvio.tv.ui.input.Button
 import androidx.tv.material3.ButtonDefaults
 import androidx.tv.material3.ExperimentalTvMaterial3Api
 import androidx.tv.material3.Icon
-import androidx.tv.material3.IconButton
+import com.nuvio.tv.ui.input.IconButton
 import androidx.tv.material3.IconButtonDefaults
 import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.Text
@@ -151,7 +151,7 @@ internal fun CalendarMonthView(
             .fillMaxSize()
             .dpadRepeatThrottle()
             .restoreFocus(focusMemory) { cellRequesters[currentSelectedDate] }
-            .padding(start = NuvioTheme.spacing.xxxl, end = NuvioTheme.spacing.xxxl, bottom = NuvioTheme.spacing.xl),
+            .padding(start = com.jio.franklin.ui.theme.FranklinLayout.ScreenMarginHorizontal, end = com.jio.franklin.ui.theme.FranklinLayout.ScreenMarginHorizontal, bottom = NuvioTheme.spacing.xl),
         horizontalArrangement = Arrangement.spacedBy(NuvioTheme.spacing.xl)
     ) {
         Column(

@@ -61,6 +61,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.layout.layout
+import androidx.compose.foundation.layout.widthIn
+import com.jio.franklin.ui.components.FranklinM3eSwitch
 import androidx.tv.material3.Icon
 import com.nuvio.tv.R
 import com.nuvio.tv.livetv.model.LiveSubtitleAppearance
@@ -70,14 +73,17 @@ import kotlinx.coroutines.delay
 import kotlin.math.roundToInt
 
 /**
- * ⚙ on the full-screen bar: everything that isn't play, back 30 and forward 30. Record, Audio,
- * Subtitles and Favorite as tiles along the top, the rest underneath in two columns, then
- * "Play bar layout" (a page of switches, the bar changing underneath as you go) and Settings.
- * A glass panel just above the bar ([bottom] = how far up from the bottom of the screen).
+ * The bar's menus (Paper 13 · Live TV Player, frames 05 and 06): a surface-container panel just
+ * above the buttons ([bottom] up from the screen's bottom), left-aligned over Record when
+ * [anchorStart] is given, else at the bar's right edge over More / Subtitles / Audio. Rows are
+ * 38 dp; only the highlighted one is white.
+ *  - "" : More: favourites, screen size, sleep timer, Multiview, stream info, reload, hide, then
+ *    Play bar layout and Live TV settings under a divider;
+ *  - "record" / "recordTime": how long to record; "audio", "subs", "sleep", "size", "info".
  */
 @Composable
 internal fun GearPanel(
-    /** Page to open on: "" (main), "audio", "subs", "sleep", "size" or "info". */
+    /** Page to open on: "" (More), "record", "audio", "subs", "sleep", "size" or "info". */
     startPage: String = "",
     audioOptions: List<com.nuvio.tv.livetv.player.LiveTrackOption>,
     subtitleOptions: List<com.nuvio.tv.livetv.player.LiveTrackOption>,
@@ -93,6 +99,10 @@ internal fun GearPanel(
     onPickSleep: (Int?) -> Unit,
     streamInfo: () -> List<Pair<String, String>>,
     bottom: Dp,
+    /** The menu's left edge (over Record); null: right-aligned with the bar. */
+    anchorStart: Dp? = null,
+    /** The channel's name, beside the Record menu's title. */
+    channelName: String = "",
     background: String,
     isFavorite: Boolean,
     recording: Boolean,
@@ -128,27 +138,31 @@ internal fun GearPanel(
     onTimeAction: () -> Unit,
     onPrevious: () -> Unit,
     onSearch: (() -> Unit)?,
-    /** The Calendar's bell: its name, its state ("On" / "Off"), and ringing it. */
+    /** The Calendar's bell (when it isn't on the bar): its name, its state ("On" / "Off"), and ringing it. */
     bell: Triple<String, String, () -> Unit>? = null,
     onReload: () -> Unit,
     onHide: () -> Unit,
     onSettings: () -> Unit,
     onDismiss: () -> Unit,
     /** "Add to Multiview" for the channel on screen (null where it does not apply). */
-    onMultiview: (() -> Unit)? = null
+    onMultiview: (() -> Unit)? = null,
+    /** Opens Multiview now with this channel (the old bar button); null where it does not apply. */
+    onOpenMultiview: (() -> Unit)? = null
 ) {
     var customizing by remember { mutableStateOf(false) }
     var sizing by remember { mutableStateOf(startPage == "size") }
-    // "audio", "subs", "sleep" or "info" while one of those pages is open.
-    var page by remember { mutableStateOf(startPage.takeIf { it in setOf("audio", "subs", "sleep", "info") } ?: "") }
+    // "audio", "subs", "sleep", "info", "record"… while one of those pages is open.
+    var page by remember { mutableStateOf(startPage.takeIf { it in setOf("audio", "subs", "sleep", "info", "record") } ?: "") }
+    // Opened straight on a page from its button (Record, Subtitles, Audio): Back closes the menu.
+    val root = startPage
     val first = remember { FocusRequester() }
     BackHandler {
         when {
             // Quick Channels' pages sit under Play bar layout: Back goes up one page at a time.
             page == "quickAdd" -> page = "quick"
             page == "recordTime" -> page = "record"
-            page == "quick" -> page = ""
-            page == "backups" -> page = ""
+            page == "quick" || page == "backups" -> page = ""
+            root != "" && (page == root || (root == "size" && sizing)) -> onDismiss()
             customizing || sizing || page != "" -> { customizing = false; sizing = false; page = "" }
             else -> onDismiss()
         }
@@ -156,8 +170,14 @@ internal fun GearPanel(
     LaunchedEffect(customizing, sizing, page) { delay(60); runCatching { first.requestFocus() } }
 
     // Opened by holding OK: that press is still down. Its repeats and its release must not
-    // click whatever the panel highlights first (Record), which started a recording by itself.
+    // click whatever the menu highlights first.
     val openedAt = remember { android.os.SystemClock.uptimeMillis() }
+    val width = when {
+        customizing || page == "quick" || page == "quickAdd" || page == "backups" -> 340.dp
+        page == "record" || page == "recordTime" -> 268.dp
+        page == "" && !sizing -> 276.dp
+        else -> 300.dp
+    }
     Box(
         Modifier.fillMaxSize().onPreviewKeyEvent { e ->
             val k = e.nativeKeyEvent.keyCode
@@ -169,13 +189,13 @@ internal fun GearPanel(
                 )
         }
     ) {
-        Column(
+        // The launcher's player menu (Paper "More menu (Discover menu style)"), the same one the
+        // movie player uses: surface-container, 20dp corners, 1dp outline, 8dp inside.
+        com.nuvio.tv.ui.screens.player.PlayerMenuSurface(
             Modifier
-                .align(Alignment.BottomEnd)
-                .padding(end = 36.dp, bottom = bottom)
-                .width(470.dp)
-                .glass(glassColor(background), RoundedCornerShape(20.dp))
-                .padding(12.dp)
+                .align(if (anchorStart != null) Alignment.BottomStart else Alignment.BottomEnd)
+                .padding(start = anchorStart ?: 0.dp, end = if (anchorStart == null) LiveBar.Edge else 0.dp, bottom = bottom)
+                .width(width)
         ) {
             if (page == "quick" || page == "quickAdd") {
                 QuickChannelsPages(
@@ -189,37 +209,35 @@ internal fun GearPanel(
             } else if (page == "backups") {
                 BackupOrderPage(quickSettings, backupPlaylists, backupAddons, first, onQuickUpdate)
             } else if (page != "") {
-                // ---- Audio, Subtitles, Sleep timer, Stream info: one page each, like the others
+                // ---- Record, Audio, Subtitles, Sleep timer, Stream info: one page each
                 val title = when (page) {
                     "audio" -> "Audio"; "subs" -> "Subtitles"; "sleep" -> "Sleep timer"
                     "record" -> "Record"; "recordTime" -> "Record until"; else -> "Stream info"
                 }
                 val hint = when (page) {
-                    "sleep" -> "Stops playback after"; "audio" -> "Applies to this channel"
+                    "sleep" -> "Stops playback after"; "audio" -> "This channel"
                     "subs" -> stringResource(R.string.settings_card_depth_fine_tune_hint_tv)
-                    "record" -> "Hold Record to skip this"; "recordTime" -> "◀ ▶ change the time"; else -> null
+                    "record", "recordTime" -> channelName.takeIf { it.isNotBlank() }; else -> null
                 }
-                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)) {
-                    LiveText("‹  $title", size = 14.sp, weight = FontWeight.Bold, modifier = Modifier.weight(1f))
-                    hint?.let { LiveText(it, size = 11.sp, color = Color.White.copy(alpha = 0.55f)) }
-                }
-                Spacer(Modifier.height(6.dp))
+                MenuHeader(title, if (page == "recordTime") "◀ ▶ change the time" else hint)
                 Column(
-                    Modifier.heightIn(max = 300.dp).verticalScroll(rememberScrollState()),
+                    Modifier.heightIn(max = 380.dp).verticalScroll(rememberScrollState()),
                     verticalArrangement = Arrangement.spacedBy(2.dp)
                 ) {
                     var firstSet = false
                     fun f(on: Boolean): Modifier = if (on && !firstSet) { firstSet = true; Modifier.focusRequester(first) } else Modifier
                     @Composable
                     fun choice(label: String, on: Boolean, focusHere: Boolean, indent: Boolean = false, onClick: () -> Unit) {
-                        GearRow(Modifier.fillMaxWidth().padding(start = if (indent) 14.dp else 0.dp).then(f(focusHere)), onClick = onClick) { focused ->
-                            LiveText(label, size = 13.sp, weight = if (focused || on) FontWeight.Bold else FontWeight.Medium, color = gearText(focused), modifier = Modifier.weight(1f))
-                            if (on) LiveText("✓", size = 13.sp, color = gearText(focused, dim = true))
-                        }
+                        com.nuvio.tv.ui.screens.player.PlayerMenuRow(
+                            label = label, onClick = onClick, checked = on,
+                            modifier = Modifier.padding(start = if (indent) 14.dp else 0.dp).then(f(focusHere))
+                        )
                     }
+                    // After picking how long to record: the menu goes (it opened from Record).
+                    fun record(stopAt: Long?) { onStartRecording(stopAt); if (root == "record") onDismiss() else page = "" }
                     when (page) {
                         "audio" -> {
-                            if (audioOptions.isEmpty()) LiveText("No tracks available", size = 13.sp, color = Color.White.copy(alpha = 0.7f), modifier = Modifier.padding(10.dp))
+                            if (audioOptions.isEmpty()) MenuNote("No tracks available")
                             val at = audioOptions.indexOfFirst { it.selected }.coerceAtLeast(0)
                             audioOptions.forEachIndexed { i, o -> choice(o.label, o.selected, i == at) { onPickAudio(o) } }
                             if (onAudioSync != null) {
@@ -235,12 +253,13 @@ internal fun GearPanel(
                                     range = com.nuvio.tv.livetv.player.ChannelAudioSync.MIN_MS..com.nuvio.tv.livetv.player.ChannelAudioSync.MAX_MS,
                                     step = com.nuvio.tv.livetv.player.ChannelAudioSync.STEP_MS,
                                     onChange = onAudioSync,
+                                    modifier = f(audioOptions.isEmpty())
                                 )
                                 if (audioSyncMs != 0) choice(stringResource(R.string.iptv_audio_sync_reset), false, false) { onAudioSync(0) }
                             }
                         }
                         "subs" -> {
-                            subtitleNote?.let { LiveText(it, size = 12.sp, color = Color.White.copy(alpha = 0.7f), modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)) }
+                            subtitleNote?.let { MenuNote(it) }
                             val anyOn = subtitleOptions.any { it.selected } || moreSubtitleOptions.any { it.selected }
                             var showMore by remember { mutableStateOf(moreSubtitleOptions.any { it.selected }) }
                             choice("Off", !anyOn, !anyOn || subtitleOptions.none { it.selected }) { onPickSubtitle(null) }
@@ -274,8 +293,8 @@ internal fun GearPanel(
                                 }
                             }
                             if (moreSubtitleOptions.isNotEmpty()) {
-                                GearRow(Modifier.fillMaxWidth(), onClick = { showMore = !showMore }) { focused ->
-                                    LiveText((if (showMore) "▾  " else "▸  ") + "More caption tracks", size = 13.sp, weight = FontWeight.Medium, color = gearText(focused), modifier = Modifier.weight(1f))
+                                MenuRow(Modifier.fillMaxWidth(), onClick = { showMore = !showMore }) { focused ->
+                                    MenuLabel((if (showMore) "▾  " else "▸  ") + "More caption tracks", focused, Modifier.weight(1f))
                                 }
                                 if (showMore) moreSubtitleOptions.forEach { o -> choice(o.label, o.selected, false, indent = true) { onPickSubtitle(o) } }
                             }
@@ -287,25 +306,24 @@ internal fun GearPanel(
                             }
                         }
                         "record" -> {
-                            choice("Until I stop it", false, true) { page = ""; onStartRecording(null) }
+                            // Paper 05: until the show ends (when there's a listing), until I stop it, until a set time.
                             showEndStopMs?.let { end ->
-                                GearRow(Modifier.fillMaxWidth(), onClick = { page = ""; onStartRecording(end) }) { focused ->
-                                    LiveText("Until the show ends", size = 13.sp, weight = if (focused) FontWeight.Bold else FontWeight.Medium, color = gearText(focused), modifier = Modifier.weight(1f))
-                                    LiveText(formatClock(end, quickSettings.use24HourClock), size = 12.sp, color = gearText(focused, dim = true))
-                                }
+                                com.nuvio.tv.ui.screens.player.PlayerMenuRow(
+                                    label = "Until the show ends", onClick = { record(end) },
+                                    value = formatClock(end, quickSettings.use24HourClock), valueMono = true,
+                                    modifier = f(true)
+                                )
                             }
-                            GearRow(Modifier.fillMaxWidth(), onClick = { page = "recordTime" }) { focused ->
-                                LiveText("Until a set time", size = 13.sp, weight = if (focused) FontWeight.Bold else FontWeight.Medium, color = gearText(focused), modifier = Modifier.weight(1f))
-                                LiveText("›", size = 15.sp, color = gearText(focused, dim = true))
-                            }
+                            com.nuvio.tv.ui.screens.player.PlayerMenuRow(label = "Until I stop it", onClick = { record(null) }, modifier = f(true))
+                            com.nuvio.tv.ui.screens.player.PlayerMenuRow(label = "Until a set time", onClick = { page = "recordTime" }, trailingChevron = true)
                         }
                         "recordTime" -> {
                             // Starts at the show's end (or an hour from now); ◀ ▶ move it 5 minutes at a time.
                             val earliest = remember { roundUpTo5Min(System.currentTimeMillis() + 60_000L) }
                             val latest = remember { earliest + 12 * 60 * 60_000L }
                             var stopAt by remember { mutableStateOf((showEndStopMs ?: (earliest + 55 * 60_000L)).coerceIn(earliest, latest)) }
-                            GearRow(
-                                Modifier.fillMaxWidth().focusRequester(first).onPreviewKeyEvent { e ->
+                            MenuRow(
+                                Modifier.fillMaxWidth().height(40.dp).focusRequester(first).onPreviewKeyEvent { e ->
                                     if (e.type != androidx.compose.ui.input.key.KeyEventType.KeyDown) return@onPreviewKeyEvent false
                                     val step = 5 * 60_000L * (1 + minOf(e.nativeKeyEvent.repeatCount / 4, 5))
                                     when (e.nativeKeyEvent.keyCode) {
@@ -314,185 +332,192 @@ internal fun GearPanel(
                                         else -> false
                                     }
                                 },
-                                onClick = { page = ""; onStartRecording(stopAt) }
+                                onClick = { record(stopAt) }
                             ) { focused ->
-                                LiveText("Stop at", size = 13.sp, weight = FontWeight.Medium, color = gearText(focused), modifier = Modifier.weight(1f))
-                                LiveText(
+                                MenuLabel("Stop at", focused, Modifier.weight(1f))
+                                BarText(
                                     (if (focused) "◀  " else "") + formatClock(stopAt, quickSettings.use24HourClock) + (if (focused) "  ▶" else ""),
-                                    size = 13.sp, weight = FontWeight.Bold, color = gearText(focused)
+                                    LiveBar.MonoValue, menuText(focused)
                                 )
                             }
-                            GearRow(Modifier.fillMaxWidth(), onClick = { page = ""; onStartRecording(stopAt) }) { focused ->
-                                LiveText("Start recording", size = 13.sp, weight = if (focused) FontWeight.Bold else FontWeight.Medium, color = gearText(focused), modifier = Modifier.weight(1f))
-                            }
+                            com.nuvio.tv.ui.screens.player.PlayerMenuRow(label = "Start recording", onClick = { record(stopAt) })
                         }
                         else -> {
                             val rows = remember { streamInfo() }
-                            GearRow(Modifier.fillMaxWidth().focusRequester(first), onClick = { page = "" }) { focused ->
-                                LiveText("Close", size = 13.sp, weight = FontWeight.Bold, color = gearText(focused), modifier = Modifier.weight(1f))
-                            }
                             rows.forEach { (k, v) ->
-                                Row(Modifier.padding(horizontal = 10.dp, vertical = 3.dp)) {
-                                    LiveText(k, size = 12.sp, color = Color.White.copy(alpha = 0.6f), modifier = Modifier.width(100.dp))
-                                    LiveText(v, size = 12.sp, maxLines = 2, modifier = Modifier.weight(1f))
+                                Row(Modifier.padding(horizontal = 14.dp, vertical = 3.dp)) {
+                                    BarText(k, LiveBar.MenuValue, LiveBar.OnSurfaceVariant, Modifier.width(92.dp))
+                                    BarText(v, LiveBar.MenuValue, LiveBar.OnSurface, Modifier.weight(1f), maxLines = 2)
                                 }
                             }
+                            Spacer(Modifier.height(4.dp))
+                            com.nuvio.tv.ui.screens.player.PlayerMenuRow(
+                                label = "Close", onClick = { if (root == "info") onDismiss() else page = "" }, focusRequester = first
+                            )
                         }
                     }
                 }
             } else if (sizing) {
                 // ---- Screen size: the same choices as the movie player; the picture changes as you pick
-                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)) {
-                    LiveText("‹  Screen size", size = 14.sp, weight = FontWeight.Bold, modifier = Modifier.weight(1f))
-                    LiveText("Applies to every channel", size = 11.sp, color = Color.White.copy(alpha = 0.55f))
-                }
-                Spacer(Modifier.height(6.dp))
+                MenuHeader("Screen size", "Every channel")
                 var firstSet = false
                 fun f(on: Boolean): Modifier = if (on && !firstSet) { firstSet = true; Modifier.focusRequester(first) } else Modifier
                 // The one that's on takes focus; the first one if none is.
                 val focusIndex = sizeOptions.indexOfFirst { it.second }.coerceAtLeast(0)
-                sizeOptions.withIndex().toList().chunked(2).forEach { pair ->
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        pair.forEach { (i, opt) ->
-                            GearRow(Modifier.weight(1f).then(f(i == focusIndex)), onClick = { onPickSize(i) }) { focused ->
-                                LiveText(opt.first, size = 13.sp, weight = if (focused || opt.second) FontWeight.Bold else FontWeight.Medium, color = gearText(focused), modifier = Modifier.weight(1f))
-                                if (opt.second) LiveText("✓", size = 13.sp, color = gearText(focused, dim = true))
-                            }
-                        }
-                        if (pair.size == 1) Spacer(Modifier.weight(1f))
+                Column(
+                    Modifier.heightIn(max = 380.dp).verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                ) {
+                    sizeOptions.forEachIndexed { i, opt ->
+                        com.nuvio.tv.ui.screens.player.PlayerMenuRow(
+                            label = opt.first, onClick = { onPickSize(i) }, checked = opt.second, modifier = f(i == focusIndex)
+                        )
                     }
                 }
             } else if (!customizing) {
-                // ---- the four everyday ones, as tiles
-                // Down from Record goes straight to the first button below (the panel puts the
-                // cursor on Record by itself, and from there the default Down search did nothing).
-                val belowRecord = remember { FocusRequester() }
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                // ---- More (Paper 06)
+                Column(
+                    Modifier.heightIn(max = 420.dp).verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                ) {
                     var firstSet = false
                     fun f(): Modifier = if (!firstSet) { firstSet = true; Modifier.focusRequester(first) } else Modifier
-                    if (onRecord != null) GearTile(
-                        Icons.Default.FiberManualRecord, if (recording) "Stop" else "Record", if (recording) "Recording" else null,
-                        Modifier.weight(1f).then(f()).focusProperties { down = belowRecord }, iconTint = LIVE_RED,
-                        // Recording: stops it. Otherwise: how long to record; held, until you stop it.
-                        onClick = if (recording) onRecord else ({ page = "record" }),
-                        onLongClick = if (recording) null else ({ onStartRecording(null) })
-                    )
-                    GearTile(Icons.Default.VolumeUp, "Audio", audioLabel.ifBlank { null }, Modifier.weight(1f).then(f()), onClick = { page = "audio" })
-                    GearTile(Icons.Default.ClosedCaption, "Subtitles", if (captionsOn) "On" else "Off", Modifier.weight(1f).then(f()), onClick = { page = "subs" })
-                    GearTile(
-                        if (isFavorite) Icons.Default.Star else Icons.Default.StarBorder, "Favorite", if (isFavorite) "Saved" else null,
-                        Modifier.weight(1f).then(f()), iconTint = if (isFavorite) Color(0xFFF5C400) else null, onClick = onFavorite
-                    )
-                }
-                Spacer(Modifier.height(8.dp))
-                // ---- the rest, two to a line
-                val items = buildList<Triple<String, String?, () -> Unit>> {
-                    // Watch from the beginning / Go live: first, where it's easiest to reach.
-                    timeAction?.let { add(Triple(it, null, onTimeAction)) }
-                    bell?.let { (label, value, action) -> add(Triple(label, value, action)) }
-                    onMultiview?.let { add(Triple("Add to Multiview", null, it)) }
-                    add(Triple("Screen size", sizeLabel, { sizing = true }))
-                    add(Triple("Sleep timer", sleepLabel, { page = "sleep" }))
-                    add(Triple("Previous channel", null, onPrevious))
-                    add(Triple("Stream info", null, { page = "info" }))
-                    onSearch?.let { add(Triple("Search", null, it)) }
-                    add(Triple("Reload stream", null, onReload))
-                    add(Triple("Hide channel", null, onHide))
-                }
-                items.chunked(2).withIndex().forEach { (rowIndex, pair) ->
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        pair.withIndex().forEach { (colIndex, entry) ->
-                            val (label, value, action) = entry
-                            val target = if (rowIndex == 0 && colIndex == 0) Modifier.focusRequester(belowRecord) else Modifier
-                            GearRow(Modifier.weight(1f).then(target), onClick = action) { focused ->
-                                LiveText(label, size = 13.sp, weight = if (focused) FontWeight.Bold else FontWeight.Medium, color = gearText(focused), modifier = Modifier.weight(1f))
-                                value?.let { LiveText(it, size = 12.sp, color = gearText(focused, dim = true)) }
-                            }
-                        }
-                        if (pair.size == 1) Spacer(Modifier.weight(1f))
+                    @Composable
+                    fun item(icon: ImageVector, label: String, value: String? = null, chevron: Boolean = false, onClick: () -> Unit) {
+                        com.nuvio.tv.ui.screens.player.PlayerMenuRow(
+                            label = label, onClick = onClick, icon = icon, value = value,
+                            trailingChevron = chevron, modifier = f()
+                        )
                     }
-                }
-                Box(Modifier.padding(vertical = 6.dp, horizontal = 4.dp).fillMaxWidth().height(1.dp).background(Color.White.copy(alpha = 0.10f)))
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    GearRow(Modifier.weight(1f), onClick = { customizing = true }) { focused ->
-                        LiveText("Play bar layout", size = 13.sp, weight = FontWeight.Medium, color = gearText(focused), modifier = Modifier.weight(1f))
-                        LiveText("›", size = 15.sp, color = gearText(focused, dim = true))
-                    }
-                    GearRow(Modifier.weight(1f), onClick = onSettings) { focused ->
-                        LiveText("Settings", size = 13.sp, weight = FontWeight.Medium, color = gearText(focused), modifier = Modifier.weight(1f))
-                        LiveText("›", size = 15.sp, color = gearText(focused, dim = true))
-                    }
+                    // Watch from the beginning / Back to live / Go live: first, where it's easiest to reach.
+                    timeAction?.let { item(LiveBarIcons.Restart, it, onClick = onTimeAction) }
+                    item(if (isFavorite) LiveBarIcons.StarOn else LiveBarIcons.Star, if (isFavorite) "Remove from favourites" else "Add to favourites", onClick = onFavorite)
+                    item(LiveBarIcons.ScreenSize, "Screen size", sizeLabel) { sizing = true }
+                    item(LiveBarIcons.Sleep, "Sleep timer", sleepLabel) { page = "sleep" }
+                    onMultiview?.let { item(LiveBarIcons.Multiview, "Add to Multiview", onClick = it) }
+                    onOpenMultiview?.let { item(LiveBarIcons.Multiview, "Open Multiview", onClick = it) }
+                    item(LiveBarIcons.Info, "Stream info") { page = "info" }
+                    item(LiveBarIcons.Reload, "Reload stream", onClick = onReload)
+                    item(LiveBarIcons.Previous, "Previous channel", onClick = onPrevious)
+                    onSearch?.let { item(LiveBarIcons.Search, "Search", onClick = it) }
+                    bell?.let { (label, value, action) -> item(if (label == "Calendar") LiveBarIcons.Calendar else LiveBarIcons.Bell, label, value, onClick = action) }
+                    item(LiveBarIcons.Hide, "Hide channel", onClick = onHide)
+                    // Edge to edge, through the menu's padding (the shared menu divider).
+                    com.nuvio.tv.ui.screens.player.PlayerMenuDivider()
+                    item(LiveBarIcons.Layout, "Play bar layout", chevron = true) { customizing = true }
+                    item(LiveBarIcons.Settings, "Live TV settings", chevron = true, onClick = onSettings)
                 }
             } else {
                 // ---- Play bar layout: a switch for each part; the bar below changes as you go
-                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)) {
-                    LiveText("‹  Play bar layout", size = 14.sp, weight = FontWeight.Bold, modifier = Modifier.weight(1f))
-                    LiveText("The bar changes as you go", size = 11.sp, color = Color.White.copy(alpha = 0.55f))
-                }
-                Spacer(Modifier.height(6.dp))
-                val parts = BarPart.ALL
-                var firstSet = false
-                fun f(): Modifier = if (!firstSet) { firstSet = true; Modifier.focusRequester(first) } else Modifier
-                (parts.map { it as Any } + "reset").chunked(2).forEach { pair ->
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        pair.forEach { entry ->
-                            if (entry is Triple<*, *, *>) {
-                                val key = entry.first as String
-                                val on = key !in hidden
-                                GearRow(Modifier.weight(1f).then(f()), onClick = { onToggle(key) }) { focused ->
-                                    Column(Modifier.weight(1f)) {
-                                        LiveText(entry.second as String, size = 13.sp, weight = if (focused) FontWeight.Bold else FontWeight.Medium, color = gearText(focused))
-                                        (entry.third as String?)?.let { LiveText(it, size = 10.sp, color = gearText(focused, dim = true)) }
-                                    }
-                                    Switch(on, focused)
-                                }
-                            } else {
-                                GearRow(Modifier.weight(1f), onClick = onReset) { focused ->
-                                    LiveText("Reset to default", size = 13.sp, weight = FontWeight.Medium, color = gearText(focused), modifier = Modifier.weight(1f))
-                                }
+                MenuHeader("Play bar layout", "The bar changes as you go")
+                Column(
+                    Modifier.heightIn(max = 400.dp).verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                ) {
+                    var firstSet = false
+                    fun f(): Modifier = if (!firstSet) { firstSet = true; Modifier.focusRequester(first) } else Modifier
+                    BarPart.ALL.forEach { (key, label, note) ->
+                        val on = key !in hidden
+                        MenuRow(Modifier.fillMaxWidth().then(f()), onClick = { onToggle(key) }) { focused ->
+                            Column(Modifier.weight(1f)) {
+                                MenuLabel(label, focused)
+                                note?.let { BarText(it, LiveBar.MenuHint, menuText(focused, dim = true)) }
                             }
+                            FranklinM3eSwitch(checked = on, inverted = focused)
                         }
-                        if (pair.size == 1) Spacer(Modifier.weight(1f))
                     }
-                }
-                // How dark the bar is (OK cycles it).
-                GearRow(Modifier.fillMaxWidth(), onClick = onBackground) { focused ->
-                    Column(Modifier.weight(1f)) {
-                        LiveText("Bar darkness", size = 13.sp, weight = if (focused) FontWeight.Bold else FontWeight.Medium, color = gearText(focused))
-                        LiveText("How dark the play bar is", size = 10.sp, color = gearText(focused, dim = true))
+                    com.nuvio.tv.ui.screens.player.PlayerMenuRow(label = "Reset to default", onClick = onReset)
+                    // How dark the scrim behind the bar is (OK cycles it).
+                    MenuRow(Modifier.fillMaxWidth(), onClick = onBackground) { focused ->
+                        Column(Modifier.weight(1f)) {
+                            MenuLabel("Bar darkness", focused)
+                            BarText("How dark it is behind the bar", LiveBar.MenuHint, menuText(focused, dim = true))
+                        }
+                        BarText(
+                            when (background) { "darker" -> stringResource(R.string.iptv_settings_standard); "solid" -> stringResource(R.string.iptv_settings_darkest); else -> stringResource(R.string.iptv_settings_lightest) },
+                            LiveBar.MenuValue, menuText(focused, dim = true)
+                        )
                     }
-                    LiveText(
-                        when (background) { "darker" -> androidx.compose.ui.res.stringResource(com.nuvio.tv.R.string.iptv_settings_standard); "solid" -> androidx.compose.ui.res.stringResource(com.nuvio.tv.R.string.iptv_settings_darkest); else -> androidx.compose.ui.res.stringResource(com.nuvio.tv.R.string.iptv_settings_lightest) },
-                        size = 13.sp, weight = FontWeight.Medium, color = gearText(focused)
-                    )
-                }
-                // Quick Channels (the row under the bar): its own page, the same choices as Settings.
-                GearRow(Modifier.fillMaxWidth(), onClick = { page = "quick" }) { focused ->
-                    Column(Modifier.weight(1f)) {
-                        LiveText("Quick channels", size = 13.sp, weight = if (focused) FontWeight.Bold else FontWeight.Medium, color = gearText(focused))
-                        LiveText("What it shows and in what order", size = 10.sp, color = gearText(focused, dim = true))
+                    // Quick Channels (the row under the bar): its own page, the same choices as Settings.
+                    MenuRow(Modifier.fillMaxWidth(), onClick = { page = "quick" }) { focused ->
+                        Column(Modifier.weight(1f)) {
+                            MenuLabel("Quick channels", focused)
+                            BarText("What it shows and in what order", LiveBar.MenuHint, menuText(focused, dim = true))
+                        }
+                        BarText(quickChannelsLabel(quickSettings), LiveBar.MenuValue, menuText(focused, dim = true))
+                        MenuChevron(focused)
                     }
-                    LiveText(
-                        quickChannelsLabel(quickSettings),
-                        size = 13.sp, weight = FontWeight.Medium, color = gearText(focused)
-                    )
-                    LiveText("›", size = 15.sp, color = gearText(focused, dim = true))
-                }
-                // Backups & game channels: headings and order (the same choices as Settings).
-                GearRow(Modifier.fillMaxWidth(), onClick = { page = "backups" }) { focused ->
-                    Column(Modifier.weight(1f)) {
-                        LiveText(androidx.compose.ui.res.stringResource(com.nuvio.tv.R.string.iptv_backup_order_title), size = 13.sp, weight = if (focused) FontWeight.Bold else FontWeight.Medium, color = gearText(focused))
-                        LiveText(androidx.compose.ui.res.stringResource(com.nuvio.tv.R.string.iptv_backup_order_gear_hint), size = 10.sp, color = gearText(focused, dim = true))
+                    // Backups & game channels: headings and order (the same choices as Settings).
+                    MenuRow(Modifier.fillMaxWidth(), onClick = { page = "backups" }) { focused ->
+                        Column(Modifier.weight(1f)) {
+                            MenuLabel(stringResource(R.string.iptv_backup_order_title), focused)
+                            BarText(stringResource(R.string.iptv_backup_order_gear_hint), LiveBar.MenuHint, menuText(focused, dim = true), maxLines = 2)
+                        }
+                        BarText(com.nuvio.tv.ui.screens.settings.backupGroupByLabel(quickSettings), LiveBar.MenuValue, menuText(focused, dim = true))
+                        MenuChevron(focused)
                     }
-                    LiveText(
-                        com.nuvio.tv.ui.screens.settings.backupGroupByLabel(quickSettings),
-                        size = 13.sp, weight = FontWeight.Medium, color = gearText(focused)
-                    )
-                    LiveText("›", size = 15.sp, color = gearText(focused, dim = true))
                 }
             }
         }
     }
+}
+
+/** A menu page's title, with a short note on the right (Paper 05: "Record · Sports 1 HD"). */
+@Composable
+private fun MenuHeader(title: String, hint: String?) {
+    Row(
+        Modifier.fillMaxWidth().padding(start = 14.dp, end = 14.dp, top = 6.dp, bottom = 8.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        BarText(title, LiveBar.MenuTitle, LiveBar.OnSurface, Modifier.weight(1f))
+        hint?.let { BarText(it, LiveBar.Small, LiveBar.OnSurfaceMuted, Modifier.widthIn(max = 180.dp)) }
+    }
+}
+
+@Composable
+private fun MenuNote(text: String) {
+    BarText(text, LiveBar.MenuValue, LiveBar.OnSurfaceVariant, Modifier.padding(horizontal = 14.dp, vertical = 6.dp), maxLines = 3)
+}
+
+/** A menu row's label: 12.5 sp, semibold when highlighted. */
+@Composable
+internal fun MenuLabel(text: String, focused: Boolean, modifier: Modifier = Modifier) {
+    BarText(text, if (focused) LiveBar.MenuRowFocused else LiveBar.MenuRow, menuText(focused), modifier)
+}
+
+@Composable
+private fun MenuChevron(focused: Boolean) {
+    Icon(LiveBarIcons.Chevron, contentDescription = null, tint = menuText(focused, dim = true), modifier = Modifier.size(12.dp))
+}
+
+/** Text on a menu row: dark on the white highlight, light otherwise. */
+internal fun menuText(focused: Boolean, dim: Boolean = false): Color = when {
+    focused -> if (dim) LiveBar.OnFocusDim else LiveBar.OnFocus
+    else -> if (dim) LiveBar.OnSurfaceVariant else LiveBar.OnSurface
+}
+
+/**
+ * A menu row with its own content (a switch, a note under the label, ◀ ▶ values), for the rows
+ * [com.nuvio.tv.ui.screens.player.PlayerMenuRow] can't hold. Same look: 40 dp, radius 12, 14 dp
+ * sides, solid white when highlighted.
+ */
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+internal fun MenuRow(modifier: Modifier, onClick: (() -> Unit)?, content: @Composable RowScope.(Boolean) -> Unit) {
+    var focused by remember { mutableStateOf(false) }
+    Row(
+        modifier
+            .heightIn(min = 40.dp)
+            .background(if (focused) LiveBar.Focus else Color.Transparent, LiveBar.MenuRowShape)
+            .onFocusChanged { focused = it.isFocused }
+            .then(
+                if (onClick == null) Modifier.focusable()
+                else Modifier.combinedClickable(interactionSource = remember { MutableInteractionSource() }, indication = null, onClick = onClick)
+            )
+            .padding(horizontal = 14.dp, vertical = 5.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp)
+    ) { content(focused) }
 }
 
 @Composable
@@ -527,6 +552,7 @@ private fun SubtitleAdjustmentRow(
     value: Int,
     range: IntRange,
     step: Int,
+    modifier: Modifier = Modifier,
     onChange: (Int) -> Unit
 ) {
     fun change(next: Int): Boolean {
@@ -535,8 +561,8 @@ private fun SubtitleAdjustmentRow(
         onChange(clamped)
         return true
     }
-    GearRow(
-        modifier = Modifier.fillMaxWidth()
+    MenuRow(
+        modifier = modifier.fillMaxWidth()
             .onPreviewKeyEvent { event ->
                 if (event.type != androidx.compose.ui.input.key.KeyEventType.KeyDown) return@onPreviewKeyEvent false
                 when (event.nativeKeyEvent.keyCode) {
@@ -558,10 +584,10 @@ private fun SubtitleAdjustmentRow(
             },
         onClick = null
     ) { focused ->
-        LiveText(label, size = 13.sp, weight = FontWeight.Medium, color = gearText(focused), modifier = Modifier.weight(1f))
+        LiveText(label, size = 13.sp, weight = FontWeight.Medium, color = menuText(focused), modifier = Modifier.weight(1f))
         LiveText(
             if (focused) "◀  $valueLabel  ▶" else valueLabel,
-            size = 13.sp, weight = FontWeight.Bold, color = gearText(focused),
+            size = 13.sp, weight = FontWeight.Bold, color = menuText(focused),
             modifier = Modifier.clearAndSetSemantics { }
         )
     }
@@ -590,10 +616,10 @@ private fun GearTile(
             .padding(vertical = 9.dp, horizontal = 4.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
-        Icon(icon, contentDescription = null, tint = iconTint ?: gearText(focused), modifier = Modifier.size(20.dp))
+        Icon(icon, contentDescription = null, tint = iconTint ?: menuText(focused), modifier = Modifier.size(20.dp))
         Spacer(Modifier.height(3.dp))
-        LiveText(label, size = 12.sp, weight = FontWeight.SemiBold, color = gearText(focused))
-        LiveText(value ?: " ", size = 10.sp, color = gearText(focused, dim = true), maxLines = 1)
+        LiveText(label, size = 12.sp, weight = FontWeight.SemiBold, color = menuText(focused))
+        LiveText(value ?: " ", size = 10.sp, color = menuText(focused, dim = true), maxLines = 1)
     }
 }
 
@@ -648,8 +674,8 @@ private fun QuickChannelsPages(
         }
         Spacer(Modifier.height(6.dp))
         if (groups.isEmpty()) {
-            GearRow(Modifier.fillMaxWidth().focusRequester(first), onClick = {}) { focused ->
-                LiveText("No groups yet. Add a playlist first.", size = 13.sp, color = gearText(focused), modifier = Modifier.weight(1f))
+            MenuRow(Modifier.fillMaxWidth().focusRequester(first), onClick = {}) { focused ->
+                LiveText("No groups yet. Add a playlist first.", size = 13.sp, color = menuText(focused), modifier = Modifier.weight(1f))
             }
             return
         }
@@ -670,7 +696,7 @@ private fun QuickChannelsPages(
                     )
                 }
                 val on = g.id in chosen
-                GearRow(
+                MenuRow(
                     Modifier.fillMaxWidth().then(if (i == 0) Modifier.focusRequester(first) else Modifier),
                     onClick = {
                         // Ticking adds the group at the end (switched on); unticking takes it out.
@@ -678,10 +704,10 @@ private fun QuickChannelsPages(
                     }
                 ) { focused ->
                     Column(Modifier.weight(1f)) {
-                        LiveText(g.name, size = 13.sp, weight = if (focused) FontWeight.Bold else FontWeight.Medium, color = gearText(focused), maxLines = 1)
-                        LiveText(if (g.count == 1) "1 channel" else "${g.count} channels", size = 10.sp, color = gearText(focused, dim = true))
+                        LiveText(g.name, size = 13.sp, weight = if (focused) FontWeight.Bold else FontWeight.Medium, color = menuText(focused), maxLines = 1)
+                        LiveText(if (g.count == 1) "1 channel" else "${g.count} channels", size = 10.sp, color = menuText(focused, dim = true))
                     }
-                    Switch(on, focused)
+                    FranklinM3eSwitch(checked = on, inverted = focused)
                 }
             }
         }
@@ -700,16 +726,16 @@ private fun QuickChannelsPages(
         Modifier.heightIn(max = 300.dp).verticalScroll(rememberScrollState()),
         verticalArrangement = Arrangement.spacedBy(2.dp)
     ) {
-        GearRow(Modifier.fillMaxWidth().focusRequester(first), onClick = { onUpdate { PanelRowLists.setShown(it, !PanelRowLists.shown(it)) } }) { focused ->
-            LiveText("Show quick channels", size = 13.sp, weight = if (focused) FontWeight.Bold else FontWeight.Medium, color = gearText(focused), modifier = Modifier.weight(1f))
-            Switch(shown, focused)
+        MenuRow(Modifier.fillMaxWidth().focusRequester(first), onClick = { onUpdate { PanelRowLists.setShown(it, !PanelRowLists.shown(it)) } }) { focused ->
+            LiveText("Show quick channels", size = 13.sp, weight = if (focused) FontWeight.Bold else FontWeight.Medium, color = menuText(focused), modifier = Modifier.weight(1f))
+            FranklinM3eSwitch(checked = shown, inverted = focused)
         }
-        GearRow(Modifier.fillMaxWidth(), onClick = { onUpdate { it.copy(panelRowOpens = if (it.panelRowOpens == "first") "last" else "first") } }) { focused ->
+        MenuRow(Modifier.fillMaxWidth(), onClick = { onUpdate { it.copy(panelRowOpens = if (it.panelRowOpens == "first") "last" else "first") } }) { focused ->
             Column(Modifier.weight(1f)) {
-                LiveText("Opens on", size = 13.sp, weight = if (focused) FontWeight.Bold else FontWeight.Medium, color = gearText(focused))
-                LiveText("The list it shows first", size = 10.sp, color = gearText(focused, dim = true))
+                LiveText("Opens on", size = 13.sp, weight = if (focused) FontWeight.Bold else FontWeight.Medium, color = menuText(focused))
+                LiveText("The list it shows first", size = 10.sp, color = menuText(focused, dim = true))
             }
-            LiveText(if (settings.panelRowOpens == "first") "First list" else "Last one used", size = 13.sp, weight = FontWeight.Medium, color = gearText(focused))
+            LiveText(if (settings.panelRowOpens == "first") "First list" else "Last one used", size = 13.sp, weight = FontWeight.Medium, color = menuText(focused))
         }
         LiveText(
             "LISTS · OK turns one on or off, the arrows move it",
@@ -733,10 +759,10 @@ private fun QuickChannelsPages(
                 save(m)
             }
             Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
-                GearRow(Modifier.weight(1f), onClick = { save(lists.map { if (it.id == l.id) it.copy(on = !it.on) else it }) }) { focused ->
+                MenuRow(Modifier.weight(1f), onClick = { save(lists.map { if (it.id == l.id) it.copy(on = !it.on) else it }) }) { focused ->
                     Column(Modifier.weight(1f)) {
-                        LiveText(title, size = 13.sp, weight = if (focused) FontWeight.Bold else FontWeight.Medium, color = gearText(focused), maxLines = 1)
-                        LiveText(subtitle, size = 10.sp, color = gearText(focused, dim = true), maxLines = 1)
+                        LiveText(title, size = 13.sp, weight = if (focused) FontWeight.Bold else FontWeight.Medium, color = menuText(focused), maxLines = 1)
+                        LiveText(subtitle, size = 10.sp, color = menuText(focused, dim = true), maxLines = 1)
                     }
                     Switch(l.on, focused)
                 }
@@ -744,14 +770,14 @@ private fun QuickChannelsPages(
                 GearArrow(Icons.Default.KeyboardArrowDown, "Move down", enabled = index < lists.lastIndex) { move(1) }
             }
         } }
-        GearRow(Modifier.fillMaxWidth(), onClick = onAdd) { focused ->
+        MenuRow(Modifier.fillMaxWidth(), onClick = onAdd) { focused ->
             Column(Modifier.weight(1f)) {
-                LiveText("+  Add a playlist group…", size = 13.sp, weight = if (focused) FontWeight.Bold else FontWeight.Medium, color = gearText(focused))
-                LiveText("Any group from any playlist, your own too", size = 10.sp, color = gearText(focused, dim = true))
+                LiveText("+  Add a playlist group…", size = 13.sp, weight = if (focused) FontWeight.Bold else FontWeight.Medium, color = menuText(focused))
+                LiveText("Any group from any playlist, your own too", size = 10.sp, color = menuText(focused, dim = true))
             }
-            LiveText("›", size = 15.sp, color = gearText(focused, dim = true))
+            LiveText("›", size = 15.sp, color = menuText(focused, dim = true))
         }
-        GearRow(
+        MenuRow(
             Modifier.fillMaxWidth(),
             onClick = {
                 onUpdate {
@@ -761,10 +787,10 @@ private fun QuickChannelsPages(
             }
         ) { focused ->
             Column(Modifier.weight(1f)) {
-                LiveText("Info bar stays for", size = 13.sp, weight = if (focused) FontWeight.Bold else FontWeight.Medium, color = gearText(focused))
-                LiveText("After changing channel or pressing OK", size = 10.sp, color = gearText(focused, dim = true))
+                LiveText("Info bar stays for", size = 13.sp, weight = if (focused) FontWeight.Bold else FontWeight.Medium, color = menuText(focused))
+                LiveText("After changing channel or pressing OK", size = 10.sp, color = menuText(focused, dim = true))
             }
-            LiveText("${settings.infoBannerSeconds} seconds", size = 13.sp, weight = FontWeight.Medium, color = gearText(focused))
+            LiveText("${settings.infoBannerSeconds} seconds", size = 13.sp, weight = FontWeight.Medium, color = menuText(focused))
         }
     }
 }
@@ -828,10 +854,10 @@ private fun BackupOrderPage(
     @Composable
     fun orderRow(key: String, title: String, subtitle: String?, index: Int, size: Int, onMove: (Int) -> Unit) = androidx.compose.runtime.key(key) {
         Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
-            GearRow(Modifier.weight(1f), onClick = {}) { focused ->
+            MenuRow(Modifier.weight(1f), onClick = {}) { focused ->
                 Column(Modifier.weight(1f)) {
-                    LiveText(title, size = 13.sp, weight = if (focused) FontWeight.Bold else FontWeight.Medium, color = gearText(focused), maxLines = 1)
-                    subtitle?.let { LiveText(it, size = 10.sp, color = gearText(focused, dim = true), maxLines = 1) }
+                    LiveText(title, size = 13.sp, weight = if (focused) FontWeight.Bold else FontWeight.Medium, color = menuText(focused), maxLines = 1)
+                    subtitle?.let { LiveText(it, size = 10.sp, color = menuText(focused, dim = true), maxLines = 1) }
                 }
             }
             GearArrow(Icons.Default.KeyboardArrowUp, "Move up", enabled = index > 0) { onMove(-1) }
@@ -847,7 +873,7 @@ private fun BackupOrderPage(
         Modifier.heightIn(max = 300.dp).verticalScroll(rememberScrollState()),
         verticalArrangement = Arrangement.spacedBy(2.dp)
     ) {
-        GearRow(Modifier.fillMaxWidth().focusRequester(first), onClick = {
+        MenuRow(Modifier.fillMaxWidth().focusRequester(first), onClick = {
             onUpdate {
                 it.copy(backupGroupBy = when (bo.groupBy(it)) {
                     bo.SOURCE -> bo.QUALITY
@@ -857,10 +883,10 @@ private fun BackupOrderPage(
             }
         }) { focused ->
             Column(Modifier.weight(1f)) {
-                LiveText(androidx.compose.ui.res.stringResource(com.nuvio.tv.R.string.iptv_backup_order_group_by), size = 13.sp, weight = if (focused) FontWeight.Bold else FontWeight.Medium, color = gearText(focused))
-                LiveText(androidx.compose.ui.res.stringResource(com.nuvio.tv.R.string.iptv_backup_order_group_by_hint), size = 10.sp, color = gearText(focused, dim = true), maxLines = 2)
+                LiveText(androidx.compose.ui.res.stringResource(com.nuvio.tv.R.string.iptv_backup_order_group_by), size = 13.sp, weight = if (focused) FontWeight.Bold else FontWeight.Medium, color = menuText(focused))
+                LiveText(androidx.compose.ui.res.stringResource(com.nuvio.tv.R.string.iptv_backup_order_group_by_hint), size = 10.sp, color = menuText(focused, dim = true), maxLines = 2)
             }
-            LiveText(com.nuvio.tv.ui.screens.settings.backupGroupByLabel(settings), size = 13.sp, weight = FontWeight.Medium, color = gearText(focused))
+            LiveText(com.nuvio.tv.ui.screens.settings.backupGroupByLabel(settings), size = 13.sp, weight = FontWeight.Medium, color = menuText(focused))
         }
         heading(androidx.compose.ui.res.stringResource(com.nuvio.tv.R.string.iptv_backup_order_sources))
         if (sources.isEmpty()) LiveText(androidx.compose.ui.res.stringResource(com.nuvio.tv.R.string.iptv_backup_order_no_sources), size = 12.sp, color = Color.White.copy(alpha = 0.7f), modifier = Modifier.padding(10.dp))
@@ -887,8 +913,8 @@ private fun BackupOrderPage(
             }
         }
         if (bo.customized(settings)) {
-            GearRow(Modifier.fillMaxWidth(), onClick = { onUpdate { bo.reset(it) } }) { focused ->
-                LiveText(androidx.compose.ui.res.stringResource(com.nuvio.tv.R.string.iptv_backup_order_reset), size = 13.sp, weight = FontWeight.Medium, color = gearText(focused), modifier = Modifier.weight(1f))
+            MenuRow(Modifier.fillMaxWidth(), onClick = { onUpdate { bo.reset(it) } }) { focused ->
+                LiveText(androidx.compose.ui.res.stringResource(com.nuvio.tv.R.string.iptv_backup_order_reset), size = 13.sp, weight = FontWeight.Medium, color = menuText(focused), modifier = Modifier.weight(1f))
             }
         }
     }

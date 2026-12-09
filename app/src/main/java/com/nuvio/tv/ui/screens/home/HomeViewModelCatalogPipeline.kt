@@ -206,9 +206,8 @@ internal fun HomeViewModel.recoverHomeContent(reason: String, requestedByUser: B
  * validation can lag the callback, so check again a few times while anything is still missing.
  */
 internal fun HomeViewModel.observeNetworkRecoveryForHome() {
-    val recovery = networkRecovery ?: return
     viewModelScope.launch {
-        recovery.generation
+        networkRecovery.generation
             .drop(1) // current value = state at subscription, not a recovery
             .collectLatest {
                 for (waitMs in longArrayOf(1_500L, 5_000L, 15_000L)) {

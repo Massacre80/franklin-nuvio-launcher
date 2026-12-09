@@ -205,6 +205,8 @@ data class PlayerUiState(
     val pendingSeekPosition: Long? = null, // For resuming from saved progress
     // Parental guide overlay
     val parentalWarnings: List<ParentalWarning> = emptyList(),
+    /** The title's age rating (TV-MA, R…) from its metadata, shown with the advisory. */
+    val parentalRating: String? = null,
     val showParentalGuide: Boolean = false,
     val parentalGuideHasShown: Boolean = false,
     // Skip intro
@@ -453,7 +455,9 @@ sealed class PlayerEvent {
 
 data class ParentalWarning(
     val label: String,
-    val severity: String
+    val severity: String,
+    /** 3 severe, 2 moderate, 1 mild, 0 unknown: the advisory's dash meter. */
+    val level: Int = 0
 )
 
 data class DisplayModeInfo(

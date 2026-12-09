@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Name of the screensaver in Settings > Screensaver (no brand name). -->
+    <string name="screensaver_label">Art and clock</string>
+</resources>

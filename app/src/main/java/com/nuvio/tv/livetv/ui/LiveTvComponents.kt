@@ -405,9 +405,10 @@ internal data class LiveCellColors(val background: Color, val border: Color, val
 @Composable
 internal fun liveCellColors(focused: Boolean, idle: Color, idleText: Color = NuvioTheme.colors.TextPrimary): LiveCellColors {
     if (!focused) return LiveCellColors(idle, Color.Transparent, idleText)
-    // Focus is always the ring (with the theme's soft focus tint behind it); a solid
-    // accent fill means "selected" and is never used for focus.
-    return LiveCellColors(NuvioTheme.colors.FocusBackground, NuvioTheme.colors.FocusRing, NuvioTheme.colors.TextPrimary)
+    // The launcher's focus (design system): a filled light surface with dark text, no ring and
+    // no scaling. A solid accent fill means "selected" and is never used for focus.
+    val c = com.jio.franklin.ui.theme.FranklinTheme.colors
+    return LiveCellColors(c.focusSurface, Color.Transparent, c.onFocusSurface)
 }
 
 /** A focusable row that highlights like TiviMate menus. Supports long press. */
@@ -451,10 +452,12 @@ internal fun LiveFocusRow(
 }
 
 @Composable
-internal fun focusedTextColor(focused: Boolean): Color = NuvioTheme.colors.TextPrimary
+internal fun focusedTextColor(focused: Boolean): Color =
+    if (focused) com.jio.franklin.ui.theme.FranklinTheme.colors.onFocusSurface else NuvioTheme.colors.TextPrimary
 
 @Composable
-internal fun focusedSecondaryTextColor(focused: Boolean): Color = NuvioTheme.colors.TextSecondary
+internal fun focusedSecondaryTextColor(focused: Boolean): Color =
+    if (focused) com.jio.franklin.ui.theme.FranklinTheme.colors.onFocusSurface.copy(alpha = 0.7f) else NuvioTheme.colors.TextSecondary
 
 /**
  * A channel logo, fitted (not cropped) into a wide box: logos are usually see-through pictures
@@ -486,6 +489,89 @@ internal fun ChannelLogo(url: String?, size: Dp, modifier: Modifier = Modifier, 
             )
         }
     }
+}
+
+/**
+ * The guide's channel logo (Paper "Live TV v3 · Guide": a 26dp rounded tile). The channel's own
+ * logo when it loads, on a neutral tile a little wider than tall, since most playlist logos are
+ * wide; otherwise the channel's initials on a colour picked from its name, so every channel still
+ * has a recognisable mark. Same fallback rules as [ChannelLogo] (backup link, dead links skipped).
+ */
+@Composable
+internal fun GuideLogoTile(name: String, url: String?, backup: String?, height: Dp, modifier: Modifier = Modifier) {
+    var failed by remember(url) { mutableStateOf(false) }
+    val shown = when {
+        !url.isNullOrBlank() && !DeadLogos.isDead(url) && !failed -> url
+        !backup.isNullOrBlank() && backup != url && !DeadLogos.isDead(backup) -> backup
+        else -> null
+    }
+    var loaded by remember(shown) { mutableStateOf(false) }
+    val shape = RoundedCornerShape(height * (8f / 26f))
+    if (shown != null) {
+        Box(
+            modifier = modifier
+                .size(width = height * 1.4f, height = height)
+                .clip(shape)
+                .background(if (loaded) com.jio.franklin.ui.theme.FranklinTheme.colors.surfaceContainerHighest else channelTileColor(name)),
+            contentAlignment = Alignment.Center
+        ) {
+            if (!loaded) ChannelInitials(name, height)
+            AsyncImage(
+                model = shown,
+                contentDescription = null,
+                contentScale = ContentScale.Fit,
+                modifier = Modifier.fillMaxSize().padding(3.dp),
+                onSuccess = { loaded = true },
+                onError = {
+                    DeadLogos.failed(shown, it.result.throwable)
+                    if (shown == url) failed = true
+                }
+            )
+        }
+    } else {
+        Box(
+            modifier = modifier.size(height).clip(shape).background(channelTileColor(name)),
+            contentAlignment = Alignment.Center
+        ) { ChannelInitials(name, height) }
+    }
+}
+
+@Composable
+private fun ChannelInitials(name: String, height: Dp) {
+    Text(
+        channelInitials(name),
+        color = Color.White,
+        style = androidx.compose.ui.text.TextStyle(
+            fontFamily = com.jio.franklin.ui.theme.InterFontFamily,
+            fontWeight = FontWeight.Bold,
+            fontSize = (9f * height.value / 26f).sp,
+            lineHeight = (12f * height.value / 26f).sp
+        ),
+        maxLines = 1
+    )
+}
+
+/** Deep colours for the initials tile, picked by the channel's name (always the same one). */
+private val ChannelTileColors = listOf(
+    Color(0xFFE10600), Color(0xFFC8102E), Color(0xFF1D4ED8), Color(0xFF991B1B),
+    Color(0xFF047857), Color(0xFF7C3AED), Color(0xFFB45309), Color(0xFF0E7490)
+)
+
+internal fun channelTileColor(name: String): Color =
+    ChannelTileColors[Math.floorMod(name.trim().lowercase().hashCode(), ChannelTileColors.size)]
+
+/**
+ * Two or three letters for a channel: "BBC Sport" → BBC, "Sports 1 HD" → S1, "ESPN" → ES,
+ * "ASIA-IN| STAR SPORTS 1 HINDI FHD" → SS (the provider's prefix before "|" is left out).
+ */
+internal fun channelInitials(name: String): String {
+    val clean = name.substringAfterLast('|').substringAfterLast(':').trim().ifBlank { name.trim() }
+    val words = clean.split(Regex("[^\\p{L}\\p{N}]+")).filter { it.isNotBlank() }
+    if (words.isEmpty()) return "TV"
+    val first = words[0]
+    if (first.length in 2..3 && first.all { !it.isLetter() || it.isUpperCase() } && first.any { it.isLetter() }) return first
+    if (words.size >= 2) return "${first.first()}${words[1].first()}".uppercase()
+    return first.take(2).uppercase()
 }
 
 /**
@@ -657,8 +743,16 @@ internal fun LiveDialog(
                 }
                 .widthIn(min = minWidth, max = width)
                 .heightIn(max = 620.dp)
-                // The same dark glass as the play bar and the ⚙ panels.
-                .glass(glassColor(glassLevel), RoundedCornerShape(corner))
+                // The launcher's menu surface (Paper "More menu (Discover menu style)"), the same
+                // as the player's menus: surface-container, 1dp outline. Over the video with the
+                // lightest bar setting, a little of the picture still shows through.
+                .clip(RoundedCornerShape(corner))
+                .background(
+                    com.jio.franklin.ui.theme.FranklinTheme.colors.surfaceContainer
+                        .copy(alpha = if (glassLevel == "standard") 0.94f else 1f),
+                    RoundedCornerShape(corner)
+                )
+                .border(1.dp, com.jio.franklin.ui.theme.FranklinTheme.colors.outline, RoundedCornerShape(corner))
                 .padding(pad)
         ) {
             content()
@@ -719,10 +813,6 @@ internal fun LivePlayerSurface(
         },
         update = { view ->
             if (view.player !== player) {
-                (view.videoSurfaceView as? android.view.SurfaceView)?.let { sv ->
-                    view.player?.let { com.nuvio.tv.livetv.player.LivePictureCheck.detach(it, sv) }
-                    player?.let { com.nuvio.tv.livetv.player.LivePictureCheck.attach(it, sv) }
-                }
                 view.player = player
                 if (player != null) onAttached()
             }
@@ -750,12 +840,7 @@ internal fun LivePlayerSurface(
     androidx.compose.runtime.LaunchedEffect(pictureShape, aspectMode) { viewRef?.let { reshape(it) } }
     DisposableEffect(Unit) {
         onDispose {
-            viewRef?.let { v ->
-                val sv = v.videoSurfaceView as? android.view.SurfaceView
-                val p = v.player
-                if (sv != null && p != null) com.nuvio.tv.livetv.player.LivePictureCheck.detach(p, sv)
-                v.player = null
-            }
+            viewRef?.let { v -> v.player = null }
         }
     }
 }
@@ -807,6 +892,24 @@ internal fun formatClock(ms: Long, use24h: Boolean): String {
         clockFormatter(pattern, locale, zone).format(Date(minute * 60_000L))
     }
 }
+
+/**
+ * A clock without am/pm ("10:42"), for the guide's ruler and show times (Paper "Live TV v3 ·
+ * Guide"), where the ruler already says which part of the day it is. 24-hour clocks as usual.
+ */
+internal fun formatClockShort(ms: Long, use24h: Boolean): String {
+    val locale = Locale.getDefault()
+    val zone = java.util.TimeZone.getDefault()
+    val pattern = if (use24h) "HH:mm" else "h:mm"
+    val minute = Math.floorDiv(ms, 60_000L)
+    return clockMemo.get("$minute|$pattern|$locale|${zone.id}") {
+        clockFormatter(pattern, locale, zone).format(Date(minute * 60_000L))
+    }
+}
+
+/** "10:00 – 11:30" (see [formatClockShort]). */
+internal fun formatRangeShort(startMs: Long, stopMs: Long, use24h: Boolean): String =
+    "${formatClockShort(startMs, use24h)} – ${formatClockShort(stopMs, use24h)}"
 
 internal fun formatRange(startMs: Long, stopMs: Long, use24h: Boolean): String =
     "${formatClock(startMs, use24h)} – ${formatClock(stopMs, use24h)}"

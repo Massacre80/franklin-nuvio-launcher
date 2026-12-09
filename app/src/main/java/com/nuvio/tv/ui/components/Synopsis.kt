@@ -77,7 +77,10 @@ fun SynopsisDescription(
     upFocusRequester: FocusRequester? = null,
     downFocusRequester: FocusRequester? = null,
     onFocused: () -> Unit = {},
-    onTruncationChanged: (Boolean) -> Unit = {}
+    onTruncationChanged: (Boolean) -> Unit = {},
+    /** Overrides for the description text; null keeps the default look. */
+    textStyle: androidx.compose.ui.text.TextStyle? = null,
+    textColor: Color? = null
 ) {
     var isFocused by remember { mutableStateOf(false) }
     var isTruncated by rememberSaveable(description, maxLines) { mutableStateOf(false) }
@@ -137,10 +140,10 @@ fun SynopsisDescription(
     ) {
         Text(
             text = description,
-            style = MaterialTheme.typography.bodyMedium.copy(
+            style = (textStyle ?: MaterialTheme.typography.bodyMedium).copy(
                 textDirection = description.contentTextDirection()
             ),
-            color = NuvioTheme.colors.TextPrimary,
+            color = textColor ?: NuvioTheme.colors.TextPrimary,
             maxLines = maxLines,
             overflow = TextOverflow.Ellipsis,
             onTextLayout = { result ->

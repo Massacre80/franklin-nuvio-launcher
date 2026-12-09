@@ -85,3 +85,7 @@ private fun formatSpeed(bytesPerSec: Long): String {
         else -> stringResource(R.string.unit_speed_b_s, bytesPerSec)
     }
 }
+
+/** "4.2 MB/s": the P2P speed as the loading screen's detail line shows it. */
+@Composable
+internal fun formatTorrentSpeed(bytesPerSec: Long): String = formatSpeed(bytesPerSec)

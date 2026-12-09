@@ -72,10 +72,10 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.tv.material3.Border
-import androidx.tv.material3.Button
+import com.nuvio.tv.ui.input.Button
 import androidx.tv.material3.ButtonDefaults
 import androidx.tv.material3.Icon
-import androidx.tv.material3.IconButton
+import com.nuvio.tv.ui.input.IconButton
 import androidx.tv.material3.IconButtonDefaults
 import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.Text
@@ -216,6 +216,9 @@ fun PostPlayRecommendationOverlay(
         }
     }
 
+    // A trailer playing in the recommendation: Back stops it (the player's own Back handles the
+    // rest). The remote's Back reaches back callbacks, not this overlay's key handler.
+    androidx.activity.compose.BackHandler(enabled = state.isVisible && state.isTrailerPlaying) { onStopTrailer() }
     AnimatedVisibility(
         visible = state.isVisible,
         enter = fadeIn(animationSpec = tween(360)),

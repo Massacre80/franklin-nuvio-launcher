@@ -1,5 +1,6 @@
 package com.nuvio.tv.ui.components
 
+import com.jio.franklin.ui.theme.FranklinShapes
 import com.nuvio.tv.ui.theme.NuvioTheme
 
 import androidx.compose.animation.core.LinearEasing
@@ -228,50 +229,30 @@ private fun MetaHeroSkeleton(shimmer: SkeletonShimmer) {
                 .padding(start = NuvioTheme.spacing.xxxl, end = NuvioTheme.spacing.xxxl, bottom = NuvioTheme.spacing.lg),
             verticalArrangement = Arrangement.Bottom
         ) {
-            ShimmerBar(
-                width = 0.4f,
-                height = 100.dp,
-                shimmer = shimmer,
-                cornerRadius = NuvioTheme.spacing.md
-            )
-
-            Spacer(modifier = Modifier.height(NuvioTheme.spacing.lg))
-
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(NuvioTheme.spacing.md),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                ShimmerPill(width = 100.dp, height = NuvioTheme.spacing.xxxl, shimmer = shimmer)
-                Box(
-                    modifier = Modifier
-                        .size(NuvioTheme.spacing.xxxl)
-                        .clip(CircleShape)
-                        .shimmerBackground(shimmer)
-                )
+            // Paper 11 · Detail 00: meta line, logo, three description lines, the connected group.
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                ShimmerPill(width = 50.dp, height = 18.dp, shimmer = shimmer)
+                ShimmerBar(width = 170.dp, height = 9.dp, shimmer = shimmer, cornerRadius = 5.dp)
             }
-
-            Spacer(modifier = Modifier.height(NuvioTheme.spacing.lg))
-
-            ShimmerBar(width = 0.5f, height = 14.dp, shimmer = shimmer, cornerRadius = 10.dp)
-            Spacer(modifier = Modifier.height(10.dp))
-            ShimmerBar(width = 0.6f, height = NuvioTheme.spacing.lg, shimmer = shimmer, cornerRadius = 10.dp)
-            Spacer(modifier = Modifier.height(6.dp))
-            ShimmerBar(width = 0.55f, height = NuvioTheme.spacing.lg, shimmer = shimmer, cornerRadius = 10.dp)
-
-            Spacer(modifier = Modifier.height(NuvioTheme.spacing.md))
-
-            Row(horizontalArrangement = Arrangement.spacedBy(NuvioTheme.spacing.md)) {
-                ShimmerBar(width = 96.dp, height = 14.dp, shimmer = shimmer, cornerRadius = 10.dp)
-                ShimmerBar(width = 72.dp, height = 14.dp, shimmer = shimmer, cornerRadius = 10.dp)
-                ShimmerBar(width = 84.dp, height = 14.dp, shimmer = shimmer, cornerRadius = 10.dp)
-                ShimmerBar(width = 64.dp, height = 14.dp, shimmer = shimmer, cornerRadius = 10.dp)
-            }
-
-            Spacer(modifier = Modifier.height(NuvioTheme.spacing.sm))
-
-            Row(horizontalArrangement = Arrangement.spacedBy(NuvioTheme.spacing.md)) {
-                ShimmerBar(width = 72.dp, height = NuvioTheme.spacing.md, shimmer = shimmer, cornerRadius = 10.dp)
-                ShimmerBar(width = NuvioTheme.spacing.huge, height = NuvioTheme.spacing.md, shimmer = shimmer, cornerRadius = 10.dp)
+            Spacer(modifier = Modifier.height(12.dp))
+            ShimmerBar(width = 196.dp, height = 76.dp, shimmer = shimmer, cornerRadius = 10.dp)
+            Spacer(modifier = Modifier.height(14.dp))
+            ShimmerBar(width = 400.dp, height = 9.dp, shimmer = shimmer, cornerRadius = 5.dp)
+            Spacer(modifier = Modifier.height(9.dp))
+            ShimmerBar(width = 380.dp, height = 9.dp, shimmer = shimmer, cornerRadius = 5.dp)
+            Spacer(modifier = Modifier.height(9.dp))
+            ShimmerBar(width = 210.dp, height = 9.dp, shimmer = shimmer, cornerRadius = 5.dp)
+            Spacer(modifier = Modifier.height(16.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(FranklinShapes.GroupGap)) {
+                val widths = listOf(108.dp, 78.dp, 94.dp, 40.dp)
+                widths.forEachIndexed { index, width ->
+                    Box(
+                        modifier = Modifier
+                            .size(width = width, height = 36.dp)
+                            .clip(FranklinShapes.connectedButton(FranklinShapes.groupPosition(index, widths.size), 36.dp))
+                            .shimmerBackground(shimmer)
+                    )
+                }
             }
         }
     }
@@ -298,28 +279,16 @@ private fun EpisodesRowSkeleton(
     LazyRow(
         modifier = Modifier.fillMaxWidth(),
         contentPadding = PaddingValues(horizontal = NuvioTheme.spacing.xxxl, vertical = NuvioTheme.spacing.lg),
-        horizontalArrangement = Arrangement.spacedBy(NuvioTheme.spacing.lg)
+        horizontalArrangement = Arrangement.spacedBy(13.dp)
     ) {
+        // Paper 11 · Detail 00: plain 214x122 cards, radius 14.
         items(5) {
-            Column(
+            Box(
                 modifier = Modifier
-                    .width(280.dp)
-                    .clip(RoundedCornerShape(NuvioTheme.radii.md))
+                    .size(width = 214.dp, height = 122.dp)
+                    .clip(RoundedCornerShape(14.dp))
                     .background(cardColor)
-            ) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(158.dp)
-                        .clip(RoundedCornerShape(topStart = NuvioTheme.spacing.md, topEnd = NuvioTheme.spacing.md))
-                        .shimmerBackground(shimmer)
-                )
-                Column(modifier = Modifier.padding(NuvioTheme.spacing.md)) {
-                    ShimmerBar(width = 160.dp, height = 14.dp, shimmer = shimmer, cornerRadius = 10.dp)
-                    Spacer(modifier = Modifier.height(NuvioTheme.spacing.sm))
-                    ShimmerBar(width = 120.dp, height = NuvioTheme.spacing.md, shimmer = shimmer, cornerRadius = 10.dp)
-                }
-            }
+            )
         }
     }
 }

@@ -579,13 +579,22 @@ internal fun PlayerRuntimeController.fetchParentalGuide(id: String?, type: Strin
                     "mild" -> context.getString(R.string.parental_severity_mild)
                     else -> it.second
                 }
-                ParentalWarning(label = labels[it.first] ?: it.first, severity = localizedSeverity)
+                val level = when (it.second.lowercase()) {
+                    "severe" -> 3
+                    "moderate" -> 2
+                    "mild" -> 1
+                    else -> 0
+                }
+                ParentalWarning(label = labels[it.first] ?: it.first, severity = localizedSeverity, level = level)
             }
             .take(5)
 
+        val rating = type?.let { t -> runCatching { metaRepository.getCachedMeta(t, id)?.ageRating }.getOrNull() }
+            ?.trim()?.takeIf { it.isNotBlank() && it.length <= 12 }
         _uiState.update {
             it.copy(
                 parentalWarnings = warnings,
+                parentalRating = rating,
                 showParentalGuide = false,
                 parentalGuideHasShown = false
             )

@@ -2,6 +2,7 @@
 
 package com.nuvio.tv.ui.components
 
+import com.jio.franklin.ui.components.tvPointerClick
 import android.graphics.Bitmap
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
@@ -119,6 +120,7 @@ fun InstalledAppCard(
             onLongClick = onLongClick,
             modifier = modifier
                 .onFocusChanged { focused = it.isFocused }
+                .tvPointerClick(shape = cardShape, onLongClick = onLongClick, onClick = onClick)
                 .fillMaxSize()
                 .aspectRatio(
                     when {

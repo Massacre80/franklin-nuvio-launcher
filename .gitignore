@@ -68,3 +68,4 @@ status-page/
 keystore/
 *.jks
 .kotlin/
+/.idea/deploymentTargetSelector.xml

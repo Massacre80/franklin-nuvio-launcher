@@ -14,13 +14,16 @@ internal fun Modifier.playerProgressFill(
     progress: () -> Float,
     bufferedProgress: () -> Float,
     bufferedColor: Color,
-    playedBrush: Brush
+    playedBrush: Brush,
+    bufferedAlpha: Float = 0.35f,
+    /** Pill ends (Franklin seek bar) instead of 3dp corners. */
+    pill: Boolean = false
 ): Modifier = drawBehind {
-    val radius = CornerRadius(3.dp.toPx())
+    val radius = if (pill) CornerRadius(size.height / 2f) else CornerRadius(3.dp.toPx())
     val buffered = bufferedProgress().coerceIn(0f, 1f)
     if (buffered > 0f) {
         drawRoundRect(
-            color = bufferedColor.copy(alpha = 0.35f),
+            color = bufferedColor.copy(alpha = bufferedAlpha),
             size = Size(size.width * buffered, size.height),
             cornerRadius = radius
         )

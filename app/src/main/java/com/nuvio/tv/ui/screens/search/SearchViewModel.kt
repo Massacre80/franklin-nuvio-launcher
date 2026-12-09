@@ -6,6 +6,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.nuvio.tv.R
 import com.nuvio.tv.core.network.NetworkResult
+import com.nuvio.tv.core.search.addonSearchTargets
 import com.nuvio.tv.data.local.DiscoverSelectionDataStore
 import com.nuvio.tv.data.local.LayoutPreferenceDataStore
 import com.nuvio.tv.data.local.SearchHistoryDataStore
@@ -59,6 +60,7 @@ class SearchViewModel @Inject constructor(
     private val watchedSeriesStateHolder: com.nuvio.tv.data.local.WatchedSeriesStateHolder,
     val posterOptions: com.nuvio.tv.ui.components.posteroptions.PosterOptionsController,
     private val serverCatalog: ServerCatalog,
+    private val addonSearchEngine: com.nuvio.tv.core.search.AddonSearchEngine,
     @ApplicationContext private val context: Context
 ) : ViewModel() {
 
@@ -921,8 +923,7 @@ class SearchViewModel @Inject constructor(
         }
     }
 
-    private suspend fun searchAddons(): List<Addon> =
-        addonRepository.getInstalledAddons().first().enabledAddons() + serverCatalog.searchAddons.first()
+    private suspend fun searchAddons(): List<Addon> = addonSearchEngine.searchAddons()
 
     private suspend fun loadDiscoverCatalogs() {
         if (_uiState.value.discoverLocation == DiscoverLocation.OFF) return
@@ -1193,26 +1194,9 @@ class SearchViewModel @Inject constructor(
         return filtered.firstOrNull { it.key == preferredKey } ?: filtered.firstOrNull()
     }
 
-    private fun buildSearchTargets(addons: List<Addon>): List<Pair<Addon, CatalogDescriptor>> {
-        val allSearchTargets = addons.flatMap { addon ->
-            addon.catalogs
-                .filter { catalog -> catalog.isSearchable() }
-                .map { catalog -> addon to catalog }
-        }
-
-        return allSearchTargets
-    }
-
-    /**
-     * A catalog is only searchable if a search is all it needs. One that also requires something we
-     * cannot supply, a mandatory genre for instance, answers with an error or nothing at all, so
-     * querying it just costs a request per keystroke and leaves a row that never fills in.
-     */
-    private fun CatalogDescriptor.isSearchable(): Boolean =
-        supportsExtra("search") &&
-            extra.none { property ->
-                property.isRequired && !property.name.equals("search", ignoreCase = true)
-            }
+    /** Shared with the assistant's search (AddonSearchEngine): every searchable catalog, in manifest order. */
+    private fun buildSearchTargets(addons: List<Addon>): List<Pair<Addon, CatalogDescriptor>> =
+        addons.addonSearchTargets()
 
     private fun catalogKey(addonId: String, addonBaseUrl: String, type: String, catalogId: String): String {
         return catalogRowStableKey(addonId, addonBaseUrl, type, catalogId)

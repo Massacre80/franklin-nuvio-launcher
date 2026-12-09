@@ -278,6 +278,10 @@ class PlayerViewModel @Inject constructor(
         controller.onUserInteraction()
     }
 
+    fun onPointerActivity() {
+        controller.onPointerActivity()
+    }
+
     fun hideControls() {
         controller.hideControls()
     }

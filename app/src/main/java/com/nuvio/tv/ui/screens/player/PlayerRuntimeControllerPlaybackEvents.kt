@@ -1759,6 +1759,13 @@ internal fun PlayerRuntimeController.cancelPauseOverlay() {
     _uiState.update { it.copy(showPauseOverlay = false) }
 }
 
+/** The mouse moved over the video: the controls come up (or stay up) as with a remote press. */
+fun PlayerRuntimeController.onPointerActivity() {
+    val s = _uiState.value
+    if (s.error != null || s.showPauseOverlay) { onUserInteraction(); return }
+    if (s.showControls) scheduleHideControls() else showControlsTemporarily()
+}
+
 fun PlayerRuntimeController.onUserInteraction() {
     if (_uiState.value.showPauseOverlay) {
         cancelPauseOverlay()

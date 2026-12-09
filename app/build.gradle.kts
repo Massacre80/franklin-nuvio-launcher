@@ -355,6 +355,8 @@ android {
     buildFeatures {
         compose = true
         buildConfig = true
+        // For the assistant search authority string (androidComponents below).
+        resValues = true
     }
 
     sourceSets {
@@ -449,6 +451,18 @@ if (livetvIsTestBuild) {
 }
 
 androidComponents {
+    // res/xml/searchable.xml names the assistant's search provider, whose authority is
+    // "<applicationId>.search" (the manifest's ${applicationId}.search). Resource XML can't use
+    // manifest placeholders, so the string is made per variant, lazily, so it follows every
+    // applicationId set below.
+    onVariants { variant ->
+        variant.resValues.put(
+            variant.makeResValueKey("string", "assistant_search_authority"),
+            variant.applicationId.map { id ->
+                com.android.build.api.variant.ResValue("$id.search", "Assistant search provider authority")
+            }
+        )
+    }
     onVariants(selector().withBuildType("debug")) { variant ->
         val isPlaystore = variant.productFlavors.any { it.second == "playstore" }
         // FRANKLIN_DEV_APP_ID=true (local.properties, this machine only): debug installs as
@@ -467,6 +481,15 @@ androidComponents {
         val isPlaystore = variant.productFlavors.any { it.second == "playstore" }
         val testBuild = (findProperty("livetvTestBuild") as String?)?.toBoolean() == true
         if (!isPlaystore) variant.applicationId.set(if (testBuild) "com.franklin.tv.test" else "com.franklin.tv")
+    }
+    // The baseline profile plugin's own build types (non-minified for profile collection, minified for
+    // macrobenchmarks) inherit "com.franklin.tv", the ROM's platform-signed system app. Give them their own
+    // ids so a profile run can never install over (or uninstall) the box's launcher or its dev install.
+    onVariants(selector().withBuildType("nonMinifiedRelease")) { variant ->
+        if (variant.productFlavors.none { it.second == "playstore" }) variant.applicationId.set("com.franklin.tv.bp")
+    }
+    onVariants(selector().withBuildType("benchmarkRelease")) { variant ->
+        if (variant.productFlavors.none { it.second == "playstore" }) variant.applicationId.set("com.franklin.tv.bench")
     }
     // Only the full flavor ships the in-app updater.
     onVariants(selector().withFlavor("distribution" to "full")) { variant ->
@@ -520,9 +543,10 @@ baselineProfile {
     saveInSrc = true
     mergeIntoMain = true
     baselineProfileOutputDir = "generated/baselineProfiles"
-    filter {
-        include("com.nuvio.tv.**")
-    }
+    // No package filter: keep every rule the generator records for code in this APK. The cold start
+    // spends ~270 ms building the Supabase client (Ktor + kotlin-reflect metadata parsing, measured
+    // on the box), and a filter limited to the app's own and Compose packages dropped exactly those
+    // library methods, leaving them to the interpreter and JIT on every launch.
 }
 
 sentry {
@@ -642,6 +666,11 @@ dependencies {
     implementation(libs.coil.svg)
     implementation(libs.coil.network.okhttp)
     implementation(libs.coil.network.cache.control)
+
+    // Screensaver cut-outs, made while the TV is dreaming (SubjectCutter): ML Kit selfie
+    // segmentation, bundled (the model is in the APK). ML Kit's subject segmentation is unbundled and
+    // the TV edition of Play services never delivers its model, so it isn't used.
+    implementation("com.google.mlkit:segmentation-selfie:16.0.0-beta6")
 
     // Navigation
     implementation(libs.navigation.compose)
