@@ -3,73 +3,120 @@ package com.nuvio.tv.screensaver
 import android.content.Context
 import android.graphics.Bitmap
 import android.util.Log
-import com.google.android.gms.tasks.Task
-import com.google.mlkit.common.MlKit
-import com.google.mlkit.common.sdkinternal.MlKitContext
-import com.google.mlkit.vision.common.InputImage
-import com.google.mlkit.vision.segmentation.Segmentation
-import com.google.mlkit.vision.segmentation.Segmenter
-import com.google.mlkit.vision.segmentation.selfie.SelfieSegmenterOptions
-import kotlinx.coroutines.suspendCancellableCoroutine
+import org.tensorflow.lite.Interpreter
+import java.io.FileInputStream
+import java.nio.ByteBuffer
 import java.nio.ByteOrder
-import java.util.concurrent.Executor
-import kotlin.coroutines.resume
+import java.nio.channels.FileChannel
 
 /**
- * Finds the people in an artwork with ML Kit selfie segmentation, one image at a time on
- * [executor], only while the TV is dreaming. The model is bundled in the APK, so it works without
- * Google Play services (ML Kit's subject segmentation needs Play services to deliver its model,
- * which the TV edition doesn't). Pictures without a person get no cut-out and show one of the
- * layouts that don't need one.
+ * Finds the subject of an artwork (people, and the main object when there are none) with
+ * U²-Net-p salient-object segmentation (https://github.com/xuebinqin/U-2-Net, Apache-2.0), run on
+ * LiteRT from the model bundled in the APK. It works without Google Play services: ML Kit's
+ * subject segmentation needs Play services to deliver its model, which the TV edition never does.
+ * Runs one image at a time on the screensaver's ingest thread, only while the TV is dreaming.
  */
-internal class SubjectCutter(private val context: Context, private val executor: Executor) {
-    private var segmenter: Segmenter? = null
+internal class SubjectCutter(private val context: Context) {
+    private var interpreter: Interpreter? = null
+    private var failed = false
 
-    private fun client(): Segmenter? {
-        segmenter?.let { return it }
+    private fun model(): Interpreter? {
+        interpreter?.let { return it }
+        if (failed) return null
         return runCatching {
-            // ML Kit normally initialises itself at app start (its init provider); a second
-            // initialize() throws, so only do it when that didn't happen.
-            runCatching { MlKitContext.getInstance() }.onFailure { MlKit.initialize(context.applicationContext) }
-            Segmentation.getClient(
-                SelfieSegmenterOptions.Builder()
-                    .setDetectorMode(SelfieSegmenterOptions.SINGLE_IMAGE_MODE)
-                    .setExecutor(executor)
-                    .build(),
-            )
-        }.onFailure { Log.w(TAG, "segmentation unavailable", it) }.getOrNull().also { segmenter = it }
+            val buffer = context.assets.openFd(MODEL).use { fd ->
+                FileInputStream(fd.fileDescriptor).channel.use {
+                    it.map(FileChannel.MapMode.READ_ONLY, fd.startOffset, fd.declaredLength)
+                }
+            }
+            Interpreter(buffer, Interpreter.Options().setNumThreads(THREADS))
+        }.onFailure {
+            failed = true
+            Log.w(TAG, "model unavailable", it)
+        }.getOrNull().also { interpreter = it }
     }
 
-    /** Foreground confidence (0..1) for each pixel of [small], row by row; null if it can't. */
+    /** Subject confidence (0..1) for each pixel of [small], row by row; null if it can't. */
+    @Suppress("RedundantSuspendModifier")
     suspend fun confidence(small: Bitmap): FloatArray? {
-        val client = client() ?: return null
-        val mask = runCatching { await(client.process(InputImage.fromBitmap(small, 0))) }
+        val model = model() ?: return null
+        return runCatching { run(model, small) }
             .onFailure { Log.w(TAG, "segmentation failed", it) }
-            .getOrNull() ?: return null
-        // Without enableRawSizeMask the mask is the input's size: one native-order float per pixel.
-        if (mask.width != small.width || mask.height != small.height) return null
-        val floats = mask.buffer.apply { rewind() }.order(ByteOrder.nativeOrder()).asFloatBuffer()
-        val out = FloatArray(small.width * small.height)
-        if (floats.remaining() < out.size) return null
-        floats.get(out)
+            .getOrNull()
+    }
+
+    private fun run(model: Interpreter, small: Bitmap): FloatArray {
+        val input = model.getInputTensor(0)
+        val nchw = input.shape()[1] == 3
+        val side = if (nchw) input.shape()[2] else input.shape()[1]
+
+        // U²-Net's preprocessing: RGB scaled by the image's brightest channel value, then the
+        // ImageNet mean and deviation.
+        // Shrunk area-aware (Pillow's bilinear), as the model was run when the layouts were tuned.
+        val smallPx = IntArray(small.width * small.height)
+        small.getPixels(smallPx, 0, small.width, 0, 0, small.width, small.height)
+        val px = Resample.resize(smallPx, small.width, small.height, side, side, Resample.Filter.BILINEAR)
+        var peak = 1
+        for (p in px) peak = maxOf(peak, (p shr 16) and 0xFF, (p shr 8) and 0xFF, p and 0xFF)
+        val inBuf = ByteBuffer.allocateDirect(4 * 3 * side * side).order(ByteOrder.nativeOrder())
+        val plane = side * side
+        val fin = inBuf.asFloatBuffer()
+        for (i in px.indices) {
+            val p = px[i]
+            val r = (((p shr 16) and 0xFF).toFloat() / peak - MEAN[0]) / STD[0]
+            val g = (((p shr 8) and 0xFF).toFloat() / peak - MEAN[1]) / STD[1]
+            val b = ((p and 0xFF).toFloat() / peak - MEAN[2]) / STD[2]
+            if (nchw) {
+                fin.put(i, r); fin.put(plane + i, g); fin.put(2 * plane + i, b)
+            } else {
+                fin.put(3 * i, r); fin.put(3 * i + 1, g); fin.put(3 * i + 2, b)
+            }
+        }
+
+        // The first output is the fused, full-resolution map (already 0..1).
+        val outBuf = ByteBuffer.allocateDirect(4 * plane).order(ByteOrder.nativeOrder())
+        val outputs = HashMap<Int, Any>()
+        outputs[0] = outBuf
+        for (k in 1 until model.outputTensorCount) {
+            outputs[k] = ByteBuffer.allocateDirect(model.getOutputTensor(k).numBytes()).order(ByteOrder.nativeOrder())
+        }
+        model.runForMultipleInputsOutputs(arrayOf(inBuf), outputs)
+        outBuf.rewind()
+        val map = FloatArray(plane)
+        outBuf.asFloatBuffer().get(map)
+
+        // Bilinear back up to [small]'s size.
+        val w = small.width
+        val h = small.height
+        val out = FloatArray(w * h)
+        for (y in 0 until h) {
+            val sy = ((y + 0.5f) * side / h - 0.5f).coerceIn(0f, side - 1f)
+            val y0 = sy.toInt()
+            val y1 = minOf(y0 + 1, side - 1)
+            val fy = sy - y0
+            for (x in 0 until w) {
+                val sx = ((x + 0.5f) * side / w - 0.5f).coerceIn(0f, side - 1f)
+                val x0 = sx.toInt()
+                val x1 = minOf(x0 + 1, side - 1)
+                val fx = sx - x0
+                val top = map[y0 * side + x0] + (map[y0 * side + x1] - map[y0 * side + x0]) * fx
+                val bottom = map[y1 * side + x0] + (map[y1 * side + x1] - map[y1 * side + x0]) * fx
+                out[y * w + x] = (top + (bottom - top) * fy).coerceIn(0f, 1f)
+            }
+        }
         return out
     }
 
     fun close() {
-        runCatching { segmenter?.close() }
-        segmenter = null
-    }
-
-    private suspend fun <T> await(task: Task<T>): T? = suspendCancellableCoroutine { cont ->
-        task.addOnSuccessListener(executor) { if (cont.isActive) cont.resume(it) }
-        task.addOnFailureListener(executor) { e ->
-            Log.w(TAG, "task failed", e)
-            if (cont.isActive) cont.resume(null)
-        }
-        task.addOnCanceledListener(executor) { if (cont.isActive) cont.resume(null) }
+        runCatching { interpreter?.close() }
+        interpreter = null
     }
 
     private companion object {
         const val TAG = "ScreensaverCutter"
+        const val MODEL = "screensaver/u2netp_320.tflite"
+        const val THREADS = 4
+        val MEAN = floatArrayOf(0.485f, 0.456f, 0.406f)
+        val STD = floatArrayOf(0.229f, 0.224f, 0.225f)
     }
 }

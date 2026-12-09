@@ -171,11 +171,5 @@
 -keep class com.k2fsa.sherpa.onnx.** { *; }
 -keep interface com.k2fsa.sherpa.onnx.** { *; }
 
-# ML Kit (screensaver subject cut-out): its component registrars are named only in the merged
-# manifest (MlKitComponentDiscoveryService meta-data) and created by reflection. R8 full mode
-# keeps the class names but drops their no-arg constructors, so ML Kit finds no components and
-# SubjectSegmentation.getClient() fails. Keep the constructors and getComponents().
--keep class * implements com.google.firebase.components.ComponentRegistrar {
-    public <init>();
-    public java.util.List getComponents();
-}
+# LiteRT (screensaver cut-outs): the native interpreter calls back into these classes by name.
+-keep class org.tensorflow.lite.** { *; }

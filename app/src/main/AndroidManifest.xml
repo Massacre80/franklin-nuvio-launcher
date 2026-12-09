@@ -253,12 +253,6 @@
                 <category android:name="android.intent.category.DEFAULT" />
             </intent-filter>
         </service>
-        <!-- ML Kit would otherwise start itself with every launch of the app; the screensaver
-             starts it only when it first cuts out a subject (MlKit.initialize). -->
-        <provider
-            android:name="com.google.mlkit.common.internal.MlKitInitProvider"
-            android:authorities="${applicationId}.mlkitinitprovider"
-            tools:node="remove" />
 
         <profileable android:shell="true" />
     </application>

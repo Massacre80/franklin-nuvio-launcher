@@ -6,15 +6,12 @@ import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.graphics.Matrix
 import android.graphics.Paint
-import android.graphics.PorterDuff
-import android.graphics.PorterDuffXfermode
-import android.graphics.Rect
+import android.text.format.DateFormat
 import android.util.Log
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.json.JSONObject
 import java.io.File
-import java.nio.ByteBuffer
 import java.security.MessageDigest
 
 /**
@@ -32,8 +29,18 @@ internal class ArtLayerStore(private val context: Context, http: OkHttpClient) {
 
     fun isReady(item: ArtItem): Boolean = item.source == ArtSource.PACK || meta(item.key) != null
 
-    /** True when the art is stored but its cut-out was never tried (no model at the time). */
-    fun needsCutout(item: ArtItem): Boolean = meta(item.key)?.optBoolean("tried", false) == false
+    /**
+     * True when the art is stored but its cut-out was never tried (no model at the time), or was
+     * made by an older cut-out version ([CUT_VERSION]; version 1 saved opaque rectangles).
+     */
+    fun needsCutout(item: ArtItem): Boolean = meta(item.key)?.let {
+        !it.optBoolean("tried", false) || it.optInt("cutV", 1) < CUT_VERSION ||
+            // Prepared before its logo was known: the layouts that use the title's logo need it.
+            // (Tried once per logo link, so a broken link doesn't re-prepare the art every time.)
+            (item.logoUrl != null && it.optString("logoUrl") != item.logoUrl && !File(dir, "${item.key}_logo.png").exists()) ||
+            // The digit checks were made for the other clock (12 h vs 24 h).
+            it.optJSONObject("fits")?.let { f -> f.optBoolean("h24") != DateFormat.is24HourFormat(context) } == true
+    } == true
 
     private fun meta(key: String): JSONObject? {
         val f = File(dir, "$key.json")
@@ -57,10 +64,21 @@ internal class ArtLayerStore(private val context: Context, http: OkHttpClient) {
             decoded
         }
         try {
-            val json = JSONObject().put("url", url).put("tried", cutter != null)
-            if (cutter != null) cutOut(item.key, frame, cutter, json, mediaTitle(item))
-            runCatching { json.put("ana", ArtAnalyzer.analyze(frame)) }
-                .onFailure { Log.w(TAG, "analysis failed ${item.key}", it) }
+            val json = JSONObject().put("url", url).put("tried", cutter != null).put("cutV", CUT_VERSION)
+            item.logoUrl?.let { json.put("logoUrl", it) }
+            val ana = runCatching { ArtAnalyzer.analyze(frame) }
+                .onFailure { Log.w(TAG, "analysis failed ${item.key}", it) }.getOrNull()
+            ana?.let { json.put("ana", it) }
+            val logo = item.logoUrl?.let { logo(item.key, it) }
+            // A cut-out made again replaces the old one, or none is kept if the subject isn't usable.
+            if (cutter != null) {
+                File(dir, "${item.key}_fg.webp").delete()
+                try {
+                    cutOut(item, frame, cutter, json, ana, logo)
+                } finally {
+                    logo?.recycle()
+                }
+            }
             File(dir, "${item.key}.json").writeText(json.toString())
         } finally {
             frame.recycle()
@@ -101,64 +119,127 @@ internal class ArtLayerStore(private val context: Context, http: OkHttpClient) {
     }
 
     /**
-     * Cuts the subject out of [frame]: the model looks at a 960x540 copy, its mask is tightened
-     * (confidence 0.55..0.85, which also pulls the edge in by about a pixel so no old background
-     * fringes) and scaled up over the full frame. Kept only when the subject covers 3-45% of the
-     * clock's box (design 09), so the time stays readable; otherwise the art shows Cinematic.
+     * The title's logo, kept as `<key>_logo.png` (at most [LOGO_MAX_W] wide, trimmed to its ink):
+     * returned as a software bitmap for the planner, decoded again for showing.
      */
-    private suspend fun cutOut(key: String, frame: Bitmap, cutter: SubjectCutter, json: JSONObject, title: String?) {
-        val small = Bitmap.createScaledBitmap(frame, MASK_W, MASK_H, true)
+    private fun logo(key: String, url: String): Bitmap? = runCatching {
+        val f = File(dir, "${key}_logo.png")
+        if (!f.exists()) {
+            val bytes = download(url) ?: return null
+            val raw = BitmapFactory.decodeByteArray(bytes, 0, bytes.size) ?: return null
+            val trimmed = trimToInk(raw)
+            if (trimmed !== raw) raw.recycle()
+            val k = minOf(1f, LOGO_MAX_W.toFloat() / trimmed.width)
+            val out = if (k < 1f) Bitmap.createScaledBitmap(trimmed, (trimmed.width * k).toInt().coerceAtLeast(1), (trimmed.height * k).toInt().coerceAtLeast(1), true) else trimmed
+            if (out !== trimmed) trimmed.recycle()
+            f.outputStream().use { out.compress(Bitmap.CompressFormat.PNG, 100, it) }
+            return out
+        }
+        BitmapFactory.decodeFile(f.path)
+    }.onFailure { Log.w(TAG, "logo failed $key: ${it.message}") }.getOrNull()
+
+    private fun trimToInk(b: Bitmap): Bitmap {
+        val w = b.width; val h = b.height
+        val px = IntArray(w * h)
+        b.getPixels(px, 0, w, 0, 0, w, h)
+        var x0 = w; var y0 = h; var x1 = -1; var y1 = -1
+        for (y in 0 until h) for (x in 0 until w) if ((px[y * w + x] ushr 24) > 8) {
+            if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y
+        }
+        if (x1 < 0 || (x0 == 0 && y0 == 0 && x1 == w - 1 && y1 == h - 1)) return b
+        return Bitmap.createBitmap(b, x0, y0, x1 - x0 + 1, y1 - y0 + 1)
+    }
+
+    /**
+     * Cuts the subject out of [frame]: the model looks at a 960x540 copy; SubjectMask cleans and
+     * grades its outline; ArtPlanner works out where every clock family could go. The cut-out is
+     * kept when the subject is usable (a crisp outline, a sensible size).
+     */
+    private suspend fun cutOut(item: ArtItem, frame: Bitmap, cutter: SubjectCutter, json: JSONObject, ana: JSONObject?, logo: Bitmap?) {
+        val key = item.key
+        // Shrunk area-aware (as Pillow does): the model's input bilinear, the planner's reading bicubic.
+        val full = IntArray(frame.width * frame.height)
+        frame.getPixels(full, 0, frame.width, 0, 0, frame.width, frame.height)
+        val rgb = Resample.resize(full, frame.width, frame.height, MASK_W, MASK_H, Resample.Filter.BICUBIC)
+        val small = Bitmap.createBitmap(
+            Resample.resize(full, frame.width, frame.height, MASK_W, MASK_H, Resample.Filter.BILINEAR), MASK_W, MASK_H, Bitmap.Config.ARGB_8888,
+        )
         val conf = try { cutter.confidence(small) } finally { small.recycle() } ?: run {
             json.put("tried", false)
             return
         }
-        val alpha = ByteArray(MASK_W * MASK_H)
+        val mask = SubjectMask.from(conf)
+        val t0 = System.currentTimeMillis()
+        val fits = runCatching {
+            ArtPlanner.plan(
+                ClockFonts.get(context),
+                ArtPlanner.Input(
+                    conf, mask, rgb, logo, mediaTitle(item), item.genres, DateFormat.is24HourFormat(context),
+                    ana?.optDouble("hue", 220.0)?.toFloat() ?: 220f, ana?.optDouble("sat", 0.4)?.toFloat() ?: 0.4f,
+                ),
+            )
+        }.onFailure { Log.w(TAG, "planner failed $key", it) }.getOrNull()
+        fits?.let { json.put("fits", it) }
+        Log.i(TAG, "plan $key (${item.title}): ${System.currentTimeMillis() - t0} ms, ${fits?.keys()?.asSequence()?.toList()}")
+        if (!mask.usable) return
+        saveCut(key, frame, mask.alpha, json)
+    }
+
+    /**
+     * The cut-out, built pixel by pixel: the frame's colour with [alpha] (960x540, bilinear),
+     * inside the subject's bounds only. No blend modes: the pixels outside the subject are
+     * transparent by construction.
+     */
+    private fun saveCut(key: String, frame: Bitmap, alpha: ByteArray, json: JSONObject) {
         var minX = MASK_W; var minY = MASK_H; var maxX = -1; var maxY = -1
-        var inBox = 0; var boxArea = 0; var total = 0
-        for (y in 0 until MASK_H) for (x in 0 until MASK_W) {
-            val i = y * MASK_W + x
-            val c = conf[i]
-            val a = ((c - 0.55f) / 0.30f).coerceIn(0f, 1f)
-            val s = a * a * (3 - 2 * a)
-            alpha[i] = (s * 255f + 0.5f).toInt().toByte()
-            val solid = c >= 0.5f
-            if (x in CLOCK_BOX.left until CLOCK_BOX.right && y in CLOCK_BOX.top until CLOCK_BOX.bottom) {
-                boxArea++
-                if (solid) inBox++
-            }
-            if (s > 0f) {
-                total++
-                if (x < minX) minX = x; if (x > maxX) maxX = x
-                if (y < minY) minY = y; if (y > maxY) maxY = y
-            }
+        for (y in 0 until MASK_H) for (x in 0 until MASK_W) if (alpha[y * MASK_W + x].toInt() != 0) {
+            if (x < minX) minX = x; if (x > maxX) maxX = x
+            if (y < minY) minY = y; if (y > maxY) maxY = y
         }
-        val coverage = inBox.toFloat() / boxArea
-        json.put("cov", coverage.toDouble())
-        val share = total.toFloat() / (MASK_W * MASK_H)
-        if (maxX < 0 || share < 0.02f || share > 0.6f) return
-        // Mask pixels are layout dp (960x540). Kept only if some layout can put its text behind
-        // the subject with every glyph at least half visible.
-        val fit = ArtAnalyzer.cutFit({ x, y -> conf[y * MASK_W + x] >= 0.5f }, coverage, title)
-        json.put("depthOk", fit.depth).put("exL", fit.expressiveLeft).put("exR", fit.expressiveRight).put("mast", fit.masthead)
-        if (!fit.any) return
-        val mask = Bitmap.createBitmap(MASK_W, MASK_H, Bitmap.Config.ALPHA_8)
-        mask.copyPixelsFromBuffer(ByteBuffer.wrap(alpha))
-        val full = Bitmap.createBitmap(FRAME_W, FRAME_H, Bitmap.Config.ARGB_8888)
-        val canvas = Canvas(full)
-        canvas.drawBitmap(frame, 0f, 0f, null)
-        canvas.drawBitmap(mask, null, Rect(0, 0, FRAME_W, FRAME_H), Paint(Paint.FILTER_BITMAP_FLAG).apply {
-            xfermode = PorterDuffXfermode(PorterDuff.Mode.DST_IN)
-        })
-        mask.recycle()
+        if (maxX < 0) return
         val sx = FRAME_W / MASK_W
         val left = ((minX - 1) * sx).coerceAtLeast(0)
         val top = ((minY - 1) * sx).coerceAtLeast(0)
         val right = ((maxX + 2) * sx).coerceAtMost(FRAME_W)
         val bottom = ((maxY + 2) * sx).coerceAtMost(FRAME_H)
-        val trimmed = Bitmap.createBitmap(full, left, top, right - left, bottom - top)
-        File(dir, "${key}_fg.webp").outputStream().use { trimmed.compress(Bitmap.CompressFormat.WEBP_LOSSY, 95, it) }
-        if (trimmed !== full) trimmed.recycle()
-        full.recycle()
+        val w = right - left
+        val h = bottom - top
+        val px = IntArray(w * h)
+        frame.getPixels(px, 0, w, left, top, w, h)
+        var clear = 0
+        for (y in 0 until h) {
+            val my = ((top + y + 0.5f) / sx - 0.5f).coerceIn(0f, MASK_H - 1f)
+            val y0 = my.toInt()
+            val r0 = y0 * MASK_W
+            val r1 = minOf(y0 + 1, MASK_H - 1) * MASK_W
+            val fy = my - y0
+            for (x in 0 until w) {
+                val mx = ((left + x + 0.5f) / sx - 0.5f).coerceIn(0f, MASK_W - 1f)
+                val x0 = mx.toInt()
+                val x1 = minOf(x0 + 1, MASK_W - 1)
+                val fx = mx - x0
+                val a00 = alpha[r0 + x0].toInt() and 0xFF
+                val a01 = alpha[r0 + x1].toInt() and 0xFF
+                val a10 = alpha[r1 + x0].toInt() and 0xFF
+                val a11 = alpha[r1 + x1].toInt() and 0xFF
+                val upper = a00 + (a01 - a00) * fx
+                val lower = a10 + (a11 - a10) * fx
+                val a = (upper + (lower - upper) * fy + 0.5f).toInt().coerceIn(0, 255)
+                if (a < 255) clear++
+                val i = y * w + x
+                px[i] = (a shl 24) or (px[i] and 0xFFFFFF)
+            }
+        }
+        // A cut-out with nothing transparent would cover the text like a pasted rectangle.
+        if (clear < w * h / 20) {
+            Log.w(TAG, "cut-out for $key is not a cut-out (${clear * 100 / (w * h)}% transparent); dropped")
+            return
+        }
+        val cut = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+        cut.setHasAlpha(true)
+        cut.setPixels(px, 0, w, 0, 0, w, h)
+        File(dir, "${key}_fg.webp").outputStream().use { cut.compress(Bitmap.CompressFormat.WEBP_LOSSY, 95, it) }
+        cut.recycle()
         json.put("fg", true).put("x", left).put("y", top)
     }
 
@@ -174,9 +255,20 @@ internal class ArtLayerStore(private val context: Context, http: OkHttpClient) {
         val bg = decodeDisplay(bgFile) ?: return null
         val fgFile = File(dir, "${item.key}_fg.webp")
         val fg = if (meta.optBoolean("fg", false) && fgFile.exists()) decodeDisplay(fgFile) else null
+        val logo = decodeDisplay(File(dir, "${item.key}_logo.png"))
         File(dir, "${item.key}.json").setLastModified(System.currentTimeMillis())
-        val cut = if (fg != null) CutFit.from(meta).let { if (meta.has("depthOk")) it else it.copy(depth = true) } else CutFit()
-        return ArtLayers(item, bg, fg, meta.optInt("x"), meta.optInt("y"), ArtAnalyzer.choose(ana, cut, mediaTitle(item), last), ana)
+        // Without its cut-out only the layouts that need none are left.
+        val fits = (meta.optJSONObject("fits") ?: JSONObject()).let { if (fg == null) withoutCut(it) else it }
+        val plan = ArtPlanner.choose(fits, ana, mediaTitle(item), last)
+        Log.i(TAG, "show ${item.title}: ${plan.layout} ${plan.pos} (${fits.optString("voice")})")
+        return ArtLayers(item, bg, fg, meta.optInt("x"), meta.optInt("y"), plan, ana, fits, logo)
+    }
+
+    private fun withoutCut(f: JSONObject): JSONObject {
+        val o = JSONObject(f.toString())
+        listOf("depth", "wide", "stack", "glL", "glR", "exL", "exR", "exC", "exH").forEach { o.remove(it) }
+        if (o.optJSONObject("cover")?.optString("kind") != "emblem") o.remove("cover")
+        return o.put("usable", false)
     }
 
     /** Films and shows have a title worth a masthead; the built-in photos don't. */
@@ -217,36 +309,48 @@ internal class ArtLayerStore(private val context: Context, http: OkHttpClient) {
         val opts = { BitmapFactory.Options().apply { inPreferredConfig = Bitmap.Config.HARDWARE } }
         val bgPath = "screensaver/${pack.key}_bg.webp"
         val fgPath = "screensaver/${pack.key}_fg.webp"
-        val (ana, fit) = packAnalysis(pack, bgPath, fgPath)
+        val (ana, fits) = packAnalysis(pack, bgPath, fgPath)
         val bg = context.assets.open(bgPath).use { BitmapFactory.decodeStream(it, null, opts()) } ?: return null
-        val fg = if (fit.any) context.assets.open(fgPath).use { BitmapFactory.decodeStream(it, null, opts()) } else null
-        ArtLayers(item, bg, fg, pack.fgX, pack.fgY, ArtAnalyzer.choose(ana, if (fg != null) fit else CutFit(), null, last), ana)
+        val fg = context.assets.open(fgPath).use { BitmapFactory.decodeStream(it, null, opts()) }
+        ArtLayers(item, bg, fg, pack.fgX, pack.fgY, ArtPlanner.choose(fits, ana, null, last), ana, fits)
     }.onFailure { Log.w(TAG, "pack art failed", it) }.getOrNull()
 
-    private val packCache = HashMap<String, Pair<JSONObject?, CutFit>>()
+    private val packCache = HashMap<String, Pair<JSONObject?, JSONObject>>()
 
-    /** The built-in art gets the same reading as downloaded art: layout scores and the digit rule. */
-    private fun packAnalysis(pack: PackArt, bgPath: String, fgPath: String): Pair<JSONObject?, CutFit> =
-        packCache.getOrPut(pack.key) {
+    /** The built-in art gets the same reading as downloaded art; its ready-made cut-out is the mask. */
+    private fun packAnalysis(pack: PackArt, bgPath: String, fgPath: String): Pair<JSONObject?, JSONObject> =
+        packCache.getOrPut(pack.key + DateFormat.is24HourFormat(context)) {
             val soft = { s: Int -> BitmapFactory.Options().apply { inSampleSize = s; inPreferredConfig = Bitmap.Config.ARGB_8888 } }
-            val ana = runCatching {
-                val small = context.assets.open(bgPath).use { BitmapFactory.decodeStream(it, null, soft(2)) }!!
-                try { ArtAnalyzer.analyze(small) } finally { small.recycle() }
-            }.getOrNull()
-            val fit = runCatching {
-                // Half-size cut-out: one pixel per layout dp; it sits at fgX/fgY frame pixels.
-                val fg = context.assets.open(fgPath).use { BitmapFactory.decodeStream(it, null, soft(2)) }!!
-                try {
-                    val ox = pack.fgX / 2; val oy = pack.fgY / 2
-                    val covered = { x: Int, y: Int ->
-                        val fx = x - ox; val fy = y - oy
-                        fx in 0 until fg.width && fy in 0 until fg.height && (fg.getPixel(fx, fy) ushr 24) >= 128
-                    }
-                    // The pack photos were chosen for the depth clock (29-38% of its box).
-                    ArtAnalyzer.cutFit(covered, 0.3f, null)
-                } finally { fg.recycle() }
-            }.getOrDefault(CutFit())
-            ana to fit
+            val small = context.assets.open(bgPath).use { BitmapFactory.decodeStream(it, null, soft(2)) }!!
+            try {
+                val ana = runCatching { ArtAnalyzer.analyze(small) }.getOrNull()
+                val fits = runCatching {
+                    val rgb = IntArray(MASK_W * MASK_H)
+                    val frame = if (small.width == MASK_W && small.height == MASK_H) small else Bitmap.createScaledBitmap(small, MASK_W, MASK_H, true)
+                    frame.getPixels(rgb, 0, MASK_W, 0, 0, MASK_W, MASK_H)
+                    if (frame !== small) frame.recycle()
+                    // Half-size cut-out: one pixel per layout dp; it sits at fgX/fgY frame pixels.
+                    val conf = FloatArray(MASK_W * MASK_H)
+                    val fg = context.assets.open(fgPath).use { BitmapFactory.decodeStream(it, null, soft(2)) }!!
+                    try {
+                        val ox = pack.fgX / 2; val oy = pack.fgY / 2
+                        val px = IntArray(fg.width * fg.height)
+                        fg.getPixels(px, 0, fg.width, 0, 0, fg.width, fg.height)
+                        for (y in 0 until fg.height) for (x in 0 until fg.width) {
+                            val xx = x + ox; val yy = y + oy
+                            if (xx in 0 until MASK_W && yy in 0 until MASK_H) conf[yy * MASK_W + xx] = (px[y * fg.width + x] ushr 24) / 255f
+                        }
+                    } finally { fg.recycle() }
+                    ArtPlanner.plan(
+                        ClockFonts.get(context),
+                        ArtPlanner.Input(
+                            conf, SubjectMask.from(conf), rgb, null, null, emptyList(), DateFormat.is24HourFormat(context),
+                            ana?.optDouble("hue", 220.0)?.toFloat() ?: 220f, ana?.optDouble("sat", 0.4)?.toFloat() ?: 0.4f,
+                        ),
+                    )
+                }.onFailure { Log.w(TAG, "pack plan failed", it) }.getOrDefault(JSONObject())
+                ana to fits
+            } finally { small.recycle() }
         }
 
     /** Keeps the cache under [CAP_BYTES]: the least recently shown artwork goes first. */
@@ -265,14 +369,14 @@ internal class ArtLayerStore(private val context: Context, http: OkHttpClient) {
     companion object {
         private const val TAG = "ScreensaverArt"
         const val FRAME_W = 1920
+        /** Bumped when cut-outs must be made again. */
+        const val CUT_VERSION = 9
         const val FRAME_H = 1080
         private const val MASK_W = 960
         private const val MASK_H = 540
         private const val MAX_DOWNLOAD = 12L * 1024 * 1024
         private const val CAP_BYTES = 40L * 1024 * 1024
-
-        /** The clock's box in the depth layout, in 960x540 dp (= mask pixels): design 01. */
-        val CLOCK_BOX = Rect(230, 54, 730, 254)
+        private const val LOGO_MAX_W = 800
 
         fun keyFor(url: String): String {
             val d = MessageDigest.getInstance("SHA-1").digest(url.toByteArray())

@@ -40,7 +40,7 @@ internal class ScreensaverController(private val context: Context, private val s
     }
     private val ingestDispatcher = ingestExecutor.asCoroutineDispatcher()
     private val store = ArtLayerStore(context, entry.screensaverHttp())
-    private val cutter = SubjectCutter(context, ingestExecutor)
+    private val cutter = SubjectCutter(context)
 
     private val _art = MutableStateFlow<ArtLayers?>(null)
     val art: StateFlow<ArtLayers?> = _art

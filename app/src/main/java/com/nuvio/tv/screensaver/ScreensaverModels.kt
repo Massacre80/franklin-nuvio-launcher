@@ -18,6 +18,8 @@ data class ArtItem(
     val eyebrow: String,
     val title: String,
     val meta: String? = null,
+    /** Every genre of the film or show (the layouts pick their letterforms by genre group). */
+    val genres: List<String> = emptyList(),
 )
 
 /**
@@ -31,16 +33,21 @@ class ArtLayers(
     val foreground: Bitmap?,
     val fgX: Int,
     val fgY: Int,
-    /** The layout picked for this showing (ArtAnalyzer.choose). */
+    /** The layout picked for this showing (ArtPlanner.choose), with where its clock goes. */
     val plan: ArtPlan,
     /** The stored analysis (hues, crop centre) the tonal layouts take their colours from. */
     val ana: org.json.JSONObject? = null,
+    /** What the planner measured for the art (genre group, logo ink, Window's cover). */
+    val fits: org.json.JSONObject = org.json.JSONObject(),
+    /** The title's logo (cropped to its ink), when the art has one. */
+    val logo: Bitmap? = null,
 ) {
     val depth: Boolean get() = foreground != null
 
     fun recycle() {
         background.recycle()
         foreground?.recycle()
+        logo?.recycle()
     }
 }
 

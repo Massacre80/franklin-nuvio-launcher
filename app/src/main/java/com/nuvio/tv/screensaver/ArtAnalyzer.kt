@@ -7,47 +7,6 @@ import android.util.Log
 import org.json.JSONObject
 import kotlin.math.abs
 
-/** How one artwork is laid out (Paper "10 · Screensaver"). */
-enum class ArtLayout {
-    /** 01: the subject cut out and standing in front of the clock (needs a cut-out). */
-    DEPTH,
-    /** 03: clock and title as text over a quiet side of the picture. */
-    CINEMATIC,
-    /** 02b: one big clock in the middle, its digits filled with the picture; the rest dimmed. */
-    WINDOW,
-    /** 02: hours over minutes down one side, filled with the picture; title and notes opposite. */
-    CLIP,
-    /** 03b: the title as a masthead (behind the cut-out cast, or filled with the picture). */
-    COVER,
-    /** 07: the picture as a rounded card beside a tonal analog clock (any picture). */
-    ANALOG,
-    /** 07b: a big rounded tonal clock in a top corner, behind the cut-out cast. */
-    EXPRESSIVE,
-}
-
-/**
- * The layout picked for one artwork. [onLeft] puts the clock on the left (Cinematic, Clip,
- * Expressive); [cut] says Cover puts its masthead behind the cut-out subject.
- */
-data class ArtPlan(val layout: ArtLayout, val onLeft: Boolean = false, val cut: Boolean = false)
-
-/** What the subject cut-out of an artwork allows (decided once, when it is cut out). */
-data class CutFit(
-    val depth: Boolean = false,
-    val expressiveLeft: Boolean = false,
-    val expressiveRight: Boolean = false,
-    val masthead: Boolean = false,
-) {
-    val any: Boolean get() = depth || expressiveLeft || expressiveRight || masthead
-
-    companion object {
-        fun from(meta: JSONObject?) = CutFit(
-            meta?.optBoolean("depthOk") == true, meta?.optBoolean("exL") == true,
-            meta?.optBoolean("exR") == true, meta?.optBoolean("mast") == true,
-        )
-    }
-}
-
 /**
  * The 03b masthead in Google Sans Flex (wdth 151, wght 380, opsz 144, tracking 0.1 em): the
  * analysis and the UI place it with the same numbers, so the half-visible check matches what is
@@ -100,29 +59,6 @@ internal object Masthead {
         }
         return Layout(text, size, left, slots)
     }
-}
-
-/**
- * The 07b clock: Google Sans Flex wght 720, ROND 100, 206 dp, tabular digits, in the top corner
- * (right edge 58 dp in). Four digit slots and the colon, as for "10:42".
- */
-internal object ExpressiveClock {
-    const val SIZE_DP = 206f
-    const val TRACK = -0.045f
-    const val CAP_TOP = 104f
-    const val MARGIN = 58f
-    private const val DIGIT = 0.606f
-    private const val COLON = 0.266f
-    val width: Float get() = (4 * DIGIT + COLON + 5 * TRACK) * SIZE_DP
-
-    fun slots(onLeft: Boolean): List<Pair<Float, Float>> {
-        val left = if (onLeft) MARGIN else 960f - MARGIN - width
-        val d = (DIGIT + TRACK) * SIZE_DP
-        val c = (COLON + TRACK) * SIZE_DP
-        return listOf(left to left + d, left + d to left + 2 * d, left + 2 * d + c to left + 3 * d + c, left + 3 * d + c to left + 4 * d + c)
-    }
-
-    val capBottom: Float get() = CAP_TOP + 0.716f * SIZE_DP
 }
 
 /**
@@ -268,54 +204,6 @@ internal object ArtAnalyzer {
             .put("clipRText", textCost(CINEMATIC_LEFT).toDouble())
     }
 
-    /**
-     * Picks this showing's layout from [ana]: every layout the picture allows gets a quality
-     * (0..1); the one shown last time loses some, so the screensaver changes look from one
-     * artwork to the next instead of always showing the same clock.
-     */
-    fun choose(ana: JSONObject?, cut: CutFit, title: String?, last: ArtPlan?): ArtPlan {
-        val options = ArrayList<Pair<ArtPlan, Float>>()
-        if (cut.depth) options += ArtPlan(ArtLayout.DEPTH) to 0.9f
-        if (cut.expressiveRight) options += ArtPlan(ArtLayout.EXPRESSIVE, onLeft = false) to 0.88f
-        if (cut.expressiveLeft) options += ArtPlan(ArtLayout.EXPRESSIVE, onLeft = true) to 0.86f
-        val masthead = title?.let(Masthead::layout) != null
-        if (masthead && cut.masthead) options += ArtPlan(ArtLayout.COVER, cut = true) to 0.95f
-        // Any picture can be the Analog card; it is what busy pictures fall back to.
-        options += ArtPlan(ArtLayout.ANALOG) to 0.3f
-        if (ana != null) {
-            val mastFill = ana.optDouble("mastFill", 0.0).toFloat()
-            if (masthead && !cut.masthead && mastFill >= FILL_MIN) options += ArtPlan(ArtLayout.COVER) to quality(mastFill) * 0.9f
-            val r = ana.optDouble("cinR", 9.0).toFloat()
-            val l = ana.optDouble("cinL", 9.0).toFloat()
-            val left = l < r
-            val cost = minOf(l, r)
-            if (cost < TEXT_MAX_COST) options += ArtPlan(ArtLayout.CINEMATIC, left) to (1f - cost / TEXT_MAX_COST)
-
-            val win = ana.optDouble("win", 0.0).toFloat()
-            if (win >= FILL_MIN) options += ArtPlan(ArtLayout.WINDOW) to quality(win)
-
-            // Clip: the clock on the side it fills best, as long as the text then fits opposite.
-            for (onLeft in listOf(true, false)) {
-                val fill = ana.optDouble(if (onLeft) "clipL" else "clipR", 0.0).toFloat()
-                val text = ana.optDouble(if (onLeft) "clipLText" else "clipRText", 9.0).toFloat()
-                if (fill >= FILL_MIN && text < TEXT_MAX_COST * 1.6f) {
-                    options += ArtPlan(ArtLayout.CLIP, onLeft) to quality(fill) * 0.95f
-                }
-            }
-        }
-        // Variety only breaks near-ties (plus a little chance, so a picture shown again may get
-        // another of the layouts it suits): a picture that clearly suits a layout gets it.
-        return options.maxBy { (plan, q) ->
-            q + kotlin.random.Random.nextFloat() * 0.1f - when {
-                plan == last -> 0.12f
-                plan.layout == last?.layout -> 0.06f
-                else -> 0f
-            }
-        }.first
-    }
-
-    private fun quality(score: Float) = ((score - FILL_MIN) / (1f - FILL_MIN)).coerceIn(0.05f, 1f)
-
     /** Halves until close, so the scale-down averages pixels instead of skipping them. */
     private fun shrink(src: Bitmap, w: Int, h: Int): Bitmap {
         var cur = src
@@ -360,58 +248,9 @@ internal object ArtAnalyzer {
     }.onFailure { Log.w(TAG, "face detection failed", it) }.getOrDefault(0)
 
     private const val MAX_FACES = 4
+    private const val DEPTH_TOP_MIN = 24
+    private const val DEPTH_TOP_MAX = 112
+    private const val DEPTH_EDGE = 40
+    private const val DEPTH_MAX_COVER = 0.45f
 
-    /**
-     * Depth puts the subject in front of the clock; it is allowed only while every digit stays at
-     * least half visible. [covered] says whether the subject covers the point (x, y) of the
-     * 960x540 layout. The digit slots are those of the Depth clock ("10:42", tabular figures,
-     * centred in ArtLayerStore.CLOCK_BOX: four digit slots and a narrower colon).
-     */
-    fun digitsVisible(covered: (x: Int, y: Int) -> Boolean): Boolean {
-        val box = ArtLayerStore.CLOCK_BOX
-        val w = box.width().toFloat()
-        val unit = w / 2.7f // digit 0.6 em, colon 0.3 em
-        val l = box.left.toFloat()
-        val slots = listOf(l to l + unit, l + unit to l + 2 * unit, l + 2.5f * unit to l + 3.5f * unit, l + 3.5f * unit to l + w)
-        return slotsVisible(box.top.toFloat(), box.bottom.toFloat(), slots, covered)
-    }
-
-    /**
-     * True when the subject covers at most [maxCover] of every slot (a glyph's box, x0..x1 by
-     * [top]..[bottom] in layout dp); a slot off the screen counts as hidden.
-     */
-    fun slotsVisible(
-        top: Float, bottom: Float, slots: List<Pair<Float, Float>>,
-        covered: (x: Int, y: Int) -> Boolean, maxCover: Float = 0.5f,
-    ): Boolean {
-        for ((x0, x1) in slots) {
-            if (x0 < 0f || x1 > 960f) return false
-            var n = 0; var hit = 0
-            var y = top.toInt()
-            while (y < bottom.toInt().coerceAtMost(539)) {
-                var x = x0.toInt()
-                while (x < x1.toInt().coerceAtMost(959)) {
-                    n++
-                    if (covered(x, y)) hit++
-                    x += 2
-                }
-                y += 2
-            }
-            if (n == 0 || hit > n * maxCover) return false
-        }
-        return true
-    }
-
-    /** What a cut-out allows: each layout that puts text behind the subject, checked letter by letter. */
-    fun cutFit(covered: (x: Int, y: Int) -> Boolean, coverage: Float, title: String?): CutFit {
-        val depth = coverage in 0.03f..0.45f && digitsVisible(covered)
-        val exR = slotsVisible(ExpressiveClock.CAP_TOP, ExpressiveClock.capBottom, ExpressiveClock.slots(false), covered)
-        val exL = slotsVisible(ExpressiveClock.CAP_TOP, ExpressiveClock.capBottom, ExpressiveClock.slots(true), covered)
-        // A masthead the subject doesn't touch at all is just a title: Cover wants the overlap.
-        val mast = title?.let(Masthead::layout)?.let { m ->
-            slotsVisible(m.capTop, m.capBottom, m.slots, covered, maxCover = 0.45f) &&
-                !slotsVisible(m.capTop, m.capBottom, m.slots, covered, maxCover = 0.02f)
-        } == true
-        return CutFit(depth, exL, exR, mast)
-    }
 }

@@ -99,6 +99,7 @@ internal class ScreensaverSources(private val context: Context, private val entr
                 ArtLayerStore.keyFor(url), ArtSource.CONTINUE_WATCHING, url, p.logo,
                 listOfNotNull("Continue watching", episode(p.season, p.episode)).joinToString(" · "),
                 p.name, listOfNotNull(p.releaseInfo, p.genres.firstOrNull()).joinToString(" · ").ifBlank { null },
+                genres = p.genres,
             )
         }
         val nextUp = cache.getNextUpSnapshot().filter { it.hasAired }.sortedByDescending { it.lastWatched }.take(2).mapNotNull { n ->
@@ -107,6 +108,7 @@ internal class ScreensaverSources(private val context: Context, private val entr
                 ArtLayerStore.keyFor(url), ArtSource.CONTINUE_WATCHING, url, n.logo,
                 listOfNotNull("Up next", episode(n.season, n.episode)).joinToString(" · "),
                 n.name, listOfNotNull(n.releaseInfo, n.genres.firstOrNull()).joinToString(" · ").ifBlank { null },
+                genres = n.genres,
             )
         }
         inProgress + nextUp
@@ -117,7 +119,9 @@ internal class ScreensaverSources(private val context: Context, private val entr
      * backgrounds come in 3840x2160 ("large"). Fetched only while dreaming, at most twice a day.
      */
     private fun popularArt(allowNetwork: Boolean): List<ArtItem> {
-        val fresh = popularFile.exists() && System.currentTimeMillis() - popularFile.lastModified() < POPULAR_TTL_MS
+        // A list saved before it carried every genre (the layouts pick their letterforms by genre) is stale.
+        val fresh = popularFile.exists() && System.currentTimeMillis() - popularFile.lastModified() < POPULAR_TTL_MS &&
+            runCatching { popularFile.readText().contains("\"genres\"") }.getOrDefault(false)
         if (!fresh && allowNetwork) fetchPopular()?.let { popularFile.parentFile?.mkdirs(); popularFile.writeText(it.toString()) }
         val arr = runCatching { JSONArray(popularFile.readText()) }.getOrNull() ?: return emptyList()
         return (0 until arr.length()).mapNotNull { i ->
@@ -131,6 +135,7 @@ internal class ScreensaverSources(private val context: Context, private val entr
                 eyebrow = "",
                 title = o.optString("name"),
                 meta = metaLine(o),
+                genres = o.optJSONArray("genres")?.let { g -> (0 until g.length()).map { g.optString(it) }.filter { it.isNotBlank() } }.orEmpty(),
             )
         }
     }
@@ -158,6 +163,7 @@ internal class ScreensaverSources(private val context: Context, private val entr
             JSONObject().put("type", type).put("name", m.optString("name")).put("background", m.optString("background"))
                 .put("logo", m.optString("logo")).put("releaseInfo", m.optString("releaseInfo"))
                 .put("genre", m.optJSONArray("genres")?.optString(0).orEmpty()).put("runtime", m.optString("runtime"))
+                .put("genres", m.optJSONArray("genres") ?: org.json.JSONArray())
         }.take(POPULAR_COUNT / 2)
     }
 

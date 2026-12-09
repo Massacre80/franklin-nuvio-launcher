@@ -43,6 +43,11 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.drawscope.rotate
+import androidx.compose.ui.graphics.drawscope.scale
+import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
+import androidx.compose.ui.graphics.nativeCanvas
+import androidx.compose.ui.graphics.ColorMatrix
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -115,13 +120,16 @@ internal fun ScreensaverScreen(c: ScreensaverController) {
             layers != null -> {
                 val l = layers!!
                 when (l.plan.layout) {
-                    ArtLayout.DEPTH -> if (l.depth) DepthLayout(c, l) else CinematicLayout(c, l, onLeft = false)
-                    ArtLayout.CINEMATIC -> CinematicLayout(c, l, l.plan.onLeft)
+                    ArtLayout.DEPTH -> if (l.depth) DepthLayout(c, l) else WindowLayout(c, l)
+                    ArtLayout.DEPTH_WIDE -> if (l.depth) DepthWideLayout(c, l) else WindowLayout(c, l)
+                    ArtLayout.GLASS -> GlassLayout(c, l)
+                    ArtLayout.STACKED -> if (l.depth) StackedLayout(c, l) else WindowLayout(c, l)
                     ArtLayout.WINDOW -> WindowLayout(c, l)
-                    ArtLayout.CLIP -> ClipLayout(c, l, l.plan.onLeft)
-                    ArtLayout.COVER -> CoverLayout(c, l, behindSubject = l.plan.cut && l.depth)
+                    ArtLayout.CLIP -> ClipLayout(c, l, l.plan.pos == 'L')
+                    ArtLayout.COVER -> CoverLayout(c, l)
                     ArtLayout.ANALOG -> AnalogLayout(c, l)
-                    ArtLayout.EXPRESSIVE -> if (l.depth) ExpressiveLayout(c, l, l.plan.onLeft) else WindowLayout(c, l)
+                    ArtLayout.EXPRESSIVE -> if (l.depth || l.plan.pos == 'C') ExpressiveLayout(c, l) else WindowLayout(c, l)
+                    ArtLayout.POSTER -> PosterLayout(c, l)
                 }
             }
             else -> ClockOnly(c)
@@ -171,68 +179,6 @@ private fun Modifier.drift(c: ScreensaverController): Modifier {
     return offset {
         val (x, y) = ScreensaverController.driftOffset(step.value)
         IntOffset(x.dp.roundToPx(), y.dp.roundToPx())
-    }
-}
-
-// ---- 01 Depth: background, clock, subject in front of the clock, date and notes on top -----
-
-@Composable
-private fun DepthLayout(c: ScreensaverController, layers: ArtLayers) {
-    val bg = remember(layers) { layers.background.asImageBitmap() }
-    val fg = remember(layers) { layers.foreground!!.asImageBitmap() }
-    val now by c.now.collectAsStateNoLifecycle()
-    val filter = remember(now / 3_600_000) { nightFilter(now) }
-    Box(Modifier.fillMaxSize()) {
-        Canvas(Modifier.fillMaxSize()) {
-            drawFrame(bg, filter)
-            // A light top shade keeps the white clock and date readable on bright skies.
-            // The stops are spread over the strip itself (endY), so it fades out to nothing with an
-            // eased curve instead of stopping in a hard line.
-            val top = 180.dp.toPx()
-            drawRect(
-                Brush.verticalGradient(
-                    0f to Color(0x47000000), 0.35f to Color(0x2B000000), 0.7f to Color(0x0D000000), 1f to Color.Transparent,
-                    startY = 0f, endY = top,
-                ),
-                size = size.copy(height = top),
-            )
-        }
-        // The clock sits between the two layers.
-        BasicText(
-            clockText(now),
-            Modifier.fillMaxWidth().padding(top = 54.dp).drift(c),
-            style = TextStyle(
-                color = Color.White.copy(alpha = CLOCK_ALPHA), fontFamily = InterDisplay, fontWeight = FontWeight(300),
-                fontSize = 232.dsp(), lineHeight = 200.dsp(), textAlign = TextAlign.Center, fontFeatureSettings = "tnum",
-                letterSpacing = (-0.02f).em,
-            ),
-        )
-        Canvas(Modifier.fillMaxSize()) {
-            val sx = size.width / ArtLayerStore.FRAME_W
-            val sy = size.height / ArtLayerStore.FRAME_H
-            drawImage(
-                fg, dstOffset = IntOffset((layers.fgX * sx).toInt(), (layers.fgY * sy).toInt()),
-                dstSize = IntSize((fg.width * sx).toInt(), (fg.height * sy).toInt()),
-                filterQuality = FilterQuality.Low, colorFilter = filter,
-            )
-            val h = 230.dp.toPx()
-            drawRect(
-                Brush.verticalGradient(
-                    0f to Color.Transparent, 0.35f to Color(0x2E000000), 0.7f to Color(0x8C000000), 1f to Color(0xC7000000),
-                    startY = size.height - h, endY = size.height,
-                ),
-                topLeft = Offset(0f, size.height - h), size = size.copy(height = h),
-            )
-        }
-        BasicText(
-            dateText(now, "EEEE, d MMMM"),
-            Modifier.fillMaxWidth().padding(top = 30.dp).drift(c),
-            style = TextStyle(
-                color = Color.White, fontFamily = InterDisplay, fontWeight = FontWeight(500), fontSize = 16.dsp(),
-                lineHeight = 20.dsp(), letterSpacing = 0.01.em, textAlign = TextAlign.Center,
-            ),
-        )
-        BottomNotes(c, layers.item)
     }
 }
 
@@ -384,133 +330,6 @@ private fun SmallNote(n: ContextNote) {
             style = TextStyle(color = OnSurface, fontFamily = InterDisplay, fontWeight = FontWeight(500), fontSize = 15.dsp(), lineHeight = 20.dsp(), fontFeatureSettings = "tnum"),
             maxLines = 1, overflow = TextOverflow.Ellipsis,
         )
-    }
-}
-
-// ---- 03 Cinematic: clock and title as text over the quiet side of the picture --------------
-
-@Composable
-private fun CinematicLayout(c: ScreensaverController, layers: ArtLayers, onLeft: Boolean) {
-    val bg = remember(layers) { layers.background.asImageBitmap() }
-    val now by c.now.collectAsStateNoLifecycle()
-    val filter = remember(now / 3_600_000) { nightFilter(now) }
-    val ctx by c.ctx.collectAsStateNoLifecycle()
-    val item = layers.item
-    val side = if (onLeft) Alignment.Start else Alignment.End
-    Box(Modifier.fillMaxSize()) {
-        Canvas(Modifier.fillMaxSize()) {
-            drawFrame(bg, filter)
-            // Shade on the clock's side (ArtAnalyzer picked the quieter one), bottom shade for notes.
-            drawRect(
-                if (onLeft) Brush.horizontalGradient(0f to Color(0x99000000), 0.55f to Color.Transparent)
-                else Brush.horizontalGradient(0.45f to Color.Transparent, 1f to Color(0x99000000)),
-            )
-            val h = 140.dp.toPx()
-            drawRect(
-                Brush.verticalGradient(0f to Color.Transparent, 0.55f to Color(0x99000000), 1f to Color(0xD9000000), startY = size.height - h, endY = size.height),
-                topLeft = Offset(0f, size.height - h), size = size.copy(height = h),
-            )
-        }
-        val clock = clockText(now).split(':')
-        // Clock, date and title are one column on that side: nothing floats on its own.
-        Column(
-            Modifier.align(if (onLeft) Alignment.TopStart else Alignment.TopEnd)
-                .padding(start = 58.dp, end = 58.dp, top = 34.dp).drift(c),
-            horizontalAlignment = side,
-        ) {
-            val style = TextStyle(
-                fontFamily = InterDisplay, fontWeight = FontWeight(300), fontSize = 76.dsp(), lineHeight = 66.dsp(),
-                letterSpacing = (-0.02).em, fontFeatureSettings = "tnum",
-            )
-            BasicText(clock.getOrElse(0) { "" }, style = style.copy(color = OnSurface.copy(alpha = CLOCK_ALPHA)))
-            BasicText(clock.getOrElse(1) { "" }, style = style.copy(color = Color(0x80F5F6FA)))
-            Spacer(Modifier.height(10.dp))
-            BasicText(
-                dateText(now, "EEE, d MMMM"),
-                style = TextStyle(color = Color(0xB3FFFFFF), fontFamily = InterDisplay, fontWeight = FontWeight(500), fontSize = 13.dsp(), lineHeight = 16.dsp(), letterSpacing = 0.04.em),
-            )
-            Spacer(Modifier.height(40.dp))
-            Box(Modifier.width(362.dp), contentAlignment = if (onLeft) Alignment.TopStart else Alignment.TopEnd) {
-                TitleBlock(item, logoW = 258, logoH = 100, titleSize = 36, alignEnd = !onLeft)
-            }
-        }
-        val notes = listOfNotNull(ctx.left, ctx.nextLive?.takeIf { ctx.left?.live == true })
-        if (notes.isNotEmpty()) {
-            Row(
-                Modifier.align(Alignment.BottomStart).fillMaxWidth().padding(start = 58.dp, end = 58.dp, bottom = 30.dp).drift(c)
-                    .drawBehind { drawLine(Color(0x24FFFFFF), Offset(0f, 0f), Offset(size.width, 0f), 1.dp.toPx()) }
-                    .padding(top = 16.dp),
-            ) {
-                notes.forEachIndexed { i, n ->
-                    Box(Modifier.weight(1f).padding(start = if (i > 0) 24.dp else 0.dp)) { SmallNote(n) }
-                }
-            }
-        }
-    }
-}
-
-// ---- 02b Window: one big clock in the middle, its digits filled with the picture ------------
-
-@Composable
-private fun WindowLayout(c: ScreensaverController, layers: ArtLayers) {
-    val bg = remember(layers) { layers.background.asImageBitmap() }
-    val now by c.now.collectAsStateNoLifecycle()
-    val filter = remember(now / 3_600_000) { nightFilter(now) }
-    val dim = remember(now / 3_600_000) { dimFilter(now) }
-    val ctx by c.ctx.collectAsStateNoLifecycle()
-    val drift = c.drift.collectAsState()
-    val density = LocalDensity.current
-    val measurer = rememberTextMeasurer()
-    val clock = clockText(now)
-    val style = TextStyle(
-        fontFamily = InterHeavy, fontWeight = FontWeight(760), fontSize = 300.dsp(),
-        letterSpacing = (-0.04).em, fontFeatureSettings = "tnum",
-    )
-    val layout = remember(clock, density) {
-        with(density) { fitText(measurer, clock, style, 760.dp.toPx(), 270.dp.toPx(), density) }
-    }
-    val centerY = 228.dp
-    val clockH = with(density) { layout.size.height.toDp() }
-    Box(Modifier.fillMaxSize()) {
-        Canvas(Modifier.fillMaxSize()) {
-            drawFrame(bg, dim)
-            val h = 150.dp.toPx()
-            drawRect(
-                Brush.verticalGradient(0f to Color.Transparent, 1f to Color(0xB3000000), startY = size.height - h, endY = size.height),
-                topLeft = Offset(0f, size.height - h), size = size.copy(height = h),
-            )
-        }
-        Canvas(Modifier.fillMaxSize().graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }) {
-            val (dx, dy) = ScreensaverController.driftOffset(drift.value)
-            val tl = Offset(
-                (size.width - layout.size.width) / 2f + dx.dp.toPx(),
-                centerY.toPx() - layout.size.height / 2f + dy.dp.toPx(),
-            )
-            drawPictureText(layout, tl, bg, filter)
-        }
-        BasicText(
-            dateText(now, "EEEE, d MMMM"),
-            Modifier.fillMaxWidth().padding(top = centerY + clockH / 2 - 6.dp).drift(c),
-            style = TextStyle(color = Color(0xE6FFFFFF), fontFamily = InterDisplay, fontWeight = FontWeight(500), fontSize = 18.dsp(), lineHeight = 22.dsp(), textAlign = TextAlign.Center),
-        )
-        val note = ctx.left ?: ContextNote(layers.item.caption().orEmpty(), layers.item.title)
-        Row(
-            Modifier.align(Alignment.BottomCenter).padding(bottom = 34.dp).drift(c),
-            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            if (note.live) Box(Modifier.size(6.dp).background(Live, CircleShape))
-            if (note.eyebrow.isNotBlank()) BasicText(
-                note.eyebrow.removePrefix("Live · ").uppercase(),
-                style = TextStyle(color = if (note.live) Live else Color(0x8CFFFFFF), fontFamily = InterDisplay, fontWeight = FontWeight(600), fontSize = 11.dsp(), lineHeight = 14.dsp(), letterSpacing = 0.14.em),
-                maxLines = 1,
-            )
-            BasicText(
-                note.line,
-                Modifier.widthIn(max = 520.dp),
-                style = TextStyle(color = OnSurface, fontFamily = InterDisplay, fontWeight = FontWeight(500), fontSize = 15.dsp(), lineHeight = 20.dsp(), fontFeatureSettings = "tnum"),
-                maxLines = 1, overflow = TextOverflow.Ellipsis,
-            )
-        }
     }
 }
 
@@ -792,95 +611,6 @@ private fun DrawScope.drawSubject(fg: ImageBitmap, layers: ArtLayers, filter: Co
     )
 }
 
-// ---- 03b Cover: the title as a masthead, behind the cast (or filled with the picture) --------
-
-@Composable
-private fun CoverLayout(c: ScreensaverController, layers: ArtLayers, behindSubject: Boolean) {
-    val item = layers.item
-    val mast = remember(item.title) { Masthead.layout(item.title) }
-    if (mast == null) { WindowLayout(c, layers); return }
-    val subtitle = remember(item.title) { Masthead.split(item.title).second }
-    val bg = remember(layers) { layers.background.asImageBitmap() }
-    val fg = remember(layers) { layers.foreground?.takeIf { behindSubject }?.asImageBitmap() }
-    val now by c.now.collectAsStateNoLifecycle()
-    val filter = remember(now / 3_600_000) { nightFilter(now) }
-    val dim = remember(now / 3_600_000) { dimFilter(now) }
-    val drift = c.drift.collectAsState()
-    val density = LocalDensity.current
-    val measurer = rememberTextMeasurer()
-    val hue = layers.hue()
-    val sat = layers.ana?.optDouble("sat", 0.4)?.toFloat() ?: 0.4f
-    // Design: a light tint of the picture's own colour (#FFCF99 on Dune's orange); near white on grey art.
-    val tint = if (sat < 0.12f) tone(hue, 0.15f, 0.92f) else tone(hue, 1f, 0.80f)
-    val warmWhite = tone(hue, 1f, 0.94f, k = if (sat < 0.12f) 0.2f else 1f)
-    val layout = remember(mast, density) {
-        with(density) {
-            measurer.measure(
-                AnnotatedString(mast.text),
-                TextStyle(fontFamily = GsfMasthead, fontWeight = FontWeight(380), fontSize = mast.sizeDp.dp.toSp(), letterSpacing = Masthead.TRACK.em),
-                softWrap = false, density = density,
-            )
-        }
-    }
-    Box(Modifier.fillMaxSize()) {
-        Canvas(Modifier.fillMaxSize()) { drawFrame(bg, if (fg != null) filter else dim) }
-        Canvas(
-            Modifier.fillMaxSize().then(if (fg == null) Modifier.graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen } else Modifier),
-        ) {
-            val (dx, dy) = ScreensaverController.driftOffset(drift.value)
-            // Placed by its cap height, exactly where the analysis checked the letters.
-            val capH = Masthead.CAP * mast.sizeDp.dp.toPx()
-            val tl = Offset(
-                mast.left.dp.toPx() + dx.dp.toPx(),
-                Masthead.CAP_TOP.dp.toPx() - (layout.firstBaseline - capH) + dy.dp.toPx(),
-            )
-            if (fg != null) drawText(layout, color = tint, topLeft = tl) else drawPictureText(layout, tl, bg, filter)
-        }
-        if (fg != null) Canvas(Modifier.fillMaxSize()) { drawSubject(fg, layers, filter) }
-        Canvas(Modifier.fillMaxSize()) {
-            val h = 220.dp.toPx()
-            val ink = tone(hue, 1f, 0.016f)
-            drawRect(
-                Brush.verticalGradient(0f to ink.copy(alpha = 0f), 0.4f to ink.copy(alpha = 0.5f), 1f to ink.copy(alpha = 0.88f), startY = size.height - h, endY = size.height),
-                topLeft = Offset(0f, size.height - h), size = size.copy(height = h),
-            )
-        }
-        // Coverline: the subtitle in wide caps, then the facts, under the title's own name.
-        Column(
-            Modifier.align(Alignment.BottomStart).padding(start = 58.dp, bottom = 34.dp).widthIn(max = 520.dp).drift(c),
-            verticalArrangement = Arrangement.spacedBy(6.dp),
-        ) {
-            subtitle?.let {
-                BasicText(
-                    it.uppercase(),
-                    style = TextStyle(color = warmWhite, fontFamily = GsfWideCaps, fontWeight = FontWeight(520), fontSize = 13.dsp(), lineHeight = 18.dsp(), letterSpacing = 0.42.em),
-                    maxLines = 1, overflow = TextOverflow.Ellipsis,
-                )
-            }
-            item.meta?.takeIf { it.isNotBlank() }?.let {
-                BasicText(
-                    it.replace(" · ", "   ·   "),
-                    style = TextStyle(color = warmWhite.copy(alpha = 0.62f), fontFamily = InterDisplay, fontWeight = FontWeight(500), fontSize = 13.dsp(), lineHeight = 18.dsp(), letterSpacing = 0.02.em),
-                    maxLines = 1, overflow = TextOverflow.Ellipsis,
-                )
-            }
-        }
-        Row(
-            Modifier.align(Alignment.BottomEnd).padding(end = 58.dp, bottom = 30.dp).drift(c),
-            verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            BasicText(
-                dateText(now, "EEE d MMM"), Modifier.padding(bottom = 6.dp),
-                style = TextStyle(color = Color(0xB3FFFFFF), fontFamily = InterDisplay, fontWeight = FontWeight(500), fontSize = 13.dsp(), lineHeight = 18.dsp(), letterSpacing = 0.02.em),
-            )
-            BasicText(
-                clockText(now),
-                style = TextStyle(color = Color(0xEBFFFFFF), fontFamily = GsfClockLight, fontWeight = FontWeight(330), fontSize = 40.dsp(), lineHeight = 40.dsp(), letterSpacing = (-0.01).em, fontFeatureSettings = "tnum"),
-            )
-        }
-    }
-}
-
 // ---- 07 Analog: the picture as a rounded card beside a tonal analog clock --------------------
 
 /** The scalloped clock face (12 soft lobes), in a box of [r] radius around [center]. */
@@ -974,59 +704,546 @@ private fun AnalogLayout(c: ScreensaverController, layers: ArtLayers) {
     }
 }
 
-// ---- 07b Expressive depth: a big rounded tonal clock behind the cast, in a top corner --------
+
+// ---- the planner's layouts: drawn with the same ClockType pens the planner checked -----------
+
+/** One reusable paint per clock style, rebuilt only when the screen's scale changes. */
+private class TypePaint(val type: ClockType) {
+    private var k = -1f
+    private var p: android.graphics.Paint? = null
+    fun at(k: Float): android.graphics.Paint {
+        val cur = p
+        if (cur != null && k == this.k) return cur
+        return type.paint(k).also { p = it; this.k = k }
+    }
+}
+
+/** Px per layout dp (the layout is 960x540 dp). */
+private fun DrawScope.u() = size.width / 960f
+
+private fun DrawScope.drawType(
+    tp: TypePaint, text: String, leftDp: Float, baseDp: Float, color: Int,
+    shader: android.graphics.Shader? = null, strokeDp: Float = 0f, shadow: Int = 0,
+) {
+    val k = u()
+    val p = tp.at(k)
+    p.shader = shader
+    p.color = color
+    p.style = if (strokeDp > 0f) android.graphics.Paint.Style.STROKE else android.graphics.Paint.Style.FILL
+    p.strokeWidth = strokeDp * k
+    if (shadow != 0) p.setShadowLayer(5f * k, 0f, 0f, shadow) else p.clearShadowLayer()
+    drawIntoCanvas { tp.type.draw(it.nativeCanvas, text, leftDp * k, baseDp * k, k, p) }
+}
+
+/** A line of text at layout dp: [y] is its top (or its baseline when [atBaseline]). Returns its width in dp. */
+private fun DrawScope.label(
+    text: String, x: Float, y: Float, sizeDp: Float, color: Int, face: android.graphics.Typeface?, axes: String,
+    align: android.graphics.Paint.Align = android.graphics.Paint.Align.LEFT, trackEm: Float = 0f, atBaseline: Boolean = false,
+): Float {
+    if (text.isBlank()) return 0f
+    val k = u()
+    val p = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+        typeface = face; textSize = sizeDp * k; fontVariationSettings = axes; letterSpacing = trackEm
+        textAlign = align; this.color = color; fontFeatureSettings = "'tnum'"
+    }
+    val base = if (atBaseline) y * k else y * k - p.ascent()
+    drawIntoCanvas { it.nativeCanvas.drawText(text, x * k, base, p) }
+    return p.measureText(text) / k
+}
+
+private fun labelWidth(text: String, sizeDp: Float, face: android.graphics.Typeface?, axes: String, trackEm: Float = 0f): Float {
+    // Measured the way label() draws it: tabular figures, at screen size (small sizes round widths).
+    val p = android.graphics.Paint().apply {
+        typeface = face; textSize = sizeDp * 4f; fontVariationSettings = axes; letterSpacing = trackEm; fontFeatureSettings = "'tnum'"
+    }
+    return p.measureText(text) / 4f
+}
+
+private fun DrawScope.shadeBottom(hDp: Float, alpha: Float, ink: Color = Color.Black) {
+    val h = hDp * u()
+    drawRect(
+        Brush.verticalGradient(0f to ink.copy(alpha = 0f), 1f to ink.copy(alpha = alpha), startY = size.height - h, endY = size.height),
+        topLeft = Offset(0f, size.height - h), size = size.copy(height = h),
+    )
+}
+
+private fun DrawScope.shadeTop(hDp: Float, alpha: Float) {
+    val h = hDp * u()
+    drawRect(Brush.verticalGradient(0f to Color.Black.copy(alpha = alpha), 1f to Color.Transparent, startY = 0f, endY = h), size = size.copy(height = h))
+}
+
+/** The picture scaled by [scale] plus [offset] (0..255), for picture-filled digits; dimmer at night. */
+private fun fillFilter(scale: Float, offset: Float, now: Long): ColorFilter {
+    val n = if (nightFilter(now) != null) 0.6f else 1f
+    val s = scale * n
+    val o = offset * n
+    return ColorFilter.colorMatrix(ColorMatrix(floatArrayOf(s, 0f, 0f, 0f, o, 0f, s, 0f, 0f, o, 0f, 0f, s, 0f, o, 0f, 0f, 0f, 1f, 0f)))
+}
+
+/** The picture as the ground of the picture-filled clocks: [mul] of it, plus [add]. */
+private fun groundFilter(mul: Float, now: Long, add: Color = Color.Black): ColorFilter {
+    val n = if (nightFilter(now) != null) 0.6f else 1f
+    return ColorFilter.lighting(Color(mul * n, mul * n, mul * n), add)
+}
+
+private fun DrawScope.drawPicture(bg: ImageBitmap, filter: ColorFilter?, blend: BlendMode = BlendMode.SrcOver) {
+    drawImage(bg, dstSize = IntSize(size.width.toInt(), size.height.toInt()), filterQuality = FilterQuality.Low, colorFilter = filter, blendMode = blend)
+}
+
+/**
+ * The title's logo at most [maxW] x [maxH] dp, centred on [cx] or starting at [x], with its top at
+ * [top] or its bottom [bottom] dp above the screen's foot. Returns its box (dp: left, top, w, h).
+ */
+private fun DrawScope.drawLogo(
+    logo: ImageBitmap, fits: org.json.JSONObject, maxW: Float, maxH: Float,
+    cx: Float? = null, x: Float? = null, top: Float? = null, bottom: Float? = null, filter: ColorFilter? = null,
+): FloatArray {
+    val s = minOf(maxW / logo.width, maxH / logo.height)
+    val w = logo.width * s
+    val h = logo.height * s
+    val l = x ?: ((cx ?: 480f) - w / 2)
+    val t = top ?: (540f - (bottom ?: 36f) - h)
+    val k = u()
+    // A one-colour dark logo would vanish on the dark foot of the picture: drawn light instead.
+    val tint = if (fits.optBoolean("logoMono") && fits.optDouble("logoL", 1.0) < 0.2) ColorFilter.tint(Color(0xFFF2F2F2), BlendMode.SrcIn) else filter
+    drawImage(
+        logo, dstOffset = IntOffset((l * k).toInt(), (t * k).toInt()), dstSize = IntSize((w * k).toInt(), (h * k).toInt()),
+        filterQuality = FilterQuality.High, colorFilter = tint,
+    )
+    return floatArrayOf(l, t, w, h)
+}
+
+private fun ArtLayers.voice(): Voice = runCatching { Voice.valueOf(fits.optString("voice")) }.getOrDefault(Voice.CLASSIC)
+private fun ArtLayers.year(): String? = item.meta?.split(" · ")?.firstOrNull()?.takeIf { it.any(Char::isDigit) }
+private fun ArtLayers.metaUpper(): String = item.meta.orEmpty().uppercase()
+
+private const val INTER_500 = "'wght' 500, 'opsz' 32"
+private const val INTER_300 = "'wght' 300, 'opsz' 32"
+private const val GSF_500 = "'wght' 500, 'ROND' 100, 'opsz' 24"
+private const val GSF_600 = "'wght' 600, 'ROND' 100, 'opsz' 24"
+
+private val ALIGN_C = android.graphics.Paint.Align.CENTER
+private val ALIGN_R = android.graphics.Paint.Align.RIGHT
+
+// ---- 01 Depth: the subject's head in front of a light clock ----------------------------------
 
 @Composable
-private fun ExpressiveLayout(c: ScreensaverController, layers: ArtLayers, onLeft: Boolean) {
-    val bg = remember(layers) { layers.background.asImageBitmap() }
-    val fg = remember(layers) { layers.foreground!!.asImageBitmap() }
+private fun DepthLayout(c: ScreensaverController, l: ArtLayers) {
+    val fonts = ClockFonts.get(LocalContext.current)
+    val bg = remember(l) { l.background.asImageBitmap() }
+    val fg = remember(l) { l.foreground!!.asImageBitmap() }
+    val logo = remember(l) { l.logo?.asImageBitmap() }
+    val tp = remember { TypePaint(fonts.depth) }
     val now by c.now.collectAsStateNoLifecycle()
+    val drift by c.drift.collectAsState()
     val filter = remember(now / 3_600_000) { nightFilter(now) }
-    val ctx by c.ctx.collectAsStateNoLifecycle()
-    val drift = c.drift.collectAsState()
-    val density = LocalDensity.current
-    val measurer = rememberTextMeasurer()
-    // The colours come from the part of the picture the clock sits on (design: navy on Fallout's sky).
-    val zone = layers.ana?.optJSONObject(if (onLeft) "exL" else "exR")
-    val h = zone?.optDouble("hue")?.toFloat() ?: layers.hue()
-    val k = ((zone?.optDouble("sat", 0.4)?.toFloat() ?: 0.4f) * 2.5f).coerceIn(0.3f, 1f)
-    val light = (zone?.optDouble("lum", 0.6)?.toFloat() ?: 0.6f) >= 0.5f
-    val g0 = if (light) tone(h, 0.82f, 0.22f, k) else tone(h, 1f, 0.93f, k)
-    val g1 = if (light) tone(h, 0.53f, 0.32f, k) else tone(h, 0.9f, 0.86f, k)
-    val g2 = if (light) tone(h, 0.41f, 0.42f, k) else tone(h, 0.75f, 0.78f, k)
-    val clock = clockText(now)
-    val layout = remember(clock, density, light, h) {
-        with(density) {
-            measurer.measure(
-                AnnotatedString(clock),
-                TextStyle(
-                    brush = Brush.verticalGradient(0f to g0, 0.6f to g1, 1f to g2),
-                    fontFamily = GsfExpressive, fontWeight = FontWeight(720), fontSize = ExpressiveClock.SIZE_DP.dp.toSp(),
-                    letterSpacing = ExpressiveClock.TRACK.em, fontFeatureSettings = "tnum",
-                ),
-                softWrap = false, density = density,
-            )
+    val time = clockText(now)
+    val date = dateText(now, "EEEE, d MMMM")
+    val colon = l.plan.fit.optInt("colon", 480).toFloat()
+    Canvas(Modifier.fillMaxSize()) {
+        val (dx, dy) = ScreensaverController.driftOffset(drift)
+        drawFrame(bg, filter)
+        shadeTop(180f, 0.28f)
+        val t = fonts.depth
+        drawType(tp, time, t.colonLeft(time, colon) + dx, 65f + t.cap + dy, Color.White.copy(alpha = CLOCK_ALPHA).toArgb())
+        drawSubject(fg, l, filter)
+        shadeBottom(230f, 0.78f)
+        label(date, colon + dx, 30f + dy, 16f, android.graphics.Color.WHITE, fonts.inter, INTER_500, ALIGN_C)
+        if (logo != null) {
+            drawLogo(logo, l.fits, 150f, 50f, x = 58f + dx, bottom = 36f - dy, filter = filter)
+            label(l.metaUpper(), 902f + dx, 502f + dy, 11f, 0xFFDCDCDC.toInt(), fonts.inter, INTER_500, ALIGN_R, 0.1f)
+        } else {
+            label(l.metaUpper(), 902f + dx, 480f + dy, 11f, 0xFFC8C8C8.toInt(), fonts.inter, INTER_500, ALIGN_R, 0.1f)
+            label(l.item.title, 902f + dx, 495f + dy, 20f, android.graphics.Color.WHITE, fonts.inter, INTER_500, ALIGN_R)
+        }
+    }
+}
+
+// ---- 01 wide: masthead-wide digits, the head in the colon's gap ------------------------------
+
+@Composable
+private fun DepthWideLayout(c: ScreensaverController, l: ArtLayers) {
+    val fonts = ClockFonts.get(LocalContext.current)
+    val bg = remember(l) { l.background.asImageBitmap() }
+    val fg = remember(l) { l.foreground!!.asImageBitmap() }
+    val logo = remember(l) { l.logo?.asImageBitmap() }
+    val f = l.plan.fit
+    // Thin is for sci-fi and light films; dark and intense ones get the bold cut.
+    val bold = l.voice() == Voice.DARK && !l.fits.optBoolean("scifi")
+    val type = remember(l) { fonts.wide(f.optInt("size", 156), f.optDouble("track", 0.2).toFloat(), if (bold) 680 else 300) }
+    val tp = remember(type) { TypePaint(type) }
+    val now by c.now.collectAsStateNoLifecycle()
+    val drift by c.drift.collectAsState()
+    val filter = remember(now / 3_600_000) { nightFilter(now) }
+    val time = clockText(now)
+    val date = dateText(now, "EEEE, d MMMM")
+    val colon = f.optInt("colon", 480).toFloat()
+    val ink = if (f.optString("ink") == "deep") tone(l.hue(), 0.8f, 0.14f) else Color.White
+    Canvas(Modifier.fillMaxSize()) {
+        val (dx, dy) = ScreensaverController.driftOffset(drift)
+        drawFrame(bg, filter)
+        drawType(tp, time, type.colonLeft(time, colon) + dx, 70f + type.cap + dy, ink.copy(alpha = 0.94f).toArgb())
+        drawSubject(fg, l, filter)
+        shadeBottom(260f, 0.85f)
+        if (logo != null) drawLogo(logo, l.fits, 260f, 75f, cx = 480f + dx, bottom = 40f - dy, filter = filter)
+        label(date, colon + dx, 36f + dy, 15f, ink.toArgb(), fonts.inter, INTER_500, ALIGN_C)
+    }
+}
+
+// ---- 06 Glass: a tall condensed glass clock on the free side ---------------------------------
+
+@Composable
+private fun GlassLayout(c: ScreensaverController, l: ArtLayers) {
+    val fonts = ClockFonts.get(LocalContext.current)
+    val bg = remember(l) { l.background.asImageBitmap() }
+    val fg = remember(l) { l.foreground?.asImageBitmap() }
+    val logo = remember(l) { l.logo?.asImageBitmap() }
+    val tp = remember { TypePaint(fonts.glass) }
+    val edge = remember { TypePaint(fonts.glass) }
+    val now by c.now.collectAsStateNoLifecycle()
+    val drift by c.drift.collectAsState()
+    val filter = remember(now / 3_600_000) { nightFilter(now) }
+    val glass = remember(now / 3_600_000) { fillFilter(0.26f, 189f, now) }
+    val time = clockText(now)
+    val date = dateText(now, "EEE d MMMM")
+    val left = l.plan.pos == 'L'
+    val t = fonts.glass
+    val w = t.width(time)
+    val x0 = if (left) 58f else 960f - 58f - w
+    Box(Modifier.fillMaxSize()) {
+        Canvas(Modifier.fillMaxSize()) { drawFrame(bg, filter) }
+        Canvas(Modifier.fillMaxSize().graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }) {
+            val (dx, dy) = ScreensaverController.driftOffset(drift)
+            drawType(tp, time, x0 + dx, 371f + dy, android.graphics.Color.WHITE)
+            drawPicture(bg, glass, BlendMode.SrcIn)
+        }
+        Canvas(Modifier.fillMaxSize()) {
+            val (dx, dy) = ScreensaverController.driftOffset(drift)
+            drawType(edge, time, x0 + dx, 371f + dy, 0x99FFFFFF.toInt(), strokeDp = 1f)
+            if (fg != null) drawSubject(fg, l, filter)
+            shadeBottom(150f, 0.7f)
+            val cx = x0 + w / 2 + dx
+            label(date, cx, 38f + dy, 18f, android.graphics.Color.WHITE, fonts.gsf, GSF_500, ALIGN_C)
+            var yb = 392f + dy
+            if (logo != null) {
+                val box = drawLogo(logo, l.fits, w, 96f, cx = cx, top = yb, filter = filter)
+                yb = box[1] + box[3]
+            } else {
+                val words = l.item.title.uppercase().split(" ")
+                val lines = if (words.size > 1) listOf(words.dropLast(1).joinToString(" "), words.last()) else words
+                for (ln in lines) {
+                    label(ln, if (left) x0 + dx else x0 + w + dx, yb + 30f, 30f, android.graphics.Color.WHITE, fonts.gsf,
+                        "'wght' 560, 'wdth' 151, 'opsz' 144", if (left) android.graphics.Paint.Align.LEFT else ALIGN_R, 0.18f, atBaseline = true)
+                    yb += 40f
+                }
+            }
+            label(l.metaUpper(), cx, yb + 14f, 11f, 0xFFD2D2D2.toInt(), fonts.gsf, GSF_500, ALIGN_C, 0.1f)
+        }
+    }
+}
+
+// ---- 07c Stacked: heavy picture-filled hours over minutes on the free side --------------------
+
+@Composable
+private fun StackedLayout(c: ScreensaverController, l: ArtLayers) {
+    val fonts = ClockFonts.get(LocalContext.current)
+    val bg = remember(l) { l.background.asImageBitmap() }
+    val fg = remember(l) { l.foreground!!.asImageBitmap() }
+    val logo = remember(l) { l.logo?.asImageBitmap() }
+    val voice = l.voice()
+    // Square for dark films, a little round for epic ones, round for the rest.
+    val type = remember(voice) { fonts.stacked(when (voice) { Voice.DARK -> 0; Voice.EPIC -> 40; else -> 100 }) }
+    val tp = remember(type) { TypePaint(type) }
+    val rim = remember(type) { TypePaint(type) }
+    val now by c.now.collectAsStateNoLifecycle()
+    val drift by c.drift.collectAsState()
+    val filter = remember(now / 3_600_000) { nightFilter(now) }
+    val f = l.plan.fit
+    val lift = f.optDouble("lift", 1.0).toFloat()
+    val ground = remember(now / 3_600_000) { groundFilter(0.34f, now, Color(4, 7, 8)) }
+    val fill = remember(now / 3_600_000, lift) { fillFilter(lift, 18f * lift, now) }
+    val parts = clockText(now).split(':')
+    val x0 = f.optDouble("x0", 64.0).toFloat()
+    val left = f.optBoolean("left")
+    val w2 = type.width("00")
+    val ink = tone(l.hue(), 0.3f, 0.93f).toArgb()
+    fun DrawScope.digits(p: TypePaint, color: Int, stroke: Float) {
+        val (dx, dy) = ScreensaverController.driftOffset(drift)
+        for ((t, base) in listOf(parts[0] to 236f, parts.getOrElse(1) { "" } to 456f)) {
+            drawType(p, t, x0 + (w2 - type.width(t)) + dx, base + dy, color, strokeDp = stroke)
         }
     }
     Box(Modifier.fillMaxSize()) {
         Canvas(Modifier.fillMaxSize()) {
+            drawPicture(bg, ground)
+            // A fine light rim gives every digit a crisp edge on flat pictures.
+            digits(rim, Color(255, 248, 236).copy(alpha = 0.45f).toArgb(), 2f)
+        }
+        Canvas(Modifier.fillMaxSize().graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }) {
+            digits(tp, android.graphics.Color.WHITE, 0f)
+            drawPicture(bg, fill, BlendMode.SrcIn)
+        }
+        Canvas(Modifier.fillMaxSize()) {
+            val (dx, dy) = ScreensaverController.driftOffset(drift)
+            drawSubject(fg, l, filter)
+            val date = dateText(now, "EEE, MMM d")
+            if (logo != null) {
+                // In front of the subject, clear of the clock column; the date under the column.
+                val cxl = if (left) maxOf(480f, x0 + w2 + 24f + 230f) else minOf(480f, x0 - 24f - 230f)
+                drawLogo(logo, l.fits, 220f, 62f, cx = cxl + dx, bottom = 40f - dy, filter = filter)
+                label(date, (if (left) x0 else x0 + w2) + dx, 505f + dy, 22f, ink, fonts.gsf, GSF_500,
+                    if (left) android.graphics.Paint.Align.LEFT else ALIGN_R, atBaseline = true)
+            } else {
+                val subjectLeft = x0 > 300f && !left
+                val xx = if (subjectLeft) 902f else 58f
+                val al = if (subjectLeft) ALIGN_R else android.graphics.Paint.Align.LEFT
+                label(date, xx + dx, 475f + dy, 26f, ink, fonts.gsf, GSF_500, al, atBaseline = true)
+                label(listOfNotNull(l.item.title, l.year()).joinToString("  ·  "), xx + dx, 505f + dy, 15f, ink, fonts.gsf, GSF_500, al, atBaseline = true)
+            }
+        }
+    }
+}
+
+// ---- 02b Window: one big clock in the middle, its digits filled with the picture --------------
+
+@Composable
+private fun WindowLayout(c: ScreensaverController, l: ArtLayers) {
+    val fonts = ClockFonts.get(LocalContext.current)
+    val bg = remember(l) { l.background.asImageBitmap() }
+    val logo = remember(l) { l.logo?.asImageBitmap() }
+    // A crisp cut-out that leaves the clock readable stands in front of it.
+    val fg = remember(l) { l.foreground?.takeIf { l.plan.fit.optBoolean("castFront") }?.asImageBitmap() }
+    val type = if (l.voice() == Voice.PLAYFUL) fonts.windowPlayful else fonts.window
+    val tp = remember(type) { TypePaint(type) }
+    val now by c.now.collectAsStateNoLifecycle()
+    val drift by c.drift.collectAsState()
+    val dim = remember(now / 3_600_000) { groundFilter(0.36f, now) }
+    val fill = remember(now / 3_600_000) { fillFilter(1f, 18f, now) }
+    val front = remember(now / 3_600_000) { groundFilter(0.92f, now) }
+    val time = clockText(now)
+    val date = dateText(now, "EEEE, d MMMM")
+    Box(Modifier.fillMaxSize()) {
+        Canvas(Modifier.fillMaxSize()) { drawPicture(bg, dim) }
+        Canvas(Modifier.fillMaxSize().graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }) {
+            val (dx, dy) = ScreensaverController.driftOffset(drift)
+            drawType(tp, time, (960f - type.width(time)) / 2 + dx, 228f + type.cap / 2 + dy, android.graphics.Color.WHITE)
+            drawPicture(bg, fill, BlendMode.SrcIn)
+        }
+        Canvas(Modifier.fillMaxSize()) {
+            val (dx, dy) = ScreensaverController.driftOffset(drift)
+            if (fg != null) drawSubject(fg, l, front)
+            label(date, 480f + dx, 393f + dy, 18f, android.graphics.Color.WHITE, fonts.inter, INTER_500, ALIGN_C)
+            if (logo != null) drawLogo(logo, l.fits, 220f, 52f, cx = 480f + dx, bottom = 28f - dy)
+            else label(l.item.title, 480f + dx, 505f + dy, 15f, android.graphics.Color.WHITE, fonts.inter, INTER_500, ALIGN_C)
+        }
+    }
+}
+
+// ---- 03b Cover: the title behind the cast (logo, the art's own emblem, or typeset) ------------
+
+@Composable
+private fun CoverLayout(c: ScreensaverController, l: ArtLayers) {
+    val fonts = ClockFonts.get(LocalContext.current)
+    val f = l.plan.fit
+    val kind = f.optString("kind", if (l.plan.pos == 'F') "fill" else "type")
+    if (kind == "logo" && l.logo == null) { WindowLayout(c, l); return }
+    val bg = remember(l) { l.background.asImageBitmap() }
+    val fg = remember(l) { l.foreground?.takeIf { kind == "logo" || kind == "type" }?.asImageBitmap() }
+    val logo = remember(l) { l.logo?.asImageBitmap() }
+    val now by c.now.collectAsStateNoLifecycle()
+    val drift by c.drift.collectAsState()
+    val filter = remember(now / 3_600_000) { nightFilter(now) }
+    val hue = l.hue()
+    val sat = l.ana?.optDouble("sat", 0.4)?.toFloat() ?: 0.4f
+    val time = clockText(now)
+    if (kind == "logo" || kind == "emblem") {
+        // The big wide clock across the foot of the picture: heavy Inter for dark films, wide letterforms otherwise.
+        val wide = if (l.voice() == Voice.DARK) fonts.coverDark else fonts.coverWide
+        val tp = remember(wide) { TypePaint(wide) }
+        val clockInk = if (kind == "emblem" || sat < 0.12f) Color(0xF2F5F5F5) else tone(hue, 0.9f, 0.9f).copy(alpha = 0.95f)
+        val date = dateText(now, "EEEE, d MMMM")
+        Canvas(Modifier.fillMaxSize()) {
+            val (dx, dy) = ScreensaverController.driftOffset(drift)
             drawFrame(bg, filter)
-            val (dx, dy) = ScreensaverController.driftOffset(drift.value)
-            val capH = 0.716f * ExpressiveClock.SIZE_DP.dp.toPx()
-            val x = if (onLeft) ExpressiveClock.MARGIN.dp.toPx() else size.width - ExpressiveClock.MARGIN.dp.toPx() - layout.size.width
-            drawText(layout, topLeft = Offset(x + dx.dp.toPx(), ExpressiveClock.CAP_TOP.dp.toPx() - (layout.firstBaseline - capH) + dy.dp.toPx()))
-            drawSubject(fg, layers, filter)
+            if (kind == "logo" && logo != null) {
+                val box = ArtPlanner.logoBox(l.logo!!, f.optDouble("lc", 0.5).toFloat())
+                if (f.optBoolean("light")) shadeTop(box[1] + box[3] + 80f, 0.55f)
+                val k = u()
+                drawImage(
+                    logo, dstOffset = IntOffset((box[0] * k).toInt(), (box[1] * k).toInt()),
+                    dstSize = IntSize((box[2] * k).toInt(), (box[3] * k).toInt()), filterQuality = FilterQuality.High, colorFilter = filter,
+                )
+                if (fg != null) drawSubject(fg, l, filter)
+            }
+            shadeBottom(220f, 0.88f)
+            val base = 482f + dy
+            val clockLeft = wide.colonLeft(time, 480f)
+            drawType(tp, time, clockLeft + dx, base, clockInk.toArgb())
+            label(date, 480f + dx, base - wide.cap - 26f, 15f, 0xFFFFF1E2.toInt(), fonts.inter, INTER_500, ALIGN_C)
+            if (kind == "emblem") {
+                // The art's emblem is the masthead; the title's own logo signs it in the corner.
+                // Sized for the widest hour, so it doesn't change size as the time does.
+                val widest = minOf(wide.colonLeft("10:00", 480f), wide.colonLeft("00:00", 480f))
+                val room = minOf(200f, widest - 58f - 28f)
+                if (logo != null && room >= 90f) drawLogo(logo, l.fits, room, 56f, x = 58f + dx, bottom = 36f - dy, filter = filter)
+                label(l.metaUpper(), 902f + dx, 504f + dy, 11f, 0xFFDCDCDC.toInt(), fonts.inter, INTER_500, ALIGN_R, trackEm = 0.08f, atBaseline = true)
+            }
         }
-        Row(
-            Modifier.align(if (onLeft) Alignment.TopStart else Alignment.TopEnd)
-                .padding(top = 36.dp, start = if (onLeft) 62.dp else 0.dp, end = if (onLeft) 0.dp else 62.dp).drift(c),
-            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp),
-        ) {
-            BasicText(
-                dateText(now, "EEE, MMM d"),
-                style = TextStyle(color = g0, fontFamily = GsfRound600, fontWeight = FontWeight(600), fontSize = 24.dsp(), lineHeight = 28.dsp(), letterSpacing = (-0.01).em),
+        return
+    }
+    // Typeset: the title's main part as a masthead, chunky and round for playful films.
+    val text = remember(l) { Masthead.split(l.item.title).first }
+    val playful = l.voice() == Voice.PLAYFUL
+    val size = minOf(164f, 880f / (fonts.masthead(playful, 100).width(text) / 100f)).toInt()
+    if (text.isBlank() || size < 60) { WindowLayout(c, l); return }
+    val mast = remember(l, size) { fonts.masthead(playful, size) }
+    val tp = remember(mast) { TypePaint(mast) }
+    val light = if (sat < 0.12f) tone(hue, 0.15f, 0.92f) else tone(hue, 1f, 0.80f)
+    val tint = if (f.optString("tint") == "deep") tone(hue, 0.75f, 0.13f) else light
+    val subtitle = remember(l) { Masthead.split(l.item.title).second }
+    val dim = remember(now / 3_600_000) { groundFilter(0.36f, now) }
+    val pictureFill = remember(now / 3_600_000) { fillFilter(1f, 18f, now) }
+    val left = (960f - mast.width(text)) / 2
+    Box(Modifier.fillMaxSize()) {
+        Canvas(Modifier.fillMaxSize()) { drawPicture(bg, if (fg != null) filter else dim) }
+        Canvas(Modifier.fillMaxSize().then(if (fg == null) Modifier.graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen } else Modifier)) {
+            val (dx, dy) = ScreensaverController.driftOffset(drift)
+            if (fg != null) {
+                drawType(tp, text, left + dx, 58f + mast.cap + dy, tint.toArgb())
+                drawSubject(fg, l, filter)
+            } else {
+                drawType(tp, text, left + dx, 58f + mast.cap + dy, android.graphics.Color.WHITE)
+                drawPicture(bg, pictureFill, BlendMode.SrcIn)
+            }
+        }
+        Canvas(Modifier.fillMaxSize()) {
+            val (dx, dy) = ScreensaverController.driftOffset(drift)
+            shadeBottom(220f, 0.88f)
+            val warm = tone(hue, 1f, 0.94f, k = if (sat < 0.12f) 0.2f else 1f).toArgb()
+            subtitle?.let { label(it.uppercase().toList().joinToString(" "), 58f + dx, 475f + dy, 13f, warm, fonts.gsf, "'wght' 520, 'wdth' 151, 'opsz' 144") }
+            label(l.item.meta.orEmpty(), 58f + dx, 495f + dy, 13f, 0xFFD2C8BE.toInt(), fonts.inter, INTER_500)
+            label(time, 902f + dx, 510f + dy, 40f, android.graphics.Color.WHITE, fonts.gsf, "'wght' 400, 'opsz' 40", ALIGN_R, atBaseline = true)
+        }
+    }
+}
+
+// ---- 07b Expressive: a heavy rounded tonal clock, the cast in front ---------------------------
+
+@Composable
+private fun ExpressiveLayout(c: ScreensaverController, l: ArtLayers) {
+    val fonts = ClockFonts.get(LocalContext.current)
+    val bg = remember(l) { l.background.asImageBitmap() }
+    val pos = l.plan.pos
+    val front = pos == 'C' || l.plan.fit.optBoolean("front")
+    val fg = remember(l) { l.foreground?.takeIf { !front }?.asImageBitmap() }
+    val logo = remember(l) { l.logo?.asImageBitmap() }
+    val tp = remember { TypePaint(fonts.expressive) }
+    val now by c.now.collectAsStateNoLifecycle()
+    val drift by c.drift.collectAsState()
+    val ctx by c.ctx.collectAsStateNoLifecycle()
+    val filter = remember(now / 3_600_000) { nightFilter(now) }
+    val f = l.plan.fit
+    val h = f.optDouble("hue", l.hue().toDouble()).toFloat()
+    val deep = f.optBoolean("deep", true)
+    val playful = l.voice() == Voice.PLAYFUL
+    val (c0, c1) = when {
+        playful && deep -> tone(h, 0.95f, 0.30f) to tone(h, 0.85f, 0.46f)
+        playful -> tone(h, 0.9f, 0.93f) to tone(h, 0.8f, 0.8f)
+        deep -> tone(h, 0.8f, 0.21f) to tone(h, 0.45f, 0.42f)
+        else -> tone(h, 0.6f, 0.94f) to tone(h, 0.5f, 0.78f)
+    }
+    val type = fonts.expressive
+    val time = clockText(now)
+    val w = type.width(time)
+    val base = f.optDouble("base", (104f + type.cap).toDouble()).toFloat()
+    val x0 = when (pos) {
+        'H' -> (f.optDouble("cx", 480.0).toFloat() - w / 2).coerceIn(58f, 960f - 58f - w)
+        'C' -> (960f - w) / 2
+        'L' -> 58f
+        else -> 960f - 58f - w
+    }
+    val note = ctx.left ?: ContextNote(l.year().orEmpty(), l.item.title)
+    val pill = pillText(note)
+    val date = dateText(now, "EEE, MMM d")
+    Canvas(Modifier.fillMaxSize()) {
+        val (dx, dy) = ScreensaverController.driftOffset(drift)
+        val k = u()
+        drawFrame(bg, filter)
+        if (pos == 'C') shadeBottom(260f, 0.55f)
+        val y0 = (base - type.cap + dy) * k
+        val y1 = (base + dy) * k
+        val shader = android.graphics.LinearGradient(0f, y0, 0f, y1, c0.toArgb(), c1.toArgb(), android.graphics.Shader.TileMode.CLAMP)
+        // In front of the cast (bottom centre) a faint shadow lifts the digits off busy ground.
+        drawType(tp, time, x0 + dx, base + dy, android.graphics.Color.WHITE, shader, shadow = if (pos == 'C') 0x73000000 else 0)
+        if (fg != null) drawSubject(fg, l, filter)
+        // The title's logo in the calmest free corner, a soft halo when its ground is as light as it is.
+        val lb = f.optJSONArray("logo")
+        if (logo != null && lb != null) {
+            val lx = lb.optDouble(0).toFloat() + dx; val ly = lb.optDouble(1).toFloat() + dy
+            val lw = lb.optDouble(2).toFloat(); val lh = lb.optDouble(3).toFloat()
+            val halo = lb.optInt(4)
+            if (halo != 0) {
+                val ink = if (halo < 0) Color.Black.copy(alpha = 0.42f) else Color.White.copy(alpha = 0.5f)
+                val ctr = Offset((lx + lw / 2) * k, (ly + lh / 2) * k)
+                drawOval(
+                    Brush.radialGradient(0f to ink, 1f to ink.copy(alpha = 0f), center = ctr, radius = (lw * 0.62f) * k),
+                    topLeft = Offset((lx - lw * 0.12f) * k, (ly - lh * 0.5f) * k),
+                    size = androidx.compose.ui.geometry.Size(lw * 1.24f * k, lh * 2f * k),
+                )
+            }
+            drawLogo(logo, l.fits, lw, lh, x = lx, top = ly, filter = filter)
+        }
+        // The date and the pill: over the clock (centre and gaze spots) or along the top edge.
+        val pw = labelWidth(pill, 15f, fonts.gsf, GSF_500) + 40f
+        val dw = labelWidth(date, 24f, fonts.gsf, GSF_600)
+        val tot = dw + 14f + pw
+        val right: Float
+        val py: Float
+        when (pos) {
+            'H', 'C' -> { right = x0 + w / 2 + tot / 2; py = base - type.cap - 48f }
+            'L' -> { right = 58f + tot; py = 36f }
+            else -> { right = 960f - 62f; py = 36f }
+        }
+        val px0 = right - pw
+        val r = 17f * k
+        drawRoundRect(c0, Offset((px0 + dx) * k, (py + dy) * k), androidx.compose.ui.geometry.Size(pw * k, 34f * k), androidx.compose.ui.geometry.CornerRadius(r))
+        drawCircle(if (note.live) Live else if (deep) tone(h, 0.8f, 0.8f) else tone(h, 0.8f, 0.3f), 4f * k, Offset((px0 + 16f + dx) * k, (py + 17f + dy) * k))
+        val pillInk = (if (deep) tone(h, 0.8f, 0.9f) else tone(h, 0.8f, 0.15f)).toArgb()
+        label(pill, px0 + 26f + dx, py + 22f + dy, 15f, pillInk, fonts.gsf, GSF_500, atBaseline = true)
+        label(date, px0 - 14f + dx, py + 26f + dy, 24f, c0.toArgb(), fonts.gsf, GSF_600, ALIGN_R, atBaseline = true)
+    }
+}
+
+// ---- Poster: the title is painted into the art; a small clock in its quiet corner --------------
+
+@Composable
+private fun PosterLayout(c: ScreensaverController, l: ArtLayers) {
+    val fonts = ClockFonts.get(LocalContext.current)
+    val bg = remember(l) { l.background.asImageBitmap() }
+    val tp = remember { TypePaint(fonts.poster) }
+    val now by c.now.collectAsStateNoLifecycle()
+    val drift by c.drift.collectAsState()
+    val filter = remember(now / 3_600_000) { nightFilter(now) }
+    val tr = l.plan.pos == 'R'
+    val parts = clockText(now).split(':')
+    val date = dateText(now, "EEE, d MMMM")
+    Canvas(Modifier.fillMaxSize()) {
+        val (dx, dy) = ScreensaverController.driftOffset(drift)
+        val k = u()
+        drawFrame(bg, filter)
+        val corner = Offset(if (tr) size.width else 0f, 0f)
+        scale(1f, (0.55f * 540f) / (0.45f * 960f), pivot = corner) {
+            drawCircle(
+                Brush.radialGradient(0f to Color.Black.copy(alpha = 0.45f), 1f to Color.Transparent, center = corner, radius = 432f * k),
+                radius = 432f * k, center = corner,
             )
-            ctx.left?.let { NextPill(it, if (light) g0 else tone(h, 0.45f, 0.18f, k, 0.85f), tone(h, 1f, 0.83f, k), if (light) tone(h, 1f, 0.92f, k) else g0, height = 34) }
         }
+        val t = fonts.poster
+        for ((text, base, a) in listOf(Triple(parts[0], 94f, 0.92f), Triple(parts.getOrElse(1) { "" }, 160f, 0.55f))) {
+            val x = if (tr) 960f - 58f - t.width(text) else 58f
+            drawType(tp, text, x + dx, base + dy, Color(0xFFF5F6FA).copy(alpha = a).toArgb())
+        }
+        label(date, (if (tr) 902f else 58f) + dx, 180f + dy, 13f, 0xFFE6E6E6.toInt(), fonts.inter, INTER_500, if (tr) ALIGN_R else android.graphics.Paint.Align.LEFT)
+        label(l.metaUpper(), 902f + dx, 510f + dy, 11f, 0xFFE6E6E6.toInt(), fonts.inter, INTER_500, ALIGN_R, 0.1f, atBaseline = true)
     }
 }

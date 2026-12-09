@@ -667,10 +667,10 @@ dependencies {
     implementation(libs.coil.network.okhttp)
     implementation(libs.coil.network.cache.control)
 
-    // Screensaver cut-outs, made while the TV is dreaming (SubjectCutter): ML Kit selfie
-    // segmentation, bundled (the model is in the APK). ML Kit's subject segmentation is unbundled and
-    // the TV edition of Play services never delivers its model, so it isn't used.
-    implementation("com.google.mlkit:segmentation-selfie:16.0.0-beta6")
+    // Screensaver cut-outs, made while the TV is dreaming (SubjectCutter): U²-Net-p, bundled in
+    // assets/screensaver, run on LiteRT. ML Kit's subject segmentation needs Play services to deliver
+    // its model, which the TV edition never does; its selfie model misses most people in film art.
+    implementation("com.google.ai.edge.litert:litert:1.4.2")
 
     // Navigation
     implementation(libs.navigation.compose)
