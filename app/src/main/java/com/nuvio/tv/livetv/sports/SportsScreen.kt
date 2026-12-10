@@ -2028,14 +2028,73 @@ private fun GamePage(
         if (ev.state == GameState.POST || guideKeys.isEmpty()) return@LaunchedEffect
         guideNow = runCatching { viewModel.repo.nowAndNext(guideKeys).mapValues { it.value.first } }.getOrDefault(guideNow)
     }
-    // The day's other games (the row across the top): OK on one opens it; the highlight stays on the row.
-    val stripReq = remember { FocusRequester() }
+    // Auto-play the first available matched live stream for THIS live game in the right preview window (Paper aUNQ/aUIV).
+    var autoPlayedLive by remember(ev.id) { mutableStateOf(false) }
+    val playingThisGame = playingKey != null && (
+        SportsLaunch.pickedGame(playingKey) == ev.id ||
+            matches.any { it.channel.key == playingKey }
+        )
+    LaunchedEffect(ev.id, ev.state, videoOn, displayRows.firstOrNull()?.firstOrNull()?.channel?.key) {
+        if (autoPlayedLive || !videoOn || ev.state != GameState.LIVE || playingThisGame) return@LaunchedEffect
+        val firstMatch = displayRows.firstOrNull()?.firstOrNull() ?: return@LaunchedEffect
+        autoPlayedLive = true
+        playAfterChecks(firstMatch.channel.key) { onChoose(firstMatch) }
+    }
+    var moreMenuOpen by remember(ev.id) { mutableStateOf(false) }
+    if (moreMenuOpen) {
+        val firstMore = remember { FocusRequester() }
+        SportsDialog(onDismiss = { moreMenuOpen = false }, width = 420.dp) {
+            Text("Match options", style = FranklinTheme.typography.headline, color = FranklinTheme.colors.onSurface)
+            Spacer(Modifier.height(10.dp))
+            var idx = 0
+            sides.forEach { side ->
+                val following = follows.followsTeam(ev.leagueId, side.team.id)
+                val mod = if (idx++ == 0) Modifier.focusRequester(firstMore) else Modifier
+                SportsMenuRow(
+                    label = if (following) "★ Following ${side.team.name}" else "☆ Follow ${side.team.name}",
+                    detail = if (following) "Tap to unfollow" else "Add to My Sports",
+                    modifier = mod
+                ) { viewModel.repo.toggleTeam(side.team) }
+            }
+            if (league != null && viewModel.repo.mayHaveTable(league)) {
+                val mod = if (idx++ == 0) Modifier.focusRequester(firstMore) else Modifier
+                SportsMenuRow(label = "View league table", detail = league.name, modifier = mod) {
+                    moreMenuOpen = false
+                    leaveGame(onTable)
+                }
+            }
+            val fixMod = if (idx == 0) Modifier.focusRequester(firstMore) else Modifier
+            SportsMenuRow(label = "Fix channel", detail = "Pick or block a channel for this game", modifier = fixMod) {
+                moreMenuOpen = false
+                onFix()
+            }
+        }
+        LaunchedEffect(Unit) { delay(60); runCatching { firstMore.requestFocus() } }
+    }
     val top: @Composable () -> Unit = {
-        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(bottom = 6.dp)) {
-            LiveText("‹  $backLabel", color = SportsLook.Dim, size = 12.sp, weight = FontWeight.Bold)
-            Spacer(Modifier.width(10.dp))
-            // The game's card already names the competition and round when there are two teams.
-            if (sides.size != 2) LiveText(league?.name.orEmpty(), color = SportsLook.Dim, size = 12.sp)
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            modifier = Modifier.padding(bottom = 10.dp)
+        ) {
+            FranklinConnectedButton(
+                text = "‹ $backLabel",
+                position = FranklinShapes.GroupPosition.Single,
+                selected = false,
+                size = FranklinButtonSize.Compact,
+                onClick = { leaveGame(onClose) }
+            )
+            val headerMeta = listOfNotNull(league?.name, ev.subtitle).distinct().joinToString(" · ")
+            if (headerMeta.isNotBlank()) {
+                Text(
+                    headerMeta,
+                    style = FranklinTheme.typography.caption,
+                    color = FranklinTheme.colors.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f)
+                )
+            }
         }
     }
     val scoreboard: @Composable () -> Unit = {
@@ -2097,39 +2156,71 @@ private fun GamePage(
     val watchOn: @Composable (Modifier) -> Unit = { mod ->
         Column(mod) {
             if (ev.state == GameState.POST) { replaysBlock(); return@Column }
-            Row(Modifier.padding(top = SportsSpace.SectionTop, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-                // The heading always shows in full; the buttons take the room that's left (on a
-                // narrow window they slide along as you move through them, instead of squeezing
-                // the heading down to "YOUR CHAN…").
-                LiveText("Your channels", color = SportsLook.Dim, size = 11.sp, weight = FontWeight.Medium, maxLines = 1)
-                Spacer(Modifier.width(10.dp))
-                Box(Modifier.weight(1f), contentAlignment = Alignment.CenterEnd) {
-                    Row(
-                        Modifier.horizontalScroll(androidx.compose.foundation.rememberScrollState()),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        if (sortButton) SportsAction(
-                            androidx.compose.ui.res.stringResource(com.nuvio.tv.R.string.iptv_sports_sort_sources),
-                            modifier = Modifier.padding(end = 6.dp).focusRequester(sortFocus).focusProperties {
-                                if (displayRows.isNotEmpty()) down = first
-                            },
-                        ) { sortSources = true }
-                        if (recheckButton) SportsAction(
-                            stringResource(R.string.iptv_sports_recheck),
-                            modifier = Modifier.padding(end = 6.dp).focusRequester(recheckFocus).focusProperties { down = first },
-                            enabled = canRecheck,
-                        ) {
+            Text(
+                "Your channels",
+                style = FranklinTheme.typography.body.copy(fontSize = 12.sp, fontWeight = FontWeight.SemiBold),
+                color = FranklinTheme.colors.onSurface,
+                maxLines = 1,
+                modifier = Modifier.padding(top = 8.dp, bottom = 6.dp, start = 2.dp)
+            )
+            // Compact connected channel tool group (Paper aUIV/aUNQ): [ Sort | Recheck | All regions ▾ | Fix channel ]
+            val toolButtons = ArrayList<@Composable (FranklinShapes.GroupPosition) -> Unit>()
+            if (sortButton) {
+                toolButtons += { pos ->
+                    FranklinConnectedButton(
+                        text = stringResource(R.string.iptv_sports_sort_sources),
+                        position = pos,
+                        size = FranklinButtonSize.Compact,
+                        onClick = { sortSources = true },
+                        modifier = Modifier.focusRequester(sortFocus).focusProperties { if (displayRows.isNotEmpty()) down = first }
+                    )
+                }
+            }
+            if (recheckButton) {
+                toolButtons += { pos ->
+                    FranklinConnectedButton(
+                        text = stringResource(R.string.iptv_sports_recheck),
+                        position = pos,
+                        enabled = canRecheck,
+                        size = FranklinButtonSize.Compact,
+                        onClick = {
                             if (viewModel.recheckChannels(ev.id)) {
                                 manuallyChecked = true
                                 val next = if (sortButton) sortFocus else first
                                 runCatching { next.requestFocus() }
                             } else LiveTvNotice.show(recheckUnavailable)
-                        }
-                        if (regionButton) RegionButton(
-                            regionChoice,
-                            Modifier.padding(end = 6.dp).focusRequester(regionFocus).focusProperties { down = first }
-                        ) { pickRegion = true }
-                    }
+                        },
+                        modifier = Modifier.focusRequester(recheckFocus).focusProperties { down = first }
+                    )
+                }
+            }
+            if (regionButton) {
+                toolButtons += { pos ->
+                    FranklinConnectedButton(
+                        text = if (regionChoice.isBlank()) "All regions ▾" else "${ChannelRegions.shortName(regionChoice)} ▾",
+                        position = pos,
+                        selected = regionChoice.isNotBlank(),
+                        size = FranklinButtonSize.Compact,
+                        onClick = { pickRegion = true },
+                        modifier = Modifier.focusRequester(regionFocus).focusProperties { down = first }
+                    )
+                }
+            }
+            toolButtons += { pos ->
+                FranklinConnectedButton(
+                    text = "Fix channel",
+                    position = pos,
+                    size = FranklinButtonSize.Compact,
+                    onClick = onFix,
+                    modifier = Modifier.focusProperties { if (displayRows.isNotEmpty()) down = first }
+                )
+            }
+            Row(
+                Modifier.fillMaxWidth().horizontalScroll(androidx.compose.foundation.rememberScrollState()).padding(bottom = 6.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                FranklinButtonGroup {
+                    toolButtons.forEachIndexed { i, btn -> btn(FranklinShapes.groupPosition(i, toolButtons.size)) }
                 }
             }
             // "● 7 of 8 working · checked 2m ago": the stream check's result for the whole list, so the
@@ -2219,88 +2310,73 @@ private fun GamePage(
             }
         }
     }
-    // Remind me, record, follow the teams, fix the channel: one line under the game.
-    // One connected button group (Paper game page): the buttons are collected first so each knows
-    // its place in the group (rounded outer ends, tight inner corners, 3dp apart).
+    // Docked Action Bar inside the bottom of the Scoreboard card (Paper aUIV/aUNQ: R20 = R14 + P6).
+    // Follow/Unfollow & Table live in [ ••• ] to keep the primary bar focused and uncluttered.
     val actions: @Composable () -> Unit = {
-        val acts = ArrayList<@Composable (Modifier, com.jio.franklin.ui.theme.FranklinShapes.GroupPosition) -> Unit>()
-            if (ev.state == GameState.POST) {
-                acts.add { m, pos -> SportsAction("Watch live channel", modifier = m, position = pos, onClick = onWatchLiveChannel) }
+        val acts = ArrayList<@Composable (Modifier, FranklinShapes.GroupPosition) -> Unit>()
+        if (ev.state == GameState.POST) {
+            acts.add { m, pos -> SportsAction("Watch live channel", modifier = m, position = pos, onClick = onWatchLiveChannel) }
+        }
+        val replay = matches.firstOrNull { it.catchup }
+        if (replay != null && (ev.state == GameState.LIVE || ev.state == GameState.POST)) {
+            acts.add { m, pos -> SportsAction("Start over", modifier = m, position = pos, onClick = { playAfterChecks { onFromStart(replay) } }) }
+        }
+        if (ev.state == GameState.PRE && ev.hasTime) {
+            acts.add { m, pos ->
+                val on = follows.reminders.any { it.eventId == ev.id }
+                SportsAction(if (on) "Reminder set" else "Remind me", modifier = m, position = pos, selected = on, onClick = {
+                    viewModel.repo.toggleReminder(ev)
+                    LiveTvNotice.show(if (on) "Reminder cancelled" else "We'll remind you before it starts")
+                })
             }
-            val replay = matches.firstOrNull { it.catchup }
-            if (replay != null && (ev.state == GameState.LIVE || ev.state == GameState.POST)) {
-                acts.add { m, pos -> SportsAction("Start over", modifier = m, position = pos, onClick = { playAfterChecks { onFromStart(replay) } }) }
-            }
-            if (ev.state == GameState.PRE && ev.hasTime) {
+            if (follows.reminders.any { it.eventId == ev.id }) {
                 acts.add { m, pos ->
-                    val on = follows.reminders.any { it.eventId == ev.id }
-                    SportsAction(if (on) "Reminder set" else "Remind me", modifier = m, position = pos, selected = on, onClick = {
-                        viewModel.repo.toggleReminder(ev)
-                        LiveTvNotice.show(if (on) "Reminder cancelled" else "We'll remind you before it starts")
-                    })
-                }
-                // With a reminder: switch to the game by itself just before it starts.
-                if (follows.reminders.any { it.eventId == ev.id }) {
-                    acts.add { m, pos ->
-                        val auto = follows.reminders.firstOrNull { it.eventId == ev.id }?.autoSwitch ?: settings.autoSwitch
-                        SportsAction(if (auto) "Auto-switch on" else "Auto-switch", modifier = m, position = pos, selected = auto, onClick = {
-                            viewModel.repo.setAutoSwitch(ev, !auto)
-                            LiveTvNotice.show(if (auto) "It'll ask before switching" else "It'll switch to the game a minute before it starts")
-                        })
-                    }
-                }
-            }
-            // Score alerts for just this game (its scores and the final result), when its teams aren't followed.
-            if ((ev.state == GameState.PRE || ev.state == GameState.LIVE) && sides.size == 2 && !settings.hideScores &&
-                !viewModel.repo.alertsFromFollows(ev, follows)
-            ) {
-                acts.add { m, pos ->
-                    val on = follows.alertGames.any { it.eventId == ev.id }
-                    SportsAction(if (on) "Score alerts on" else "Score alerts", modifier = m, position = pos, selected = on, onClick = {
-                        viewModel.repo.toggleGameAlerts(ev)
-                        LiveTvNotice.show(if (on) "Score alerts off for this game" else "You'll see this game's scores and the final result wherever you are")
+                    val auto = follows.reminders.firstOrNull { it.eventId == ev.id }?.autoSwitch ?: settings.autoSwitch
+                    SportsAction(if (auto) "Auto-switch on" else "Auto-switch", modifier = m, position = pos, selected = auto, onClick = {
+                        viewModel.repo.setAutoSwitch(ev, !auto)
+                        LiveTvNotice.show(if (auto) "It'll ask before switching" else "It'll switch to the game a minute before it starts")
                     })
                 }
             }
-            // Record: pick the channel and how long.
-            if (ev.hasTime && (ev.state == GameState.PRE || ev.state == GameState.LIVE) && ownChannels.isNotEmpty()) {
-                acts.add { m, pos ->
-                    val rec = isRecording(ev)
-                    SportsAction(if (rec) "Recording set" else "Record", modifier = m, position = pos, selected = rec, dot = Color(0xFFE53935), onClick = {
-                        if (rec) { viewModel.cancelRecording(ev); LiveTvNotice.show("Recording cancelled") } else askRecord = true
-                    })
-                }
+        }
+        if ((ev.state == GameState.PRE || ev.state == GameState.LIVE) && sides.size == 2 && !settings.hideScores &&
+            !viewModel.repo.alertsFromFollows(ev, follows)
+        ) {
+            acts.add { m, pos ->
+                val on = follows.alertGames.any { it.eventId == ev.id }
+                SportsAction(if (on) "Score alerts on" else "Score alerts", modifier = m, position = pos, selected = on, onClick = {
+                    viewModel.repo.toggleGameAlerts(ev)
+                    LiveTvNotice.show(if (on) "Score alerts off for this game" else "You'll see this game's scores and the final result wherever you are")
+                })
             }
-            // Pin the live score to the corner (up to three games; shows while something plays).
-            if (ev.state == GameState.LIVE && sides.size == 2 && showScore && settings.pinnedScores) {
-                acts.add { m, pos ->
-                    val pinned = SportsLive.pins.collectAsStateWithLifecycle().value.contains(ev.id)
-                    SportsAction(if (pinned) "Score pinned" else "Pin score", modifier = m, position = pos, selected = pinned, onClick = {
-                        val now = SportsLive.togglePin(ev.id)
-                        LiveTvNotice.show(if (now) "Score pinned to the corner while you watch" else "Score unpinned")
-                    })
-                }
+        }
+        if (ev.hasTime && (ev.state == GameState.PRE || ev.state == GameState.LIVE) && ownChannels.isNotEmpty()) {
+            acts.add { m, pos ->
+                val rec = isRecording(ev)
+                SportsAction(if (rec) "Recording set" else "Record", modifier = m, position = pos, selected = rec, dot = Color(0xFFE53935), onClick = {
+                    if (rec) { viewModel.cancelRecording(ev); LiveTvNotice.show("Recording cancelled") } else askRecord = true
+                })
             }
-            sides.forEach { side ->
-                acts.add { m, pos ->
-                    val following = follows.followsTeam(ev.leagueId, side.team.id)
-                    SportsAction(
-                        if (following) "Following ${side.team.name}" else "Follow ${side.team.name}",
-                        modifier = m, position = pos, selected = following,
-                        onClick = { viewModel.repo.toggleTeam(side.team) }
-                    )
-                }
+        }
+        if (ev.state == GameState.LIVE && sides.size == 2 && showScore && settings.pinnedScores) {
+            acts.add { m, pos ->
+                val pinned = SportsLive.pins.collectAsStateWithLifecycle().value.contains(ev.id)
+                SportsAction(if (pinned) "Score pinned" else "Pin score", modifier = m, position = pos, selected = pinned, onClick = {
+                    val nowPinned = SportsLive.togglePin(ev.id)
+                    LiveTvNotice.show(if (nowPinned) "Score pinned to the corner while you watch" else "Score unpinned")
+                })
             }
-            acts.add { m, pos -> SportsAction("Fix channel", modifier = m, position = pos, onClick = onFix) }
+        }
+        acts.add { m, pos -> SportsAction("•••", modifier = m, position = pos, onClick = { moreMenuOpen = true }) }
         LazyRow(
             Modifier.fillMaxWidth().keepFocusWhileHeld(vertical = false),
-            horizontalArrangement = Arrangement.spacedBy(com.jio.franklin.ui.theme.FranklinShapes.GroupGap),
-            contentPadding = PaddingValues(horizontal = 6.dp, vertical = 4.dp)
+            horizontalArrangement = Arrangement.spacedBy(FranklinShapes.GroupGap),
+            contentPadding = PaddingValues(0.dp)
         ) {
             items(acts.size) { i ->
                 acts[i](
                     if (i == 0) Modifier.focusRequester(firstAction) else Modifier,
-                    com.jio.franklin.ui.theme.FranklinShapes.groupPosition(i, acts.size)
+                    FranklinShapes.groupPosition(i, acts.size)
                 )
             }
         }
@@ -2364,35 +2440,34 @@ private fun GamePage(
         }
     }
 
-    // The tabs under the game: Overview (the score by period, the scoring, a race's order…), then
-    // every panel the game has (stats, line-ups, the table, head to head…). Moving onto a tab shows it.
     val tabs = gameExtrasTabs(ev, extras, settings, viewModel)
-    var tab by remember(ev.id) { mutableStateOf("overview") }
-    val tabKey = tab.takeIf { k -> k == "overview" || tabs.any { it.second.key == k } } ?: "overview"
-    val showVideo = videoOn && windowInUse
-    // Overview's box: when there's more than fits (a fight card, a leaderboard), OK on Overview
-    // (or Down from the tabs) puts the highlight in it, and Up/Down scroll it.
+    val isCricketWithCards = sport == Sport.CRICKET && extras?.cricket != null && tabs.isNotEmpty()
+    val defaultTab = if (isCricketWithCards) tabs.first().second.key else "overview"
+    var tab by remember(ev.id) { mutableStateOf(defaultTab) }
+    val tabKey = tab.takeIf { k -> (!isCricketWithCards && k == "overview") || tabs.any { it.second.key == k } } ?: defaultTab
+    // Show live video window ONLY for Live games (never hijack Upcoming/Finished with unrelated video).
+    val showVideo = videoOn && ev.state == GameState.LIVE && (windowInUse || displayRows.isNotEmpty())
     val detailsReq = remember(ev.id) { FocusRequester() }
     val detailsScroll = remember(ev.id) { androidx.compose.foundation.ScrollState(0) }
     val tabRow: @Composable () -> Unit = tabRow@{
-        // Overview on its own (no stats, line-ups…): nothing to switch between, so no tab.
         if (tabs.isEmpty()) return@tabRow
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            LazyRow(
-                Modifier.weight(1f).keepFocusWhileHeld(vertical = false),
-                horizontalArrangement = Arrangement.spacedBy(7.dp),
-                contentPadding = PaddingValues(horizontal = 6.dp, vertical = SportsSpace.RowPad)
-            ) {
-                item(key = "overview") {
-                    GameTabButton("Overview", tabKey == "overview", onSelect = { tab = "overview" }, onClick = {
-                        if (detailsScroll.maxValue > 0) runCatching { detailsReq.requestFocus() }
-                    })
-                }
-                items(tabs, key = { it.second.key }) { (label, panel) ->
-                    GameTabButton(
-                        label, tabKey == panel.key,
-                        onSelect = { tab = panel.key },
-                        onClick = { if (panel.key == "table") leaveGame(onTable) }
+        val allTabItems = buildList {
+            if (!isCricketWithCards) add("Overview" to "overview")
+            tabs.forEach { (label, panel) -> add(label to panel.key) }
+        }
+        Row(Modifier.fillMaxWidth().horizontalScroll(androidx.compose.foundation.rememberScrollState()), verticalAlignment = Alignment.CenterVertically) {
+            FranklinButtonGroup {
+                allTabItems.forEachIndexed { i, (label, key) ->
+                    FranklinConnectedButton(
+                        text = label,
+                        position = FranklinShapes.groupPosition(i, allTabItems.size),
+                        selected = tabKey == key,
+                        size = FranklinButtonSize.Compact,
+                        onClick = {
+                            tab = key
+                            if (key == "table") leaveGame(onTable)
+                            else if (key == "overview" && detailsScroll.maxValue > 0) runCatching { detailsReq.requestFocus() }
+                        }
                     )
                 }
             }
@@ -2401,40 +2476,47 @@ private fun GamePage(
     val tabContent: @Composable (Modifier) -> Unit = { m ->
         val panel = tabs.firstOrNull { it.second.key == tabKey }?.second
         if (panel == null) ScrollingDetails(m, detailsScroll, detailsReq) { f -> details(f) }
-        else Row(m) { ExtrasBox(panel) }
+        else if (isCricketWithCards) {
+            Box(m.verticalScroll(remember(ev.id, tabKey) { androidx.compose.foundation.ScrollState(0) })) {
+                panel.content()
+            }
+        } else Row(m) { ExtrasBox(panel) }
     }
-    // Back on this page after OK on a game in the top row: the highlight stays on that row.
-    LaunchedEffect(ev.id, fromStrip) {
-        if (!fromStrip) return@LaunchedEffect
-        delay(160)
-        runCatching { stripReq.requestFocus() }
-        onStripFocused()
-    }
-    // Something playing: the two teams' colours wash across the top of the page and fade into it.
     Box(Modifier.fillMaxSize()) {
     Column(Modifier.fillMaxSize().padding(start = SPORTS_MARGIN, end = SPORTS_MARGIN, top = 14.dp)) {
-        if (others.size > 1) {
-            GamesStrip(others, ev.id, settings.hideScores, use24h, openReq = stripReq,
-                onOpen = { game -> leaveGame { onOpenFromStrip(game) } })
-            Spacer(Modifier.height(6.dp))
-        }
+        // GamesStrip removed per user design sign-off (Paper aUIV / aUNQ).
         top()
         BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
-            val watchWidth = minOf(WATCH_WIDTH, maxWidth * 0.42f)
+            val watchWidth = minOf(370.dp, maxWidth * 0.42f)
             Row(Modifier.fillMaxSize()) {
                 Column(Modifier.weight(1f).fillMaxHeight()) {
-                    // Paper game page: the game's card on the left; the video window tops the right column.
-                    scoreboard()
-                    Spacer(Modifier.height(8.dp))
-                    actions()
-                    Spacer(Modifier.height(4.dp))
+                    if (sides.size == 2) {
+                        GameHeaderCard(
+                            ev = ev,
+                            sides = sides,
+                            league = league,
+                            hideScores = settings.hideScores,
+                            now = now,
+                            use24h = use24h,
+                            followed = { side -> follows.followsTeam(ev.leagueId, side.team.id) },
+                            onTeam = { cardTeam = it.team },
+                            dockedActions = actions
+                        )
+                    } else {
+                        scoreboard()
+                        Spacer(Modifier.height(8.dp))
+                        actions()
+                    }
+                    Spacer(Modifier.height(10.dp))
                     tabRow()
-                    Spacer(Modifier.height(6.dp))
-                    tabContent(Modifier.weight(1f).fillMaxWidth().padding(start = 6.dp, bottom = 14.dp))
+                    Spacer(Modifier.height(8.dp))
+                    tabContent(Modifier.weight(1f).fillMaxWidth().padding(bottom = 14.dp))
                 }
                 Spacer(Modifier.width(18.dp))
                 Column(Modifier.width(watchWidth).fillMaxHeight().padding(bottom = 14.dp)) {
-                    if (showVideo) videoSlot(Modifier.fillMaxWidth().aspectRatio(GAME_VIDEO_ASPECT_RATIO).clip(RoundedCornerShape(com.jio.franklin.ui.theme.FranklinShapes.CardRadius)))
+                    if (showVideo) {
+                        videoSlot(Modifier.fillMaxWidth().aspectRatio(GAME_VIDEO_ASPECT_RATIO).clip(RoundedCornerShape(16.dp)))
+                    }
                     watchOn(Modifier.fillMaxWidth().weight(1f))
                 }
             }
@@ -2489,9 +2571,11 @@ internal fun GamePreviewHeader(
 }
 
 /**
- * The top of a game page (Paper "Sports · 03 Game page"): the competition and round, then the two
- * teams side by side (crest over name, the side's line, Following) with the score or "v" between
- * them and the game's state under it. OK on a team opens its card.
+ * Game Page Scoreboard Card with docked Action Bar (Paper aUIV Football + aUNQ Cricket):
+ *  - Concentric R20 = R14 + P6 container (`surfaceContainerLow`), docked action bar at bottom.
+ *  - Followed teams show a compact amber star badge on the crest corner (no bulky pill underneath).
+ *  - Cricket uses the 2-row ESPNcricinfo scoreboard (muted completed innings vs bright batting innings,
+ *    overs in uppercase mono, `/10` never `ALL OUT`).
  */
 @Composable
 private fun GameHeaderCard(
@@ -2502,71 +2586,168 @@ private fun GameHeaderCard(
     now: Long,
     use24h: Boolean,
     followed: (Side) -> Boolean,
-    onTeam: (Side) -> Unit
+    onTeam: (Side) -> Unit,
+    dockedActions: (@Composable () -> Unit)? = null
 ) {
     val colors = FranklinTheme.colors
     val type = FranklinTheme.typography
+    val sport = league?.sport ?: Sport.OTHER
     val showScore = ev.hasScore && !hideScores && ev.state != GameState.PRE
     val live = ev.state == GameState.LIVE
-    val lead = if (showScore) sides.maxByOrNull { it.score?.toDoubleOrNull() ?: 0.0 } else null
-    val tied = showScore && sides[0].score == sides[1].score
+    val isPost = ev.state == GameState.POST
+    val winner = if (showScore && isPost) winningSideOf(sides) else null
+
     Column(
-        Modifier.fillMaxWidth()
-            .clip(RoundedCornerShape(com.jio.franklin.ui.theme.FranklinShapes.CardRadius))
-            .background(colors.surfaceContainer)
-            .padding(16.dp)
+        Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(20.dp))
+            .background(colors.surfaceContainerLow)
     ) {
-        androidx.tv.material3.Text(
-            league?.name ?: ev.title, style = type.rowTitleFocused, color = colors.onSurface, maxLines = 1,
-            overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
-        )
-        ev.subtitle?.takeIf { it.isNotBlank() }?.let {
-            androidx.tv.material3.Text(it, style = type.caption, color = colors.onSurfaceVariant, maxLines = 1,
-                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
-        }
-        Spacer(Modifier.height(10.dp))
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            sides.forEachIndexed { i, s ->
-                val dim = showScore && !tied && s != lead && ev.state == GameState.POST
-                Column(
-                    Modifier.weight(1f).clip(RoundedCornerShape(12.dp)).teamSelectable { onTeam(s) }.padding(vertical = 4.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(3.dp)
-                ) {
-                    TeamLogo(s.team, 40.dp)
-                    androidx.tv.material3.Text(
-                        s.rankedName(), style = type.rowTitleFocused,
-                        color = if (dim) colors.onSurfaceVariant else colors.onSurface, maxLines = 1,
-                        overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
-                    )
-                    if (followed(s)) com.jio.franklin.ui.components.FranklinBadge("Following")
-                    else androidx.tv.material3.Text(
-                        listOfNotNull(s.record?.takeIf { !hideScores }, if (s.home) "Home" else "Away").joinToString(" · "),
-                        style = type.caption, color = colors.onSurfaceVariant, maxLines = 1
-                    )
-                }
-                if (i == 0) {
-                    Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.padding(horizontal = 8.dp)) {
-                        if (showScore) androidx.tv.material3.Text(
-                            "${sides[0].score} – ${sides[1].score}", style = type.screenTitle, color = colors.onSurface, maxLines = 1
-                        ) else androidx.tv.material3.Text("v", style = type.headline, color = colors.onSurfaceVariant)
-                        Spacer(Modifier.height(4.dp))
-                        Row(
-                            Modifier.clip(RoundedCornerShape(9.dp)).background(colors.surfaceContainerHigh).padding(horizontal = 8.dp, vertical = 2.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            if (live) { com.jio.franklin.ui.components.FranklinLiveDot(); Spacer(Modifier.width(5.dp)) }
-                            androidx.tv.material3.Text(
-                                cornerStatus(ev, use24h, hideScores), style = type.caption.copy(fontWeight = FontWeight.Medium),
-                                color = colors.onSurface, maxLines = 1
-                            )
-                        }
+        if (sport == Sport.CRICKET) {
+            // ESPNcricinfo 2-row Cricket Scoreboard (Paper aUNQ).
+            Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         if (live) {
-                            Spacer(Modifier.height(6.dp))
-                            GameProgress(progressOf(ev, now), Modifier.width(96.dp))
+                            Box(Modifier.size(6.dp).clip(androidx.compose.foundation.shape.CircleShape).background(colors.error))
+                            Text("Live", style = type.caption.copy(fontWeight = FontWeight.SemiBold), color = colors.onSurface)
+                        } else if (isPost) {
+                            Box(Modifier.clip(RoundedCornerShape(8.dp)).background(colors.surfaceContainerHigh).padding(horizontal = 8.dp, vertical = 2.dp)) {
+                                Text("Final", style = type.caption.copy(fontSize = 10.sp, fontWeight = FontWeight.SemiBold), color = colors.onSurface)
+                            }
+                        } else {
+                            Text(startLabel(ev, use24h).uppercase(Locale.ROOT), style = type.monoTag, color = colors.onSurface)
+                        }
+                        ev.note?.takeIf { it.isNotBlank() }?.let {
+                            Text("· $it", style = type.caption, color = colors.onSurfaceVariant, maxLines = 1)
+                        }
+                    }
+                    league?.name?.let {
+                        Text(it, style = type.caption, color = colors.onSurfaceVariant, maxLines = 1)
+                    }
+                }
+                Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    sides.forEach { s ->
+                        val isBattingNow = live && s.onOffense && !hideScores
+                        val isDim = when {
+                            isPost && showScore && winner != null -> s != winner
+                            live && showScore && sides.any { it.onOffense } -> !isBattingNow
+                            else -> false
+                        }
+                        val (scoreMain, oversSub) = if (showScore) parseCricketScore(s.score) else ("" to null)
+                        Row(
+                            Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(10.dp))
+                                .teamSelectable { onTeam(s) }
+                                .padding(horizontal = 4.dp, vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            TeamCrestWithStar(s.team, 28.dp, followed = followed(s), cutoutColor = colors.surfaceContainerLow)
+                            Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Text(
+                                    s.rankedName(),
+                                    style = type.body.copy(fontSize = 16.sp, fontWeight = if (isDim) FontWeight.Medium else FontWeight.SemiBold),
+                                    color = if (isDim) colors.onSurfaceVariant else colors.onSurface,
+                                    maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
+                                )
+                                if (isBattingNow) {
+                                    Box(Modifier.size(6.dp).clip(androidx.compose.foundation.shape.CircleShape).background(colors.error))
+                                }
+                            }
+                            if (showScore && scoreMain.isNotBlank()) {
+                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    if (oversSub != null) {
+                                        Text(oversSub, style = type.monoTag.copy(fontSize = 10.sp), color = colors.onSurfaceMuted, maxLines = 1)
+                                    }
+                                    Text(
+                                        scoreMain,
+                                        style = type.monoValue.copy(fontSize = 18.sp, fontWeight = if (isDim) FontWeight.SemiBold else FontWeight.Bold),
+                                        color = if (isDim) colors.onSurfaceVariant else colors.onSurface,
+                                        maxLines = 1
+                                    )
+                                }
+                            }
                         }
                     }
                 }
+                val summaryStatus = ev.status?.takeIf { !hideScores && !it.equals("Live", true) && !it.equals("Final", true) }
+                if (!summaryStatus.isNullOrBlank()) {
+                    Text(
+                        summaryStatus,
+                        style = type.caption.copy(fontSize = 11.5.sp, fontWeight = FontWeight.Medium),
+                        color = colors.onSurfaceVariant, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
+                    )
+                }
+            }
+        } else {
+            // Football & 2-team sports Scoreboard (Paper aUIV).
+            Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp)) {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    sides.forEachIndexed { i, s ->
+                        val dim = showScore && isPost && winner != null && s != winner
+                        Column(
+                            Modifier
+                                .weight(1f)
+                                .clip(RoundedCornerShape(12.dp))
+                                .teamSelectable { onTeam(s) }
+                                .padding(vertical = 4.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            TeamCrestWithStar(s.team, 42.dp, followed = followed(s), cutoutColor = colors.surfaceContainerLow)
+                            Text(
+                                s.rankedName(),
+                                style = type.rowTitleFocused.copy(fontSize = 15.sp),
+                                color = if (dim) colors.onSurfaceVariant else colors.onSurface,
+                                maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
+                            )
+                            val sub = listOfNotNull(s.record?.takeIf { !hideScores }, if (s.home) "Home" else "Away").joinToString(" · ")
+                            if (sub.isNotBlank()) {
+                                Text(sub, style = type.caption.copy(fontSize = 10.5.sp), color = colors.onSurfaceVariant, maxLines = 1)
+                            }
+                        }
+                        if (i == 0) {
+                            Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.padding(horizontal = 10.dp)) {
+                                if (showScore) {
+                                    Text(
+                                        "${sides[0].score} – ${sides[1].score}",
+                                        style = type.monoValue.copy(fontSize = 28.sp, fontWeight = FontWeight.Bold),
+                                        color = colors.onSurface, maxLines = 1
+                                    )
+                                } else {
+                                    Text("v", style = type.headline, color = colors.onSurfaceVariant)
+                                }
+                                Spacer(Modifier.height(4.dp))
+                                Row(
+                                    Modifier.clip(RoundedCornerShape(9.dp)).background(colors.surfaceContainer).padding(horizontal = 8.dp, vertical = 2.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    if (live) {
+                                        Box(Modifier.size(6.dp).clip(androidx.compose.foundation.shape.CircleShape).background(colors.error))
+                                        Spacer(Modifier.width(5.dp))
+                                    }
+                                    Text(
+                                        cornerStatus(ev, use24h, hideScores),
+                                        style = type.monoTag.copy(fontSize = 10.5.sp, fontWeight = FontWeight.SemiBold),
+                                        color = colors.onSurface, maxLines = 1
+                                    )
+                                }
+                                if (live) {
+                                    Spacer(Modifier.height(6.dp))
+                                    GameProgress(progressOf(ev, now), Modifier.width(96.dp))
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        if (dockedActions != null) {
+            Box(Modifier.fillMaxWidth().height(1.dp).background(colors.outline))
+            Box(Modifier.fillMaxWidth().padding(6.dp)) {
+                dockedActions()
             }
         }
     }

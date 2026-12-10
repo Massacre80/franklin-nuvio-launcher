@@ -1387,59 +1387,83 @@ internal fun SportsChannelRow(
             bringIntoView.bringIntoView()
         }
     }
-    val accent = NuvioTheme.colors.Secondary
-    val ink = Color.White
-    val sub = SportsLook.Dim
+    val colors = FranklinTheme.colors
+    val type = FranklinTheme.typography
+    val ink = sportsInk(focused)
+    val sub = if (focused) ink.copy(alpha = 0.72f) else colors.onSurfaceVariant
     val withGuide = guide != null && !finished
     val (tags, name) = remember(m.channel.name) { ChannelNameTags.split(m.channel.name) }
     val check = probe.takeIf { showProbe }
     // Problems and account holds replace the guide line. Working checks need no extra line.
     val problem = check != null && check.status in PROBLEMS
     val down = check?.status == com.nuvio.tv.livetv.sports.probe.SportsProbeStatus.UNAVAILABLE
+    androidx.compose.runtime.CompositionLocalProvider(LocalSportsInk provides ink) {
     Box(
         modifier
             .bringIntoViewRequester(bringIntoView)
             .fillMaxWidth()
-            .height(56.dp)
-            .sportsFrame(focused, false, accent, radius = 12.dp)
+            .height(54.dp)
+            .sportsFrame(focused, playing, radius = 14.dp, whiteFocus = true)
             .onFocusChanged { focused = it.isFocused }
             .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null, onClick = onClick)
     ) {
         Row(
-            Modifier.fillMaxSize().padding(horizontal = 12.dp).graphicsLayer { alpha = if (down && !focused) 0.6f else 1f },
+            Modifier.fillMaxSize().padding(horizontal = 12.dp).graphicsLayer { alpha = if (down && !focused) 0.58f else 1f },
             verticalAlignment = Alignment.CenterVertically
         ) {
             Box(
-                Modifier.size(width = 50.dp, height = 34.dp).clip(RoundedCornerShape(6.dp))
-                    .background(Color.White.copy(alpha = 0.08f)),
+                Modifier.size(width = 44.dp, height = 30.dp).clip(RoundedCornerShape(8.dp))
+                    .background(if (focused) Color(0x14191A1E) else colors.surfaceContainer),
                 contentAlignment = Alignment.Center
-            ) { ChannelLogo(m.channel.logo, backup = m.channel.logoBackup, size = 26.dp) }
-            Spacer(Modifier.width(11.dp))
-            Column(Modifier.weight(1f)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    LiveText(name, modifier = Modifier.weight(1f, fill = false), color = ink, size = 13.sp, weight = FontWeight.ExtraBold, maxLines = 1)
+            ) { ChannelLogo(m.channel.logo, backup = m.channel.logoBackup, size = 24.dp) }
+            Spacer(Modifier.width(10.dp))
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    androidx.tv.material3.Text(
+                        name,
+                        modifier = Modifier.weight(1f, fill = false),
+                        color = ink, style = type.body.copy(fontSize = 13.sp, fontWeight = FontWeight.SemiBold),
+                        maxLines = 1, overflow = TextOverflow.Ellipsis
+                    )
                     when {
-                        starting && !playing -> { Spacer(Modifier.width(7.dp)); PlayingBadge(accent, text = "STARTING…") }
-                        playing -> { Spacer(Modifier.width(7.dp)); PlayingBadge(accent) }
-                        // The guide line already says whether it's on: the badge only flags a guess.
-                        m.sure && withGuide -> Unit
-                        m.sure -> { Spacer(Modifier.width(7.dp)); SportsBadge("SHOWING IT", accent, NuvioTheme.colors.OnSecondary) }
-                        else -> {
-                            Spacer(Modifier.width(7.dp))
-                            LiveText(
-                                "MAYBE",
-                                modifier = Modifier.border(1.dp, Color.White.copy(alpha = 0.35f), RoundedCornerShape(9.dp))
-                                    .padding(horizontal = 7.dp, vertical = 1.dp),
-                                color = Color(0xFFC9CCD6), size = 9.sp, weight = FontWeight.Black
+                        starting && !playing -> Box(
+                            Modifier.clip(RoundedCornerShape(6.dp))
+                                .background(if (focused) Color(0x1F191A1E) else colors.surfaceContainerHigh)
+                                .padding(horizontal = 6.dp, vertical = 1.dp)
+                        ) {
+                            androidx.tv.material3.Text("Starting…", color = ink, style = type.caption.copy(fontSize = 9.5.sp, fontWeight = FontWeight.SemiBold), maxLines = 1)
+                        }
+                        playing -> Box(
+                            Modifier.clip(RoundedCornerShape(6.dp))
+                                .background(if (focused) Color(0x2216A34A) else Color(0x2222C55E))
+                                .padding(horizontal = 6.dp, vertical = 1.dp)
+                        ) {
+                            androidx.tv.material3.Text("Playing", color = if (focused) Color(0xFF14532D) else colors.success, style = type.caption.copy(fontSize = 9.5.sp, fontWeight = FontWeight.SemiBold), maxLines = 1)
+                        }
+                        !m.sure -> Box(
+                            Modifier.clip(RoundedCornerShape(6.dp))
+                                .background(if (focused) Color(0x14191A1E) else colors.surfaceContainerHigh)
+                                .padding(horizontal = 6.dp, vertical = 1.dp)
+                        ) {
+                            androidx.tv.material3.Text("Maybe", color = sub, style = type.caption.copy(fontSize = 9.5.sp, fontWeight = FontWeight.Medium), maxLines = 1)
+                        }
+                        else -> Unit
+                    }
+                    if (best && !down) {
+                        Box(
+                            Modifier.clip(RoundedCornerShape(6.dp))
+                                .background(if (focused) Color(0x22B45309) else colors.warningSurface)
+                                .padding(horizontal = 5.dp, vertical = 1.dp)
+                        ) {
+                            androidx.tv.material3.Text(
+                                "BEST",
+                                color = if (focused) Color(0xFF78350F) else colors.warning,
+                                style = type.monoTag.copy(fontSize = 9.sp, fontWeight = FontWeight.Bold),
+                                maxLines = 1
                             )
                         }
                     }
-                    if (best && !down) {
-                        Spacer(Modifier.width(7.dp))
-                        LiveText("BEST", color = accent, size = 9.sp, weight = FontWeight.Black)
-                    }
                 }
-                Spacer(Modifier.height(2.dp))
                 val line = when {
                     focused && !m.sure -> "Guess: ${m.how}"
                     finished -> if (m.catchup) "Replay from the start" else "No replay on this channel"
@@ -1452,45 +1476,56 @@ internal fun SportsChannelRow(
                 when {
                     problem || check?.waitingForAccount == true -> SportsProbeStatusLine(check, now)
                     withGuide && guide != null -> {
-                        // "● Live PL: Everton v Liverpool": on now needs no words, the dot says it.
                         val detail = if (focused && !m.sure) line else guide.detail ?: line
                         val text = if (guide.kind == GuideKind.NOW) detail else "${guide.text} · $detail"
-                        GuideLineText(GuideLine(guide.kind, text, guide.detail), textColor = if (guide.kind == GuideKind.NOW) Color(0xFFC9CCD6) else null)
+                        GuideLineText(GuideLine(guide.kind, text, guide.detail), textColor = sub)
                     }
-                    else -> LiveText(line, color = sub, size = 10.sp, maxLines = 1)
+                    else -> androidx.tv.material3.Text(line, color = sub, style = type.caption.copy(fontSize = 10.sp), maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
             }
-            Spacer(Modifier.width(10.dp))
+            Spacer(Modifier.width(8.dp))
             val quality = remember(m.channel.name, m.channel.sourceId, m.quality, showProbe, probe) {
                 sportsRowQuality(m, check)
             }
-            // Its other copies: their qualities ("+ HD SD"), or how many when they don't say.
-            val more = copies.takeIf { it.isNotEmpty() }?.let { c ->
-                val qs = c.mapNotNull { it.quality }.distinct().filter { it != m.quality }
-                if (qs.size == c.size) "+ " + qs.joinToString(" ") else "+${c.size}"
+            val qualityPill = remember(quality, copies) {
+                listOfNotNull(
+                    quality?.tier?.uppercase(),
+                    quality?.rateBadge?.uppercase(),
+                    copies.takeIf { it.isNotEmpty() }?.let { "+${it.size}" }
+                ).joinToString(" · ")
             }
             val from = listOfNotNull(
                 tags.takeIf { it.isNotEmpty() }?.joinToString(" · "),
-                m.channel.sourceName.takeIf { it.isNotBlank() },
-                more
+                m.channel.sourceName.takeIf { it.isNotBlank() }
             ).joinToString(" · ")
-            Column(Modifier.widthIn(max = 150.dp), horizontalAlignment = Alignment.End) {
-                val tier = quality?.tier
-                val rate = quality?.rateBadge
-                if (tier != null || rate != null) Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                    if (tier != null) QualityBadge(tier, quality?.sizeMeasured == true, accent)
-                    if (rate != null) QualityBadge(rate, quality?.rateMeasured == true, accent)
+            Column(Modifier.widthIn(max = 136.dp), horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                if (qualityPill.isNotEmpty()) {
+                    Box(
+                        Modifier.clip(RoundedCornerShape(6.dp))
+                            .background(if (focused) Color(0x16191A1E) else colors.surfaceContainerHigh)
+                            .padding(horizontal = 6.dp, vertical = 2.dp)
+                    ) {
+                        androidx.tv.material3.Text(
+                            qualityPill,
+                            style = type.monoTag.copy(fontSize = 9.5.sp, fontWeight = FontWeight.SemiBold),
+                            color = if (focused) ink else colors.onSurfaceVariant,
+                            maxLines = 1
+                        )
+                    }
                 }
                 if (from.isNotEmpty()) {
-                    if (tier != null || rate != null) Spacer(Modifier.height(3.dp))
-                    LiveText(from, color = sub, size = 9.sp, weight = FontWeight.Bold, maxLines = 1)
+                    androidx.tv.material3.Text(
+                        from, color = sub, style = type.caption.copy(fontSize = 9.5.sp),
+                        maxLines = 1, overflow = TextOverflow.Ellipsis
+                    )
                 }
             }
         }
         m.program?.takeIf { !finished && !down && now in it.startMs until it.stopMs }?.let { p ->
             val f = ((now - p.startMs).toFloat() / (p.stopMs - p.startMs).coerceAtLeast(1L)).coerceIn(0f, 1f)
-            Box(Modifier.align(Alignment.BottomStart).fillMaxWidth(f).height(2.dp).background(accent.copy(alpha = if (m.sure) 1f else 0.5f)))
+            Box(Modifier.align(Alignment.BottomStart).fillMaxWidth(f).height(2.dp).background(if (focused) ink.copy(alpha = 0.45f) else colors.onSurfaceVariant))
         }
+    }
     }
 }
 

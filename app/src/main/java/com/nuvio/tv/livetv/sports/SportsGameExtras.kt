@@ -36,9 +36,13 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.nuvio.tv.livetv.ui.LiveText
+import androidx.tv.material3.Text
+import com.jio.franklin.ui.theme.FranklinTheme
 import com.nuvio.tv.ui.theme.NuvioTheme
 import kotlinx.coroutines.delay
 import java.text.SimpleDateFormat
@@ -137,6 +141,21 @@ internal fun gameExtrasTabs(
         return listOfNotNull(form, table, info)
     }
     val out = ArrayList<Pair<String, ExtrasPanel>>()
+    // Cricket: dedicated Live | Scorecard | Squads | Info tabs (Paper aUNQ).
+    val cricket = x.cricket
+    if (sport == Sport.CRICKET && cricket != null) {
+        if (ev.state == GameState.LIVE && cricket.activeInnings != null) {
+            out += "Live" to ExtrasPanel("cricket_live") { CricketLivePanel(cricket) }
+        }
+        if (cricket.innings.isNotEmpty()) {
+            out += "Scorecard" to ExtrasPanel("cricket_scorecard") { CricketScorecardPanel(cricket) }
+        }
+        if (cricket.squads.isNotEmpty()) {
+            out += "Squads" to ExtrasPanel("cricket_squads") { CricketSquadsPanel(cricket) }
+        }
+        if (info != null) out += "Info" to info.second
+        return out
+    }
     if (x.stats.isNotEmpty()) out += "Stats" to ExtrasPanel("stats") { StatsPanel(x, sides, awayColor, homeColor) }
     // Cards, substitutions, injuries, tactical changes (and every sport's reported events).
     if (!settings.hideScores && (x.moments.isNotEmpty() || x.incidents.isNotEmpty()))
@@ -235,10 +254,10 @@ private fun InfoPanel(ev: SportsEvent, x: GameExtras, us: Boolean, showOdds: Boo
             },
             x.referee?.let { "Referee: $it" },
             x.attendance?.let { "Attendance: %,d".format(it) }
-        )
+        ) + x.cricket?.notes.orEmpty()
         lines.forEachIndexed { i, l ->
-            LiveText(l, color = if (i == 0) Color.White else Color(0xFFC9CCD6), size = 12.sp, weight = if (i == 0) FontWeight.Bold else FontWeight.Normal, maxLines = 1)
-            Spacer(Modifier.height(2.dp))
+            LiveText(l, color = if (i == 0) Color.White else Color(0xFFC9CCD6), size = 12.sp, weight = if (i == 0) FontWeight.Bold else FontWeight.Normal, maxLines = 2)
+            Spacer(Modifier.height(3.dp))
         }
     }
     if (showOdds && x.hasOdds) {
@@ -373,7 +392,7 @@ private fun ChancePanel(ev: SportsEvent, x: GameExtras, awayColor: Color, homeCo
         }
         Spacer(Modifier.height(3.dp))
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-            LiveText("START", color = SportsLook.Dim, size = 8.sp, weight = FontWeight.Black)
+            LiveText("Start", color = SportsLook.Dim, size = 8.sp, weight = FontWeight.Black)
             LiveText(if (ev.state == GameState.LIVE) "NOW" else "END", color = SportsLook.Dim, size = 8.sp, weight = FontWeight.Black)
         }
     } else if (home != null && away != null) {
@@ -382,5 +401,238 @@ private fun ChancePanel(ev: SportsEvent, x: GameExtras, awayColor: Color, homeCo
     x.attendance?.let {
         Spacer(Modifier.height(6.dp))
         LiveText(listOfNotNull(x.venue, "attendance %,d".format(it)).joinToString(" · "), color = Color(0xFFC9CCD6), size = 11.sp, maxLines = 1)
+    }
+}
+
+// ------------------------------------------------------------------ cricket scorecard (Paper aUNQ)
+
+/** Shared 5-column widths aligned identically across Batters (R B 4S 6S SR) and Bowlers (O M R W ECON). */
+private val CRICKET_COL_W = listOf(34.dp, 34.dp, 30.dp, 30.dp, 46.dp)
+private val CRICKET_CAP_TOP = RoundedCornerShape(topStart = 14.dp, topEnd = 14.dp, bottomStart = 4.dp, bottomEnd = 4.dp)
+private val CRICKET_CAP_MID = RoundedCornerShape(4.dp)
+private val CRICKET_CAP_BOT = RoundedCornerShape(topStart = 4.dp, topEnd = 4.dp, bottomStart = 14.dp, bottomEnd = 14.dp)
+private val CRICKET_CAP_ONLY = RoundedCornerShape(14.dp)
+
+@Composable
+private fun CricketLivePanel(cricket: CricketMatchData) {
+    val inn = cricket.activeInnings ?: return
+    val activeBatters = remember(inn.batters) {
+        inn.batters.filter { it.notOut }.ifEmpty { inn.batters.takeLast(2) }.take(2)
+    }
+    val recentBowlers = remember(inn.bowlers) {
+        inn.bowlers.takeLast(2).ifEmpty { inn.bowlers.take(2) }
+    }
+    val partnershipSummary = remember(inn) {
+        val lastP = inn.partnerships.lastOrNull()
+        val lastOut = inn.batters.lastOrNull { !it.notOut }
+        listOfNotNull(
+            lastP?.let { "Partnership: ${it.runs} (${it.overs} ov)" },
+            lastOut?.let { "Last bat: ${it.name} ${it.runs} (${it.balls})" },
+            inn.extras?.takeIf { it.isNotBlank() }?.let { "Extras: $it" }
+        ).joinToString("  ·  ").ifBlank { null }
+    }
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        if (activeBatters.isNotEmpty()) {
+            CricketBattersTable(
+                teamName = inn.battingTeam,
+                batters = activeBatters,
+                footer = partnershipSummary,
+                showDismissal = false
+            )
+        }
+        if (recentBowlers.isNotEmpty()) {
+            CricketBowlersTable(teamName = inn.bowlingTeam, bowlers = recentBowlers)
+        }
+    }
+}
+
+@Composable
+private fun CricketScorecardPanel(cricket: CricketMatchData) {
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        cricket.innings.forEach { inn ->
+            val footer = listOfNotNull(
+                inn.total.takeIf { it.isNotBlank() }?.let { "Total: $it" },
+                inn.extras?.takeIf { it.isNotBlank() }?.let { "Extras: $it" }
+            ).joinToString("  ·  ").ifBlank { null }
+            if (inn.batters.isNotEmpty()) {
+                CricketBattersTable(
+                    teamName = "${inn.battingTeam} · Inn ${inn.inningsNumber}",
+                    batters = inn.batters.take(11),
+                    footer = footer,
+                    showDismissal = true
+                )
+            }
+            if (inn.bowlers.isNotEmpty()) {
+                CricketBowlersTable(teamName = inn.bowlingTeam, bowlers = inn.bowlers.take(8))
+            }
+        }
+    }
+}
+
+@Composable
+private fun CricketBattersTable(
+    teamName: String,
+    batters: List<CricketBatter>,
+    footer: String?,
+    showDismissal: Boolean
+) {
+    val colors = FranklinTheme.colors
+    val type = FranklinTheme.typography
+    val cols = listOf("R", "B", "4S", "6S", "SR")
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+        // Elevated 14dp header cap.
+        Row(
+            Modifier.fillMaxWidth().clip(CRICKET_CAP_TOP).background(colors.surfaceContainer)
+                .padding(horizontal = 12.dp, vertical = 7.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                ("BATTERS" + if (teamName.isNotBlank()) " · $teamName" else "").uppercase(Locale.ROOT),
+                style = type.monoTag.copy(fontSize = 9.5.sp, fontWeight = FontWeight.SemiBold),
+                color = colors.onSurfaceMuted, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f)
+            )
+            cols.forEachIndexed { i, h ->
+                Text(
+                    h, style = type.monoTag.copy(fontSize = 9.5.sp, fontWeight = FontWeight.SemiBold),
+                    color = colors.onSurfaceMuted, textAlign = TextAlign.End, maxLines = 1,
+                    modifier = Modifier.width(CRICKET_COL_W[i])
+                )
+            }
+        }
+        // Connected batter rows.
+        batters.forEachIndexed { idx, b ->
+            val isLast = idx == batters.lastIndex && footer == null
+            val shape = if (isLast) CRICKET_CAP_BOT else CRICKET_CAP_MID
+            Row(
+                Modifier.fillMaxWidth().clip(shape).background(colors.surfaceContainerLow)
+                    .padding(horizontal = 12.dp, vertical = 7.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(Modifier.weight(1f)) {
+                    Text(
+                        if (b.notOut) "${b.name} *" else b.name,
+                        style = type.body.copy(fontSize = 12.5.sp, fontWeight = if (b.notOut) FontWeight.SemiBold else FontWeight.Medium),
+                        color = if (b.notOut) colors.onSurface else colors.onSurfaceVariant,
+                        maxLines = 1, overflow = TextOverflow.Ellipsis
+                    )
+                    if (showDismissal && b.dismissal.isNotBlank()) {
+                        Text(b.dismissal, style = type.caption.copy(fontSize = 10.sp), color = colors.onSurfaceMuted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                }
+                val vals = listOf(b.runs, b.balls, b.fours, b.sixes, b.strikeRate)
+                vals.forEachIndexed { i, v ->
+                    Text(
+                        v,
+                        style = type.monoValue.copy(fontSize = 12.sp, fontWeight = if (i == 0) FontWeight.Bold else FontWeight.Medium),
+                        color = if (i == 0 && b.notOut) colors.onSurface else colors.onSurfaceVariant,
+                        textAlign = TextAlign.End, maxLines = 1,
+                        modifier = Modifier.width(CRICKET_COL_W[i])
+                    )
+                }
+            }
+        }
+        // Optional bottom-cap footer row (Partnership · Last bat · Extras).
+        if (!footer.isNullOrBlank()) {
+            Box(
+                Modifier.fillMaxWidth().clip(CRICKET_CAP_BOT).background(colors.surfaceContainerLow)
+                    .padding(horizontal = 12.dp, vertical = 7.dp)
+            ) {
+                Text(
+                    footer, style = type.caption.copy(fontSize = 10.5.sp),
+                    color = colors.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun CricketBowlersTable(teamName: String, bowlers: List<CricketBowler>) {
+    val colors = FranklinTheme.colors
+    val type = FranklinTheme.typography
+    val cols = listOf("O", "M", "R", "W", "ECON")
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+        Row(
+            Modifier.fillMaxWidth().clip(CRICKET_CAP_TOP).background(colors.surfaceContainer)
+                .padding(horizontal = 12.dp, vertical = 7.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                ("BOWLERS" + if (teamName.isNotBlank()) " · $teamName" else "").uppercase(Locale.ROOT),
+                style = type.monoTag.copy(fontSize = 9.5.sp, fontWeight = FontWeight.SemiBold),
+                color = colors.onSurfaceMuted, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f)
+            )
+            cols.forEachIndexed { i, h ->
+                Text(
+                    h, style = type.monoTag.copy(fontSize = 9.5.sp, fontWeight = FontWeight.SemiBold),
+                    color = colors.onSurfaceMuted, textAlign = TextAlign.End, maxLines = 1,
+                    modifier = Modifier.width(CRICKET_COL_W[i])
+                )
+            }
+        }
+        bowlers.forEachIndexed { idx, b ->
+            val shape = if (idx == bowlers.lastIndex) CRICKET_CAP_BOT else CRICKET_CAP_MID
+            Row(
+                Modifier.fillMaxWidth().clip(shape).background(colors.surfaceContainerLow)
+                    .padding(horizontal = 12.dp, vertical = 7.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    b.name,
+                    style = type.body.copy(fontSize = 12.5.sp, fontWeight = FontWeight.Medium),
+                    color = colors.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f)
+                )
+                val vals = listOf(b.overs, b.maidens, b.runs, b.wickets, b.economy)
+                vals.forEachIndexed { i, v ->
+                    Text(
+                        v,
+                        style = type.monoValue.copy(fontSize = 12.sp, fontWeight = if (i == 3) FontWeight.Bold else FontWeight.Medium),
+                        color = if (i == 3) colors.onSurface else colors.onSurfaceVariant,
+                        textAlign = TextAlign.End, maxLines = 1,
+                        modifier = Modifier.width(CRICKET_COL_W[i])
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun CricketSquadsPanel(cricket: CricketMatchData) {
+    val colors = FranklinTheme.colors
+    val type = FranklinTheme.typography
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        cricket.squads.take(2).forEach { sq ->
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                Box(
+                    Modifier.fillMaxWidth().clip(CRICKET_CAP_TOP).background(colors.surfaceContainer)
+                        .padding(horizontal = 12.dp, vertical = 7.dp)
+                ) {
+                    Text(
+                        sq.teamName.uppercase(Locale.ROOT),
+                        style = type.monoTag.copy(fontSize = 9.5.sp, fontWeight = FontWeight.SemiBold),
+                        color = colors.onSurfaceMuted, maxLines = 1, overflow = TextOverflow.Ellipsis
+                    )
+                }
+                Column(
+                    Modifier.fillMaxWidth().clip(CRICKET_CAP_BOT).background(colors.surfaceContainerLow)
+                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    sq.players.forEachIndexed { idx, name ->
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Text(
+                                "${idx + 1}", style = type.monoTag.copy(fontSize = 10.sp),
+                                color = colors.onSurfaceMuted, modifier = Modifier.width(16.dp), textAlign = TextAlign.End
+                            )
+                            Text(name, style = type.caption.copy(fontSize = 11.5.sp), color = colors.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                    }
+                }
+            }
+        }
     }
 }
