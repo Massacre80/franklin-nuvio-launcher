@@ -968,6 +968,9 @@ internal class SportsFeeds {
             val venue = comp?.optJSONObject("venue")?.str("fullName") ?: ev.optJSONObject("circuit")?.str("fullName")
             val week = ev.optJSONObject("week")?.optInt("number", 0)?.takeIf { it > 0 }?.let { "Week $it" }
             val headline = comp?.optJSONArray("notes")?.optJSONObject(0)?.str("headline")
+            val cricketSeries = if (league.sport == Sport.CRICKET) ev.str("_seriesName") else null
+            val cricketMatchDesc = if (league.sport == Sport.CRICKET) comp?.str("description") else null
+            val cricketFormat = if (league.sport == Sport.CRICKET) comp?.optJSONObject("class")?.str("generalClassCard")?.trim()?.takeIf { it.isNotBlank() } else null
 
             // A race weekend (practice, qualifying, the race): go by its sessions, each with its own
             // time and its own state, not by the weekend as a whole.
@@ -1018,18 +1021,46 @@ internal class SportsFeeds {
                 val co = competitors.optJSONObject(c) ?: continue
                 val team = team(league, co.optJSONObject("team"), co.optJSONObject("athlete")) ?: continue
                 val scoreAny = co.opt("score")
-                val score = when (scoreAny) {
+                val rawScore = when (scoreAny) {
                     is JSONObject -> scoreAny.str("displayValue")
                     is String -> scoreAny.takeIf { it.isNotBlank() }
                     is Number -> scoreAny.toInt().toString()
                     else -> null
                 }?.takeIf { state != GameState.PRE }
-                val periods = co.optJSONArray("linescores")?.let { a ->
-                    (0 until a.length()).mapNotNull { k ->
-                        val l = a.optJSONObject(k) ?: return@mapNotNull null
-                        l.str("displayValue") ?: l.optDouble("value", Double.NaN).takeIf { !it.isNaN() }?.toInt()?.toString()
+                val linescoresArr = co.optJSONArray("linescores")
+                val periods = if (league.sport == Sport.CRICKET && linescoresArr != null) {
+                    (0 until linescoresArr.length()).mapNotNull { k ->
+                        val l = linescoresArr.optJSONObject(k) ?: return@mapNotNull null
+                        if (!l.optBoolean("isBatting", false)) return@mapNotNull null
+                        val runs = l.optInt("runs", -1)
+                        val wickets = l.optInt("wickets", -1)
+                        val overs = l.optDouble("overs", Double.NaN)
+                        if (runs < 0) return@mapNotNull null
+                        val wPart = if (wickets >= 0) "/$wickets" else ""
+                        val ovPart = if (!overs.isNaN() && overs > 0.0) {
+                            val ovStr = if (overs % 1.0 == 0.0) "${overs.toInt()}.0" else overs.toString()
+                            " ($ovStr ov)"
+                        } else ""
+                        "$runs$wPart$ovPart"
                     }
-                }.orEmpty()
+                } else {
+                    linescoresArr?.let { a ->
+                        (0 until a.length()).mapNotNull { k ->
+                            val l = a.optJSONObject(k) ?: return@mapNotNull null
+                            l.str("displayValue") ?: l.optDouble("value", Double.NaN).takeIf { !it.isNaN() }?.toInt()?.toString()
+                        }
+                    }.orEmpty()
+                }
+                // For cricket: normalize "/10" and keep overs when ESPN omits them on completed innings.
+                val score = if (league.sport == Sport.CRICKET && rawScore != null) {
+                    val trimmed = rawScore.trim()
+                    if (periods.size == 1 && !trimmed.contains("/") && !trimmed.contains("(")) {
+                        periods[0]
+                    } else if (periods.isNotEmpty() && !trimmed.contains("(") && periods.last().contains("(")) {
+                        val lastOv = periods.last().substringAfter("(", "").substringBefore(")", "")
+                        if (lastOv.isNotBlank()) "$trimmed ($lastOv)" else trimmed
+                    } else trimmed
+                } else rawScore
                 val side = Side(
                     team = team,
                     score = score,
@@ -1067,14 +1098,16 @@ internal class SportsFeeds {
                 hasTime = true,
                 state = state,
                 title = title,
-                subtitle = listOfNotNull(headline, week, venue).joinToString(" · ").ifBlank { null },
+                subtitle = listOfNotNull(cricketSeries, cricketMatchDesc, headline, week, venue)
+                    .distinct().joinToString(" · ").ifBlank { null },
                 status = status,
                 away = if (offense == a.team.id) a.copy(onOffense = true) else a,
                 home = if (offense == h.team.id) h.copy(onOffense = true) else h,
                 broadcasts = broadcasts.toList(),
                 situation = situation,
                 progress = progress,
-                espnId = espnId
+                espnId = espnId,
+                note = cricketFormat
             )
         }
 
@@ -1424,7 +1457,9 @@ internal class SportsFeeds {
  */
 internal object OtherFeeds {
     private const val ESPN = "https://site.api.espn.com/apis/site/v2/sports/"
+    private const val ESPN_WEB = "https://site.web.api.espn.com/apis/site/v2/sports/"
     private const val CRICKET_PANEL = "https://site.web.api.espn.com/apis/site/v2/sports/cricket/scorepanel?dates="
+    private val cricketSeriesByEvent = java.util.concurrent.ConcurrentHashMap<String, String>()
     private const val HOCKEYTECH = "https://lscluster.hockeytech.com/feed/index.php?feed=modulekit&fmt=json&lang=en"
     private const val MLB = "https://statsapi.mlb.com/api/v1/"
     private val CRICKET_FORMATS = setOf("Test", "ODI", "T20I")
@@ -1444,8 +1479,8 @@ internal object OtherFeeds {
     fun handles(path: String?): Boolean = path != null &&
         (path.startsWith("cricket/") || path.startsWith("hockeytech/") || path.startsWith("milb/"))
 
-    /** Whether a game page can be had (international cricket: ESPN has none behind its score panel). */
-    fun espnExtras(path: String?): Boolean = path != null && path != "cricket/panel"
+    /** Whether a game page summary can be fetched (including international cricket via seriesId). */
+    fun espnExtras(path: String?): Boolean = path != null
 
     private val kept = SportsFeedCache()
 
@@ -1597,13 +1632,22 @@ internal object OtherFeeds {
             val root = runCatching { keep("panel:$day", 3 * 60_000L) { JSONObject(get(CRICKET_PANEL + day)) } }.getOrNull() ?: continue
             val blocks = root.optJSONArray("scores") ?: continue
             for (b in 0 until blocks.length()) {
-                val evs = blocks.optJSONObject(b)?.optJSONArray("events") ?: continue
+                val block = blocks.optJSONObject(b) ?: continue
+                val lg = block.optJSONArray("leagues")?.optJSONObject(0)
+                val seriesId = lg?.optString("id", "")?.takeIf { it.isNotBlank() }
+                val seriesName = lg?.optString("name", "")?.takeIf { it.isNotBlank() }
+                val evs = block.optJSONArray("events") ?: continue
                 for (i in 0 until evs.length()) {
                     val e = evs.optJSONObject(i) ?: continue
                     val card = e.optJSONArray("competitions")?.optJSONObject(0)?.optJSONObject("class")?.optString("generalClassCard")?.trim()
                     if (card !in CRICKET_FORMATS) continue
                     val eid = e.optString("id")
-                    if (eid.isNotBlank()) out[eid] = withFullNames(e)
+                    if (eid.isNotBlank()) {
+                        val sid = seriesId ?: e.optString("leagueId", "").takeIf { it.isNotBlank() }
+                        if (sid != null) cricketSeriesByEvent[eid] = sid
+                        if (seriesName != null && !e.has("_seriesName")) e.put("_seriesName", seriesName)
+                        out[eid] = withFullNames(e)
+                    }
                 }
             }
         }
@@ -1816,9 +1860,21 @@ internal object OtherFeeds {
 
     /** A game's details in the shape of ESPN's game summary (scoring, team stats, stars, officials). */
     fun summary(path: String, eventId: String, get: (String) -> String): JSONObject = when {
+        path == "cricket/panel" -> cricketPanelSummary(eventId, get)
+        path.startsWith("cricket/") -> JSONObject(get("${ESPN_WEB}$path/summary?event=$eventId"))
         path.startsWith("hockeytech/") -> htSummary(path.removePrefix("hockeytech/"), eventId, get)
         path.startsWith("milb/") -> milbSummary(eventId, get)
         else -> JSONObject(get("${ESPN}$path/summary?event=$eventId"))
+    }
+
+    private fun cricketPanelSummary(eventId: String, get: (String) -> String): JSONObject {
+        val sid = cricketSeriesByEvent[eventId]
+            ?: run {
+                panelDays(-2, 2, get)
+                cricketSeriesByEvent[eventId]
+            }
+            ?: throw java.io.IOException("cricket series id unknown for event $eventId")
+        return JSONObject(get("${ESPN_WEB}cricket/$sid/summary?event=$eventId"))
     }
 
     /** A league's table in the shape of ESPN's standings, or null when the league has none. */

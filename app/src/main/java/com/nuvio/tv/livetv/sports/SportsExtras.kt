@@ -60,6 +60,79 @@ enum class MomentKind { GOAL, YELLOW, RED, SUB, BREAK, INJURY, TACTIC }
  */
 data class GameMoment(val clock: String, val kind: MomentKind, val home: Boolean?, val title: String, val detail: String? = null)
 
+/** One batter row from ESPNcricinfo's live/full cricket scorecard (`matchcards`). */
+data class CricketBatter(
+    val name: String,
+    val dismissal: String,
+    val runs: String,
+    val balls: String,
+    val fours: String,
+    val sixes: String,
+    val strikeRate: String,
+    val notOut: Boolean
+)
+
+/** One bowler row from ESPNcricinfo's live/full cricket scorecard (`matchcards`). */
+data class CricketBowler(
+    val name: String,
+    val overs: String,
+    val maidens: String,
+    val runs: String,
+    val wickets: String,
+    val economy: String
+)
+
+/** One partnership entry from ESPNcricinfo (`matchcards` -> Partnerships). */
+data class CricketPartnership(
+    val wicketLabel: String,
+    val runs: String,
+    val overs: String,
+    val player1: String,
+    val player1Runs: String,
+    val player2: String,
+    val player2Runs: String
+)
+
+/** One innings block combining batting, bowling, extras, and partnerships for a cricket match. */
+data class CricketInningsCard(
+    val inningsNumber: Int,
+    val battingTeam: String,
+    val bowlingTeam: String,
+    val total: String,
+    val extras: String?,
+    val batters: List<CricketBatter>,
+    val bowlers: List<CricketBowler>,
+    val partnerships: List<CricketPartnership>
+)
+
+/** Playing XI squad list for one cricket team. */
+data class CricketSquad(val teamName: String, val players: List<String>)
+
+/** Structured cricket live scorecard, squads, and match notes parsed from ESPN's summary feed. */
+data class CricketMatchData(
+    val innings: List<CricketInningsCard> = emptyList(),
+    val squads: List<CricketSquad> = emptyList(),
+    val notes: List<String> = emptyList()
+) {
+    /** Most recent / currently active innings (highest inningsNumber). */
+    val activeInnings: CricketInningsCard? get() = innings.maxByOrNull { it.inningsNumber }
+}
+
+/**
+ * Splits a cricket score like `"148/2 (58.0 ov)"` or `"77 (25.3/50 ov)"` into
+ * `(scoreMain = "148/2", oversSub = "(58.0 OV)")`. Never emits "ALL OUT" (uses `/10`).
+ */
+internal fun parseCricketScore(raw: String?): Pair<String, String?> {
+    val s = raw?.trim()?.takeIf { it.isNotBlank() } ?: return "" to null
+    val m = Regex("""^(.+?)\s*\(([^)]+)\)\s*$""").matchEntire(s)
+    if (m != null) {
+        val main = m.groupValues[1].trim()
+        val ov = m.groupValues[2].trim().uppercase(Locale.ROOT)
+        return main to "($ov)"
+    }
+    return s to null
+}
+
 data class GameExtras(
     val stats: List<StatLine> = emptyList(),
     val performers: List<Performer> = emptyList(),
@@ -85,9 +158,11 @@ data class GameExtras(
     /** Goals, cards, substitutions and breaks, in game order (football and rugby; see [GameMoment]). */
     val moments: List<GameMoment> = emptyList(),
     /** Every sport's reported events (scores, cards, subs, injuries, tactical changes), oldest first. */
-    val incidents: List<MatchIncident> = emptyList()
+    val incidents: List<MatchIncident> = emptyList(),
+    /** Live batting/bowling scorecard, partnerships, Playing XIs and notes for Cricket matches. */
+    val cricket: CricketMatchData? = null
 ) {
-    val hasMatchInfo: Boolean get() = venue != null || tempF != null || referee != null || attendance != null
+    val hasMatchInfo: Boolean get() = venue != null || tempF != null || referee != null || attendance != null || cricket?.notes?.isNotEmpty() == true
     val hasOdds: Boolean get() = homeWin != null && awayWin != null
 }
 
@@ -126,7 +201,8 @@ internal object SportsExtras {
             meetings = runCatching { meetings(root, ::nameOf) }.getOrDefault(emptyList()),
             lineups = runCatching { lineups(root, ::nameOf) }.getOrDefault(emptyList()),
             moments = runCatching { moments(root, homeId) }.getOrDefault(emptyList()),
-            incidents = runCatching { SportsMatchIncidents.parse(root, ev, sport) }.getOrDefault(emptyList())
+            incidents = runCatching { SportsMatchIncidents.parse(root, ev, sport) }.getOrDefault(emptyList()),
+            cricket = if (sport == Sport.CRICKET) runCatching { cricketData(root, ev) }.getOrNull() else null
         ).let { e -> runCatching { table(root, e, setOfNotNull(homeId, awayId), names.values.toSet()) }.getOrDefault(e) }
             .let { e -> runCatching { info(root, e) }.getOrDefault(e) }
             .let { e -> runCatching { odds(root, e) }.getOrDefault(e) }
@@ -407,5 +483,119 @@ internal object SportsExtras {
         }
         if (draw == null && home != null && away != null && 100 - home!! - away!! > 1.0) draw = 100 - home!! - away!!
         return e.copy(homeWin = home, awayWin = away, draw = draw, winHistory = sampled)
+    }
+
+    // ---- cricket scorecard, partnerships, Playing XIs, and match notes (ESPNcricinfo summary)
+    private fun cricketData(root: JSONObject, ev: SportsEvent): CricketMatchData? {
+        val mcs = root.optJSONArray("matchcards").objs()
+        val byInningBat = LinkedHashMap<Int, Pair<JSONObject, List<CricketBatter>>>()
+        val byInningBowl = LinkedHashMap<Int, Pair<String, List<CricketBowler>>>()
+        val byInningPart = LinkedHashMap<Int, List<CricketPartnership>>()
+
+        for (mc in mcs) {
+            val head = mc.s("headline")?.lowercase(Locale.ROOT).orEmpty()
+            val inn = mc.optInt("inningsNumber", 1).coerceAtLeast(1)
+            val team = mc.s("teamName").orEmpty()
+            val details = mc.optJSONArray("playerDetails").objs()
+            when {
+                head.contains("batting") -> {
+                    val batters = details.mapNotNull { p ->
+                        val name = p.s("playerName") ?: return@mapNotNull null
+                        val dismissal = p.s("dismissal").orEmpty()
+                        val runs = p.s("runs") ?: "0"
+                        val balls = p.s("ballsFaced") ?: "0"
+                        val fours = p.s("fours") ?: "0"
+                        val sixes = p.s("sixes") ?: "0"
+                        val rNum = runs.toDoubleOrNull()
+                        val bNum = balls.toDoubleOrNull()
+                        val sr = if (rNum != null && bNum != null && bNum > 0.0) {
+                            String.format(Locale.US, "%.1f", rNum * 100.0 / bNum)
+                        } else "0.0"
+                        val notOut = dismissal.isBlank() || dismissal.contains("not out", ignoreCase = true)
+                        CricketBatter(
+                            name = name,
+                            dismissal = if (notOut) "not out" else dismissal,
+                            runs = runs,
+                            balls = balls,
+                            fours = fours,
+                            sixes = sixes,
+                            strikeRate = sr,
+                            notOut = notOut
+                        )
+                    }
+                    byInningBat[inn] = mc to batters
+                }
+                head.contains("bowling") -> {
+                    val bowlers = details.mapNotNull { p ->
+                        val name = p.s("playerName") ?: return@mapNotNull null
+                        CricketBowler(
+                            name = name,
+                            overs = p.s("overs") ?: "0.0",
+                            maidens = p.s("maidens") ?: "0",
+                            runs = p.s("conceded") ?: "0",
+                            wickets = p.s("wickets") ?: "0",
+                            economy = p.s("economyRate") ?: "0.00"
+                        )
+                    }
+                    byInningBowl[inn] = team to bowlers
+                }
+                head.contains("partnership") -> {
+                    val parts = details.mapNotNull { p ->
+                        val runs = p.s("partnershipRuns") ?: return@mapNotNull null
+                        CricketPartnership(
+                            wicketLabel = p.s("partnershipWicketName").orEmpty(),
+                            runs = runs,
+                            overs = p.s("partnershipOvers").orEmpty(),
+                            player1 = p.s("player1Name").orEmpty(),
+                            player1Runs = p.s("player1Runs").orEmpty(),
+                            player2 = p.s("player2Name").orEmpty(),
+                            player2Runs = p.s("player2Runs").orEmpty()
+                        )
+                    }
+                    byInningPart[inn] = parts
+                }
+            }
+        }
+
+        val inningNums = (byInningBat.keys + byInningBowl.keys).toSortedSet()
+        val teamNames = listOfNotNull(ev.home?.team?.name, ev.away?.team?.name)
+        val innings = inningNums.map { inn ->
+            val batPair = byInningBat[inn]
+            val batMc = batPair?.first
+            val battingTeam = batMc?.s("teamName")?.ifBlank { null } ?: teamNames.firstOrNull().orEmpty()
+            val bowlPair = byInningBowl[inn]
+            val bowlingTeam = bowlPair?.first?.ifBlank { null }
+                ?: teamNames.firstOrNull { !it.equals(battingTeam, ignoreCase = true) }.orEmpty()
+            val total = batMc?.s("total") ?: batMc?.s("runs").orEmpty()
+            CricketInningsCard(
+                inningsNumber = inn,
+                battingTeam = battingTeam,
+                bowlingTeam = bowlingTeam,
+                total = total,
+                extras = batMc?.s("extras"),
+                batters = batPair?.second.orEmpty(),
+                bowlers = bowlPair?.second.orEmpty(),
+                partnerships = byInningPart[inn].orEmpty()
+            )
+        }
+
+        val squads = root.optJSONArray("rosters").objs().mapNotNull { r ->
+            val tName = r.optJSONObject("team")?.let { it.s("displayName") ?: it.s("name") } ?: return@mapNotNull null
+            val players = r.optJSONArray("roster").objs().mapNotNull { p ->
+                val ath = p.optJSONObject("athlete") ?: return@mapNotNull null
+                val n = ath.s("displayName") ?: ath.s("shortName") ?: return@mapNotNull null
+                val role = p.optJSONObject("position")?.s("abbreviation")
+                val tag = listOfNotNull(
+                    "(c)".takeIf { p.optBoolean("captain", false) },
+                    "(wk)".takeIf { p.optBoolean("keeper", false) || role.equals("WK", true) }
+                ).joinToString(" ")
+                if (tag.isNotBlank()) "$n $tag" else n
+            }
+            if (players.isEmpty()) null else CricketSquad(tName, players)
+        }
+
+        val notes = root.optJSONArray("notes").objs().mapNotNull { it.s("text") }
+        if (innings.isEmpty() && squads.isEmpty() && notes.isEmpty()) return null
+        return CricketMatchData(innings = innings, squads = squads, notes = notes)
     }
 }
