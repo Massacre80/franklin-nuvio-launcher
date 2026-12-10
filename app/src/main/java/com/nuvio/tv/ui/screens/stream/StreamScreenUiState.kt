@@ -34,6 +34,12 @@ data class StreamScreenUiState(
     val availableAddons: List<String> = emptyList(),
     val sourceChips: List<SourceChipItem> = emptyList(),
     val autoPlayStream: Stream? = null,
+    /** "Your source": the stream played last for this title, found again in today's results. */
+    val rememberedStream: Stream? = null,
+    /** False when [rememberedStream] is only the closest match (same addon, same quality). */
+    val rememberedExact: Boolean = true,
+    /** The remembered source was played for another episode (Next Up), not this one. */
+    val rememberedFromOtherEpisode: Boolean = false,
     val autoPlayPlaybackInfo: StreamPlaybackInfo? = null,
     val error: String? = null,
     /** A short line under the source chips, e.g. when add-ons didn't answer and only On Demand is listed. */

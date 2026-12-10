@@ -69,6 +69,11 @@ import com.nuvio.tv.ui.components.NuvioDialog
 import com.nuvio.tv.ui.components.PosterCardDefaults
 import com.nuvio.tv.ui.components.PosterCardStyle
 import androidx.compose.ui.res.stringResource
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.BookmarkBorder
+import androidx.compose.material.icons.rounded.Download
+import com.jio.franklin.ui.components.FranklinMenuAction
+import com.jio.franklin.ui.icons.FranklinIcons
 import com.nuvio.tv.R
 import com.nuvio.tv.ui.components.posteroptions.PosterListPickerDialog
 import com.nuvio.tv.core.tracking.LOCAL_LIBRARY_LIST_KEY
@@ -154,6 +159,9 @@ fun HomeScreen(
     // Track that catalog loading has started at least once (isLoading went true→false).
     var catalogLoadingStarted by rememberSaveable { mutableStateOf(false) }
     var posterOptionsTarget by remember { mutableStateOf<HomePosterOptionsTarget?>(null) }
+    // True while the poster's options show as the tile's own hold-OK menu (the Franklin home),
+    // not the centered dialog the other layouts use.
+    var posterMenuAnchored by remember { mutableStateOf(false) }
 
     LaunchedEffect(uiState.homeLayout) {
         if (uiState.homeLayout != HomeLayout.MODERN) {
@@ -178,6 +186,7 @@ fun HomeScreen(
     val vodActions = com.nuvio.tv.livetv.home.LocalHomeVodActions.current
     val onCatalogItemLongPress: (MetaPreview, String) -> Unit = remember(vodActions) {
         { item, addonBaseUrl ->
+            posterMenuAnchored = false
             val handled = vodActions.longPress(item) { meta, base, playlist ->
                 posterOptionsTarget = HomePosterOptionsTarget(meta, base, playlist)
                 viewModel.refreshPosterLibraryStatus(meta)
@@ -309,6 +318,135 @@ fun HomeScreen(
 
     val noAddonsError = stringResource(R.string.home_empty_no_sources_title)
     val noCatalogAddonsError = stringResource(R.string.home_error_no_catalog_addons)
+    fun posterDownload(target: HomePosterOptionsTarget): (() -> Unit)? {
+        val item = target.item
+        val isSeries = isSeriesLikeType(item.apiType)
+        val isMovie = item.apiType.trim().equals("movie", ignoreCase = true)
+        val playlist = target.playlist
+        return when {
+            playlist != null -> when {
+                !playlist.canDownload -> null
+                isSeries -> playlist.openDownloadEpisodes
+                isMovie -> { { playlistDownload(PlaylistDownloadPick(playlist.uid, chooseVersion = true)) } }
+                else -> null
+            }
+            item.id.isBlank() || VodHomeIds.uidOf(item.id) != null || ServerCatalog.isCollection(item.id, item.apiType) -> null
+            isSeries -> onDownloadCatalogSeries?.let { action -> { action(item, target.addonBaseUrl) } }
+            isMovie -> onDownloadCatalogMovie?.let { action -> { action(item) } }
+            else -> null
+        }
+    }
+    fun posterDetails(target: HomePosterOptionsTarget) {
+        posterOptionsTarget = null
+        val playlist = target.playlist
+        if (playlist != null) playlist.openDetails()
+        else onNavigateToDetail(target.item.id, target.item.apiType, target.addonBaseUrl)
+    }
+    fun posterToggleLibrary(target: HomePosterOptionsTarget) {
+        if (uiState.librarySourceMode != LibrarySourceMode.LOCAL) {
+            viewModel.openPosterListPicker(target.item, target.addonBaseUrl)
+        } else {
+            viewModel.togglePosterLibrary(target.item, target.addonBaseUrl)
+        }
+        posterOptionsTarget = null
+    }
+    fun posterToggleWatched(target: HomePosterOptionsTarget) {
+        if (isSeriesLikeType(target.item.apiType)) viewModel.togglePosterSeriesWatched(target.item)
+        else viewModel.togglePosterMovieWatched(target.item)
+        posterOptionsTarget = null
+    }
+
+    // The Franklin home's hold-OK menus (Paper 11 · Home · Continue Watching (hold OK menu)).
+    val anchoredPoster = posterOptionsTarget?.takeIf { posterMenuAnchored }
+    val posterMenuModel: FranklinHomeMenuModel? = anchoredPoster?.let { target ->
+        val item = target.item
+        val statusKey = homeItemStatusKey(item.id, item.apiType)
+        val manageLists = uiState.librarySourceMode != LibrarySourceMode.LOCAL
+        val inLibrary = uiState.posterLibraryMembership[statusKey] == true
+        val watched = movieWatchedStatus[statusKey] == true
+        val download = posterDownload(target)
+        val libraryLabel = stringResource(
+            when {
+                manageLists -> R.string.library_manage_lists
+                inLibrary -> R.string.hero_remove_from_library
+                else -> R.string.hero_add_to_library
+            }
+        )
+        val watchedLabel = stringResource(if (watched) R.string.hero_mark_unwatched else R.string.hero_mark_watched)
+        val detailsLabel = stringResource(R.string.cw_action_go_to_details)
+        val downloadLabel = stringResource(
+            if (isSeriesLikeType(item.apiType)) R.string.home_action_download_episodes else R.string.home_action_download_movie
+        )
+        FranklinHomeMenuModel(
+            title = item.name,
+            subtitle = item.releaseInfo?.takeIf { it.isNotBlank() },
+            sections = listOf(
+                buildList {
+                    add(FranklinMenuAction(detailsLabel, FranklinIcons.Info, onClick = { posterDetails(target) }))
+                    add(
+                        FranklinMenuAction(
+                            libraryLabel,
+                            if (inLibrary && !manageLists) FranklinIcons.Check else Icons.Rounded.BookmarkBorder,
+                            opensMore = manageLists,
+                            onClick = { posterToggleLibrary(target) }
+                        )
+                    )
+                    if (statusKey !in uiState.movieWatchedPending) add(
+                        FranklinMenuAction(
+                            watchedLabel,
+                            if (watched) FranklinIcons.EyeOff else FranklinIcons.Eye,
+                            onClick = { posterToggleWatched(target) }
+                        )
+                    )
+                    if (download != null) add(
+                        FranklinMenuAction(downloadLabel, Icons.Rounded.Download, onClick = { posterOptionsTarget = null; download() })
+                    )
+                }
+            )
+        )
+    }
+    val homeMenuActions = remember(
+        viewModel, onContinueWatchingClick, onNavigateToDetail, onContinueWatchingPlayManually,
+        onContinueWatchingStartFromBeginning, onCatalogItemLongPress
+    ) {
+        FranklinHomeMenuActions(
+            resume = { item -> onContinueWatchingClick(item) },
+            changeSource = { item -> onContinueWatchingPlayManually(item) },
+            startFromBeginning = { item -> onContinueWatchingStartFromBeginning(item) },
+            details = { item -> onNavigateToDetail(item.contentId(), item.contentType(), "") },
+            markWatched = { item -> viewModel.onEvent(HomeEvent.OnMarkContinueWatchingWatched(item)) },
+            remove = { item ->
+                viewModel.onEvent(
+                    HomeEvent.OnRemoveContinueWatching(
+                        item.contentId(), item.season(), item.episode(), item is ContinueWatchingItem.NextUp
+                    )
+                )
+            },
+            download = continueWatchingDownload,
+            posterLongPress = { item, addonBaseUrl ->
+                onCatalogItemLongPress(item, addonBaseUrl)
+                posterMenuAnchored = true
+            },
+            posterMenu = null,
+            dismissPosterMenu = { posterOptionsTarget = null },
+        )
+    }
+    // posterMenu changes with the poster's state; the callbacks above stay the same object.
+    val homeMenuActionsNow = remember(homeMenuActions, posterMenuModel) {
+        FranklinHomeMenuActions(
+            resume = homeMenuActions.resume,
+            changeSource = homeMenuActions.changeSource,
+            startFromBeginning = homeMenuActions.startFromBeginning,
+            details = homeMenuActions.details,
+            markWatched = homeMenuActions.markWatched,
+            remove = homeMenuActions.remove,
+            download = homeMenuActions.download,
+            posterLongPress = homeMenuActions.posterLongPress,
+            posterMenu = posterMenuModel,
+            dismissPosterMenu = homeMenuActions.dismissPosterMenu,
+        )
+    }
+
     val hasAnyContent = uiState.catalogRows.isNotEmpty() ||
         (uiState.continueWatchingEnabled && uiState.continueWatchingItems.isNotEmpty()) ||
         uiState.heroItems.isNotEmpty() ||
@@ -364,7 +502,8 @@ fun HomeScreen(
                         onContinueWatchingClick = onContinueWatchingClickStable,
                         onLaunchWatchNext = { watchNextViewModel.launch(it) },
                         onRetryCatalogs = { viewModel.onEvent(HomeEvent.OnRetry) },
-                        onNavigateToFolderDetail = onNavigateToFolderDetailStable
+                        onNavigateToFolderDetail = onNavigateToFolderDetailStable,
+                        menuActions = homeMenuActionsNow
                     )
                 }
             }
@@ -445,7 +584,11 @@ fun HomeScreen(
                                     onContinueWatchingClick = onContinueWatchingClickStable,
                                     onLaunchWatchNext = { watchNextViewModel.launch(it) },
                                     onRetryCatalogs = { viewModel.onEvent(HomeEvent.OnRetry) },
-                                    onNavigateToFolderDetail = onNavigateToFolderDetailStable
+                                    onNavigateToFolderDetail = onNavigateToFolderDetailStable,
+                                    onRequestLazyCatalogLoad = remember(viewModel) {
+                                        { catalogKey: String -> viewModel.requestLazyCatalogLoad(catalogKey) }
+                                    },
+                                    menuActions = homeMenuActionsNow
                                 )
                             }
                         }
@@ -487,25 +630,12 @@ fun HomeScreen(
         }
     }
 
-    val selectedPoster = posterOptionsTarget
+    val selectedPoster = posterOptionsTarget?.takeIf { !posterMenuAnchored }
     if (selectedPoster != null) {
         val item = selectedPoster.item
         val statusKey = homeItemStatusKey(item.id, item.apiType)
         val isSeries = isSeriesLikeType(item.apiType)
-        val isMovie = item.apiType.trim().equals("movie", ignoreCase = true)
-        val playlist = selectedPoster.playlist
-        val download: (() -> Unit)? = when {
-            playlist != null -> when {
-                !playlist.canDownload -> null
-                isSeries -> playlist.openDownloadEpisodes
-                isMovie -> { { playlistDownload(PlaylistDownloadPick(playlist.uid, chooseVersion = true)) } }
-                else -> null
-            }
-            item.id.isBlank() || VodHomeIds.uidOf(item.id) != null || ServerCatalog.isCollection(item.id, item.apiType) -> null
-            isSeries -> onDownloadCatalogSeries?.let { action -> { action(item, selectedPoster.addonBaseUrl) } }
-            isMovie -> onDownloadCatalogMovie?.let { action -> { action(item) } }
-            else -> null
-        }
+        val download = posterDownload(selectedPoster)
         HomePosterOptionsDialog(
             title = item.name,
             isInLibrary = uiState.posterLibraryMembership[statusKey] == true,
@@ -514,29 +644,11 @@ fun HomeScreen(
             isWatched = movieWatchedStatus[statusKey] == true,
             isWatchedPending = statusKey in uiState.movieWatchedPending,
             onDismiss = { posterOptionsTarget = null },
-            onDetails = {
-                posterOptionsTarget = null
-                if (playlist != null) playlist.openDetails()
-                else onNavigateToDetail(item.id, item.apiType, selectedPoster.addonBaseUrl)
-            },
+            onDetails = { posterDetails(selectedPoster) },
             downloadLabel = if (isSeries) R.string.home_action_download_episodes else R.string.home_action_download_movie,
             onDownload = download?.let { action -> { posterOptionsTarget = null; action() } },
-            onToggleLibrary = {
-                if (uiState.librarySourceMode != LibrarySourceMode.LOCAL) {
-                    viewModel.openPosterListPicker(item, selectedPoster.addonBaseUrl)
-                } else {
-                    viewModel.togglePosterLibrary(item, selectedPoster.addonBaseUrl)
-                }
-                posterOptionsTarget = null
-            },
-            onToggleWatched = {
-                if (isSeries) {
-                    viewModel.togglePosterSeriesWatched(item)
-                } else {
-                    viewModel.togglePosterMovieWatched(item)
-                }
-                posterOptionsTarget = null
-            }
+            onToggleLibrary = { posterToggleLibrary(selectedPoster) },
+            onToggleWatched = { posterToggleWatched(selectedPoster) }
         )
     }
 

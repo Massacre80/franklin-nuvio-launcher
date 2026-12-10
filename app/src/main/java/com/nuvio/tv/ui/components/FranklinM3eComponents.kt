@@ -370,9 +370,10 @@ fun FranklinTopNavBar(
                     Row(
                         modifier = Modifier
                             .height(TopBarItemHeight)
-                            .padding(horizontal = 12.dp),
+                            // 8 tabs fit next to the status pill (12dp clipped the last one).
+                            .padding(horizontal = 8.dp),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        horizontalArrangement = Arrangement.spacedBy(5.dp)
                     ) {
                         Box {
                             Icon(

@@ -86,6 +86,8 @@ class StreamLinkCacheDataStore @Inject constructor(
             releaseTitle?.let { put("releaseTitle", it) }
             publishedAt?.let { put("publishedAt", it) }
             put("url", url)
+            // Kept in the clear (the pref key is a hash) so a show's latest source can be found.
+            put("contentKey", contentKey)
             put("streamName", streamName)
             put("cachedAtMs", System.currentTimeMillis())
             put("headers", JSONObject(headers ?: emptyMap<String, String>()))
@@ -117,6 +119,24 @@ class StreamLinkCacheDataStore @Inject constructor(
         store().edit { prefs ->
             prefs.remove(cachePrefKey(contentKey))
         }
+    }
+
+    /**
+     * The newest link kept for another entry whose key starts with [keyPrefix] (another episode
+     * of the same show: "series|tt123:"), at most [maxAgeMs] old. Entries saved before keys were
+     * kept in the clear are not found.
+     */
+    suspend fun latestWithPrefix(keyPrefix: String, excludeKey: String?, maxAgeMs: Long): CachedStreamLink? {
+        val now = System.currentTimeMillis()
+        val newest = store().data.first().asMap().mapNotNull { (key, value) ->
+            val raw = (value as? String)?.takeIf { key.name.startsWith(PREF_PREFIX) } ?: return@mapNotNull null
+            val json = runCatching { JSONObject(raw) }.getOrNull() ?: return@mapNotNull null
+            val contentKey = json.optString("contentKey", "")
+            if (!contentKey.startsWith(keyPrefix) || contentKey == excludeKey) return@mapNotNull null
+            val at = json.optLong("cachedAtMs", 0L)
+            if (at <= 0L || now - at > maxAgeMs) null else contentKey to at
+        }.maxByOrNull { it.second } ?: return null
+        return getValid(newest.first, maxAgeMs)
     }
 
     suspend fun getValid(contentKey: String, maxAgeMs: Long): CachedStreamLink? {

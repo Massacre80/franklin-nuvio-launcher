@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Sources sheet: the source played last, pinned on top (Paper 11 · Sources 03). -->
+    <string name="stream_ui_change_source">Change source</string>
+    <string name="stream_ui_your_source">Your source</string>
+    <string name="stream_ui_closest_source">Closest to your source</string>
+    <string name="stream_ui_your_source_hint">Resume and Next use it</string>
+    <string name="stream_ui_your_source_last_episode">Same release as last episode</string>
+
+    <!-- Details: Resume says which source it plays; Source opens the list (Paper 11 · Detail 03). -->
+    <string name="detail_btn_source">Source</string>
+    <string name="detail_source_line">on %1$s</string>
+
+    <!-- Home hold-OK menus (Paper 11 · Home · Continue Watching). -->
+    <string name="home_menu_change_source">Change source</string>
+    <string name="home_menu_play_on">on %1$s</string>
+    <string name="home_menu_remove_continue_watching">Remove from Continue Watching</string>
+    <string name="home_menu_open">Open</string>
+    <string name="home_menu_open_app">Open in %1$s</string>
+    <string name="home_menu_hint">Hold OK for options</string>
+</resources>

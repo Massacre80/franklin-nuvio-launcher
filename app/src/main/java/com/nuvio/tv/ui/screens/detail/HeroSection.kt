@@ -6,6 +6,7 @@ import androidx.compose.material.icons.rounded.NotificationsNone
 import androidx.compose.material.icons.rounded.Shuffle
 import androidx.compose.material.icons.rounded.StarOutline
 import androidx.compose.material.icons.rounded.Stop
+import androidx.compose.material.icons.rounded.SwapHoriz
 import com.jio.franklin.ui.icons.FranklinIcons
 import androidx.compose.ui.platform.LocalDensity
 import com.nuvio.tv.core.util.formatRuntimeMinutes
@@ -134,6 +135,10 @@ fun HeroContentSection(
     onPlayClick: () -> Unit,
     isPlayEnabled: Boolean = true,
     onPlayLongPress: (() -> Unit)? = null,
+    /** The source Play / Resume uses ("4K · Web-DL · AIOStreams"), when one is remembered. */
+    sourceLabel: String? = null,
+    /** Opens the source list for what Play would play; shown only with [sourceLabel]. */
+    onChangeSource: (() -> Unit)? = null,
     onDownloadMovie: (() -> Unit)? = null,
     isInLibrary: Boolean,
     onToggleLibrary: () -> Unit,
@@ -330,8 +335,12 @@ fun HeroContentSection(
                     }
 
                     // Paper 11 · Detail 02: how far in, and how much is left.
-                    nextToWatch?.takeIf { it.isResume }?.watchProgress?.let { progress ->
-                        HeroResumeLine(progress = progress, modifier = Modifier.padding(start = 2.dp, bottom = 12.dp))
+                    val resumeProgress = nextToWatch?.takeIf { it.isResume }?.watchProgress
+                    if (resumeProgress != null) {
+                        HeroResumeLine(progress = resumeProgress, source = sourceLabel, modifier = Modifier.padding(start = 2.dp, bottom = 12.dp))
+                    } else if (sourceLabel != null && isPlayEnabled) {
+                        // Paper 11 · Detail 03: what Play uses (the release of the last episode).
+                        HeroSourceText(sourceLabel, modifier = Modifier.padding(start = 2.dp, bottom = 12.dp))
                     }
 
                     // One connected group of 36dp buttons (Paper: Play · Trailer · Watchlist · …).
@@ -348,8 +357,10 @@ fun HeroContentSection(
                         if (showRandomEpisodeButton) add(HeroAction.Shuffle)
                     }
                     val folded = extras.size >= 2
+                    val showSource = sourceLabel != null && onChangeSource != null && isPlayEnabled
                     val actionKeys = buildList {
                         add(HeroAction.Play)
+                        if (showSource) add(HeroAction.Source)
                         if (trailerAvailable) add(HeroAction.Trailer)
                         add(HeroAction.Library)
                         if (folded) add(HeroAction.More) else addAll(extras)
@@ -378,6 +389,18 @@ fun HeroContentSection(
                             connectedShape = shapeOf(HeroAction.Play),
                             upFocusRequester = upTarget
                         )
+
+                        if (showSource && onChangeSource != null) {
+                            ActionIconButton(
+                                icon = Icons.Rounded.SwapHoriz,
+                                label = stringResource(R.string.detail_btn_source),
+                                contentDescription = stringResource(R.string.stream_ui_change_source),
+                                onClick = onChangeSource,
+                                onFocused = onHeroActionFocused,
+                                shape = shapeOf(HeroAction.Source),
+                                upFocusRequester = upTarget
+                            )
+                        }
 
                         if (trailerAvailable) {
                             ActionIconButton(
@@ -528,7 +551,7 @@ fun HeroContentSection(
     }
 }
 
-private enum class HeroAction { Play, Trailer, Library, Watched, Rating, Bell, Download, Shuffle, More }
+private enum class HeroAction { Play, Source, Trailer, Library, Watched, Rating, Bell, Download, Shuffle, More }
 
 /**
  * The hero's "…" menu (Paper 11 · Detail: Play · Trailer · Watchlist · …): the launcher's menu
@@ -615,7 +638,7 @@ private val HeroButtonResting = Color(0xD931343D)
 
 /** Paper 11 · Detail 02: a 108dp bar and "1h 12m left". */
 @Composable
-private fun HeroResumeLine(progress: WatchProgress, modifier: Modifier = Modifier) {
+private fun HeroResumeLine(progress: WatchProgress, source: String? = null, modifier: Modifier = Modifier) {
     val fraction = remember(progress) {
         when {
             progress.duration > 0 -> (progress.position.toFloat() / progress.duration).coerceIn(0f, 1f)
@@ -657,7 +680,24 @@ private fun HeroResumeLine(progress: WatchProgress, modifier: Modifier = Modifie
                 maxLines = 1
             )
         }
+        if (source != null) {
+            Box(Modifier.size(3.dp).background(colors.onSurfaceMuted, CircleShape))
+            HeroSourceText(source)
+        }
     }
+}
+
+/** "on 4K · Web-DL · AIOStreams": the source Play / Resume uses. */
+@Composable
+private fun HeroSourceText(source: String, modifier: Modifier = Modifier) {
+    Text(
+        text = stringResource(R.string.detail_source_line, source),
+        style = TextStyle(fontFamily = InterFontFamily, fontSize = 11.sp, lineHeight = 14.sp),
+        color = FranklinTheme.colors.onSurfaceVariant,
+        maxLines = 1,
+        overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+        modifier = modifier.widthIn(max = 360.dp)
+    )
 }
 
 @OptIn(ExperimentalTvMaterial3Api::class, ExperimentalComposeUiApi::class)

@@ -1593,6 +1593,7 @@ open class MainActivity : ComponentActivity(), com.nuvio.tv.remote.RemoteInputOw
     }
 
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        com.nuvio.tv.ui.input.CursorAutoHide.onKey(event)
         // Live TV fork: remember when the remote was last used (the home screen's Live TV row
         // only claims the first highlight while nobody has pressed anything yet).
         if (event.action == KeyEvent.ACTION_DOWN) com.nuvio.tv.livetv.home.LiveTvHomeFocus.lastKeyAt = android.os.SystemClock.uptimeMillis()
@@ -1640,12 +1641,18 @@ open class MainActivity : ComponentActivity(), com.nuvio.tv.remote.RemoteInputOw
     }
 
     override fun dispatchGenericMotionEvent(event: android.view.MotionEvent): Boolean {
+        com.nuvio.tv.ui.input.CursorAutoHide.onMotion(event)
         val action = event.actionMasked
         if ((action == android.view.MotionEvent.ACTION_BUTTON_PRESS || action == android.view.MotionEvent.ACTION_BUTTON_RELEASE) &&
             event.actionButton == android.view.MotionEvent.BUTTON_SECONDARY &&
             event.isFromSource(android.view.InputDevice.SOURCE_MOUSE)
         ) return true
         return super.dispatchGenericMotionEvent(event)
+    }
+
+    override fun onPostCreate(savedInstanceState: Bundle?) {
+        super.onPostCreate(savedInstanceState)
+        com.nuvio.tv.ui.input.CursorAutoHide.install(this)
     }
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
@@ -1709,8 +1716,20 @@ private fun LauncherScaffold(
     // Live TV fork: full screen happens inside the Live TV page (one video view that grows), so
     // the bar steps aside for it.
     val liveTvFullscreen by com.nuvio.tv.livetv.ui.LiveTvFullscreen.active.collectAsState()
+    // "Full screen is coming" only matters on the Live TV page itself (its first frame is already
+    // full screen). Only the guide clears it, so a request it never picked up (a sports handoff
+    // cancelled, Back before it opened) used to hide the bar on every page until a restart.
+    val fullscreenPending = com.nuvio.tv.livetv.ui.LiveTvFullscreen.pending
+    val onLiveTvRoute = currentRoute == Screen.LiveTv.route
     val showTopBar = currentRoute in rootRoutes && !liveTvFullscreen &&
-        !com.nuvio.tv.livetv.ui.LiveTvFullscreen.pending
+        !(fullscreenPending && onLiveTvRoute)
+    LaunchedEffect(fullscreenPending, currentRoute) {
+        if (!fullscreenPending) return@LaunchedEffect
+        // Elsewhere: the request was dropped on the way. On Live TV: longer than a sports
+        // handoff may take to find its channel (15 s).
+        delay(if (onLiveTvRoute) 20_000L else 2_000L)
+        com.nuvio.tv.livetv.ui.LiveTvFullscreen.pending = false
+    }
 
     val focusManager = LocalFocusManager.current
     val contentFocusRequester = remember { FocusRequester() }

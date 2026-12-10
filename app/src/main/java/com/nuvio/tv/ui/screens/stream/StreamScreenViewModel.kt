@@ -119,6 +119,10 @@ class StreamScreenViewModel @Inject constructor(
     private var autoPlayHandledForSession = false
     private var directAutoPlayModeInitializedForSession = false
     private var directAutoPlayFlowEnabledForSession = false
+    /** The source played last for this title or show (see [RememberedSource]); loaded once. */
+    private var rememberedSource: com.nuvio.tv.data.local.CachedStreamLink? = null
+    private var rememberedSameEpisode = false
+    private var rememberedSourceLoaded = false
 
     /** The add-ons the auto source selection picked from, so its fallback picks by the same rules. */
     private var autoPlayInstalledAddonNames: Set<String> = emptySet()
@@ -528,6 +532,15 @@ class StreamScreenViewModel @Inject constructor(
             listQualityRules = playerSettings.streamQualityRules
             listLowQuality = playerSettings.streamLowQualityGroups
             listOrder = null
+            if (!rememberedSourceLoaded && !downloadMode) {
+                rememberedSourceLoaded = true
+                rememberedSource = RememberedSource.lookup(
+                    streamLinkCacheDataStore, playerSettingsDataStore, contentType, videoId, contentId, isEpisode = season != null
+                )
+                rememberedSameEpisode = rememberedSource?.let {
+                    streamLinkCacheDataStore.getValid(streamCacheKey, RememberedSource.MAX_AGE_MS) != null
+                } == true
+            }
             if (manualSelection) {
                 directAutoPlayModeInitializedForSession = true
                 directAutoPlayFlowEnabledForSession = false
@@ -537,6 +550,11 @@ class StreamScreenViewModel @Inject constructor(
                     playerPreference = playerSettings.playerPreference,
                     streamAutoPlayMode = playerSettings.streamAutoPlayMode
                 )
+                // Your source plays again (Resume, Next Up, Play from details): show the loader
+                // while it is found instead of flashing the list.
+                if (!directAutoPlayFlowEnabledForSession && rememberedSource != null) {
+                    directAutoPlayFlowEnabledForSession = true
+                }
                 // In MANUAL mode, still enable direct auto-play if a persisted
                 // binge group exists - same behavior as playNextEpisode in the player.
                 if (!directAutoPlayFlowEnabledForSession &&
@@ -744,6 +762,13 @@ class StreamScreenViewModel @Inject constructor(
                     sourceGroups.map { it.addonName }.toSet() - availableAddons.toSet()
                 } else emptySet()
 
+                // Your source, found again in this emission's results.
+                val rememberedPick = rememberedSource?.let { source ->
+                    RememberedSource.find(allStreams, source, rememberedSameEpisode, season, episode)
+                }
+                val rememberedAutoPlay = rememberedPick?.stream?.takeIf {
+                    !manualSelection && !autoPlayHandledForSession && !resolvedAutoPlayTarget
+                }
                 // Early binge group match: if we have a persisted binge group, try to
                 // match it immediately on every emission without waiting for all addons.
                 // When a persisted filename is available, prefer binge group + filename first.
@@ -807,7 +832,9 @@ class StreamScreenViewModel @Inject constructor(
                 // chance to return higher-quality streams before the selector
                 // picks from whatever is available.
                 val shouldAutoSelect = !autoPlayHandledForSession && !resolvedAutoPlayTarget && isAllLoaded
-                val selectedAutoPlayStream = if (earlyBingeGroupMatch != null) {
+                val selectedAutoPlayStream = if (rememberedAutoPlay != null) {
+                    rememberedAutoPlay
+                } else if (earlyBingeGroupMatch != null) {
                     earlyBingeGroupMatch
                 } else if (!shouldAutoSelect) {
                     null
@@ -860,6 +887,9 @@ class StreamScreenViewModel @Inject constructor(
                         // would otherwise clobber the real pick with null before
                         // Compose observes it.
                         autoPlayStream = selectedAutoPlayStream ?: it.autoPlayStream,
+                        rememberedStream = rememberedPick?.stream ?: it.rememberedStream,
+                        rememberedExact = rememberedPick?.exact ?: it.rememberedExact,
+                        rememberedFromOtherEpisode = !rememberedSameEpisode,
                         error = null,
                         // A Usenet release (a reused one) still opening behind the overlay: the
                         // list must not show, or a press on it would open another source over it.

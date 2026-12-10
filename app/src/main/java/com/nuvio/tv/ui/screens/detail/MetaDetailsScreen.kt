@@ -2723,6 +2723,14 @@ private fun MetaDetailsContent(
                         } else {
                             null
                         },
+                        sourceLabel = if (shufflePoolEmpty) null else com.nuvio.tv.ui.screens.stream.rememberRememberedSourceLabel(
+                            contentType = meta.apiType,
+                            videoId = heroVideo?.id ?: meta.id,
+                            contentId = meta.id,
+                            isEpisode = heroVideo != null,
+                            refreshKey = nextToWatch
+                        ),
+                        onChangeSource = heroPlayManualClick,
                         isInLibrary = isInLibrary,
                         onToggleLibrary = onToggleLibrary,
                         onLibraryLongPress = onLibraryLongPress,

@@ -1,5 +1,6 @@
 package com.nuvio.tv.ui.screens.home
 
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.getValue
 import com.nuvio.tv.ui.util.localizedContentType
@@ -143,14 +144,20 @@ fun FranklinHomeDashboard(
     onLaunchWatchNext: (WatchNextProgramItem) -> Unit,
     onRetryCatalogs: () -> Unit,
     onNavigateToFolderDetail: (collectionId: String, folderId: String) -> Unit = { _, _ -> },
+    onRequestLazyCatalogLoad: (catalogKey: String) -> Unit = {},
+    /** Hold-OK menus of the Continue Watching, Watch Next and catalog tiles; null: none. */
+    menuActions: FranklinHomeMenuActions? = null,
     appsViewModel: InstalledAppsViewModel = hiltViewModel(),
 ) {
+    // The tile whose hold-OK menu is open (one at a time).
+    var menuTileKey by remember { mutableStateOf<String?>(null) }
     val context = LocalContext.current
     val heroHeight = franklinHomeHeroHeight(LocalConfiguration.current.screenHeightDp)
     val homeApps by appsViewModel.homeApps.collectAsStateWithLifecycle()
     val allApps by appsViewModel.apps.collectAsStateWithLifecycle()
     val pinnedApps = remember(homeApps, allApps) {
-        if (homeApps.isNotEmpty()) homeApps else allApps.take(8)
+        // Only the apps pinned to Home (long-press on the Apps page: Pin to Home).
+        homeApps
     }
 
     val heroCandidates = remember(uiState.heroItems, uiState.catalogRows) {
@@ -170,7 +177,6 @@ fun FranklinHomeDashboard(
     }
 
     val heroCarouselState = rememberFranklinCarouselState()
-    val ambientBackdropUrl = remember { mutableStateOf<String?>(null) }
     var heroHasFocus by remember { mutableStateOf(false) }
 
     // Keep about one catalog row composed beyond each edge of the screen. Rows are composed during
@@ -246,11 +252,6 @@ fun FranklinHomeDashboard(
             .fillMaxSize()
             .background(FranklinTheme.colors.surface)
     ) {
-        FranklinHomeAmbientBackdrop(
-            backdropUrl = ambientBackdropUrl,
-            heroHasFocus = heroHasFocus,
-        )
-
     CompositionLocalProvider(LocalBringIntoViewSpec provides homeBringIntoViewSpec) {
     LazyColumn(
         state = listState,
@@ -273,7 +274,6 @@ fun FranklinHomeDashboard(
                         val enteringHero = !heroHasFocus && state.hasFocus
                         heroHasFocus = state.hasFocus
                         if (enteringHero) {
-                            ambientBackdropUrl.value = null
                             // Hero item already laid out: the bring-into-view spec scrolls to top.
                             if (listState.firstVisibleItemIndex > 0) {
                                 scope.launch { listState.animateScrollToItem(0, 0) }
@@ -351,26 +351,7 @@ fun FranklinHomeDashboard(
                         title = "Pinned Apps",
                         trailing = "${pinnedApps.size} APPS"
                     )
-                    LazyRow(
-                        modifier = Modifier.focusRestorer(),
-                        contentPadding = PaddingValues(horizontal = FranklinLayout.ScreenMarginHorizontal),
-                        horizontalArrangement = Arrangement.spacedBy(com.nuvio.tv.ui.components.FranklinAppTileDefaults.Gap)
-                    ) {
-                        items(pinnedApps, key = { it.packageName }) { app ->
-                            val visual by produceState<AppTileVisual?>(initialValue = null, app.packageName, app.iconKey) {
-                                value = appsViewModel.tileVisual(app)
-                            }
-                            com.nuvio.tv.ui.components.FranklinAppTile(
-                                app = app,
-                                visual = visual,
-                                onClick = { appsViewModel.launch(app) },
-                                onFocused = { ambientBackdropUrl.value = null },
-                                modifier = Modifier
-                                    .focusProperties { up = contentFocusRequester }
-                                    .width(com.nuvio.tv.ui.components.FranklinAppTileDefaults.Width)
-                            )
-                        }
-                    }
+                    FranklinPinnedAppsRow(apps = pinnedApps, viewModel = appsViewModel, upTarget = contentFocusRequester)
                 }
             }
         }
@@ -383,7 +364,10 @@ fun FranklinHomeDashboard(
             item(key = "paper_continue_watching") {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     // No source tag: it named the app's sync service (a brand), not anything useful.
-                    FranklinRowHeader(title = "Continue Watching")
+                    FranklinRowHeader(
+                        title = "Continue Watching",
+                        trailing = if (menuActions != null) stringResource(R.string.home_menu_hint) else null
+                    )
                     LazyRow(
                         modifier = Modifier.focusRestorer(),
                         contentPadding = PaddingValues(horizontal = FranklinLayout.ScreenMarginHorizontal),
@@ -395,18 +379,35 @@ fun FranklinHomeDashboard(
                                 is ContinueWatchingItem.NextUp -> "nu_${item.info.contentId}_${item.info.videoId}"
                             }
                         }) { item ->
-                            FranklinContinueWatchingCard(
-                                item = item,
-                                onFocused = { ambientBackdropUrl.value = it },
-                                onClick = { onContinueWatchingClick(item) }
-                            )
+                            val tileKey = when (item) {
+                                is ContinueWatchingItem.InProgress -> "cw_${item.progress.contentId}_${item.progress.videoId}"
+                                is ContinueWatchingItem.NextUp -> "nu_${item.info.contentId}_${item.info.videoId}"
+                            }
+                            Box {
+                                FranklinContinueWatchingCard(
+                                    item = item,
+                                    onFocused = {},
+                                    onClick = { onContinueWatchingClick(item) },
+                                    onLongClick = menuActions?.let { { menuTileKey = tileKey } }
+                                )
+                                if (menuActions != null && menuTileKey == tileKey) {
+                                    ContinueWatchingMenu(item = item, actions = menuActions, onDismiss = { menuTileKey = null })
+                                }
+                            }
                         }
                         items(watchNextPrograms, key = { "wn_${it.id}" }) { program ->
-                            FranklinWatchNextCard(
-                                program = program,
-                                onFocused = { ambientBackdropUrl.value = it },
-                                onClick = { onLaunchWatchNext(program) }
-                            )
+                            val tileKey = "wn_${program.id}"
+                            Box {
+                                FranklinWatchNextCard(
+                                    program = program,
+                                    onFocused = {},
+                                    onClick = { onLaunchWatchNext(program) },
+                                    onLongClick = { menuTileKey = tileKey }
+                                )
+                                if (menuTileKey == tileKey) {
+                                    WatchNextMenu(program = program, onOpen = { onLaunchWatchNext(program) }, onDismiss = { menuTileKey = null })
+                                }
+                            }
                         }
                     }
                 }
@@ -443,17 +444,27 @@ fun FranklinHomeDashboard(
                 row = homeRow.row,
                 showTypeInTitle = uiState.catalogTypeSuffixEnabled,
                 useLandscapePosters = uiState.modernLandscapePostersEnabled,
-                onItemFocused = { meta ->
-                    ambientBackdropUrl.value = meta.background?.takeIf { it.isNotBlank() } ?: meta.poster
-                },
+                onItemFocused = {},
                 onItemClick = { meta ->
                     onNavigateToDetail(meta.id, meta.apiType, homeRow.row.addonBaseUrl)
+                },
+                menuTileKey = menuTileKey,
+                posterMenu = menuActions?.posterMenu,
+                onItemLongClick = menuActions?.let { actions ->
+                    { tileKey, meta ->
+                        menuTileKey = tileKey
+                        actions.posterLongPress(meta, homeRow.row.addonBaseUrl)
+                    }
+                },
+                onMenuDismiss = {
+                    menuTileKey = null
+                    menuActions?.dismissPosterMenu?.invoke()
                 }
             )
                 is HomeRow.CollectionRow -> com.nuvio.tv.ui.components.CollectionRowSection(
                     collection = homeRow.collection,
                     onFolderClick = onNavigateToFolderDetail,
-                    onItemFocused = { ambientBackdropUrl.value = null }
+                    onItemFocused = {}
                 )
                 is HomeRow.LiveRow -> com.nuvio.tv.livetv.home.HomeLiveRowSection(
                     rowKey = homeRow.key,
@@ -466,63 +477,17 @@ fun FranklinHomeDashboard(
                         cardSpacing = FranklinLayout.TileGap
                     ).copy(landscape = uiState.modernLandscapePostersEnabled)
                 )
-                // Not loaded yet: nothing until it is (as in Nuvio's own layouts).
-                is HomeRow.PlaceholderCatalog -> Unit
+                // Not loaded yet: a row-sized skeleton that asks for its catalog once the list
+                // composes it (on screen or one row ahead), so rows keep loading as you scroll.
+                is HomeRow.PlaceholderCatalog -> FranklinPlaceholderRowSection(
+                    row = homeRow,
+                    landscape = uiState.modernLandscapePostersEnabled,
+                    onRequestLoad = onRequestLazyCatalogLoad
+                )
             }
         }
     }
     }
-    }
-}
-
-@Composable
-private fun FranklinHomeAmbientBackdrop(
-    backdropUrl: MutableState<String?>,
-    heroHasFocus: Boolean,
-) {
-    val context = LocalContext.current
-    val ambientUrl = if (heroHasFocus) null else backdropUrl.value
-    val settledAmbientUrl by produceState<String?>(initialValue = null, ambientUrl) {
-        if (!ambientUrl.isNullOrBlank()) delay(120)
-        value = ambientUrl
-    }
-    if (!settledAmbientUrl.isNullOrBlank()) {
-        val ambientRequest = remember(context, settledAmbientUrl) {
-            ImageRequest.Builder(context)
-                .data(settledAmbientUrl)
-                .size(640, 360)
-                .precision(Precision.INEXACT)
-                .allowHardware(true)
-                .build()
-        }
-        Box(modifier = Modifier.fillMaxSize()) {
-            AsyncImage(
-                model = ambientRequest,
-                contentDescription = null,
-                contentScale = ContentScale.Crop,
-                alpha = 0.22f,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(340.dp)
-            )
-            // Same 3-stop fade as before, as a stretched pre-rendered ramp (one texture lookup per
-            // pixel instead of a multi-stop gradient evaluated per pixel every frame).
-            val surface = FranklinTheme.colors.surface
-            Spacer(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(340.dp)
-                    .bakedScrim(key = "homeAmbientFade" to surface, width = 4, height = 256) {
-                        drawRect(
-                            Brush.verticalGradient(
-                                0.0f to surface.copy(alpha = 0.45f),
-                                0.6f to surface.copy(alpha = 0.85f),
-                                1.0f to surface
-                            )
-                        )
-                    }
-            )
-        }
     }
 }
 
@@ -562,15 +527,25 @@ private fun FranklinHeroArt(hero: MetaPreview?) {
         // and nothing is cropped. It is taller than the hero, so it runs on behind the first row,
         // which sits over its faded lower part (the next row "peeks" over the art). Scrims are
         // part of the same frame: left for the text column, bottom into the page surface.
+        val artUrl = hero?.heroArtUrl()
+        // The frame appears once its picture is ready: a page whose art is still loading draws
+        // nothing (not a flat dark frame over the page it replaces, which flashed), then the
+        // picture and its scrims fade in together. Art already in memory shows at once.
+        val shown = remember(artUrl) { androidx.compose.animation.core.Animatable(if (artUrl == null) 1f else 0f) }
+        val composedAt = remember(artUrl) { android.os.SystemClock.uptimeMillis() }
+        val scope = androidx.compose.runtime.rememberCoroutineScope()
         Box(
             modifier = Modifier
                 .align(Alignment.TopStart)
                 .fillMaxWidth()
                 .wrapContentHeight(align = Alignment.Top, unbounded = true)
                 .aspectRatio(16f / 9f)
-                .background(FranklinTheme.colors.surface)
+                .graphicsLayer {
+                    alpha = shown.value
+                    compositingStrategy = androidx.compose.ui.graphics.CompositingStrategy.ModulateAlpha
+                }
+                .then(if (artUrl == null) Modifier.background(FranklinTheme.colors.surface) else Modifier)
         ) {
-            val artUrl = hero?.heroArtUrl()
             if (artUrl != null) {
                 val heroRequest = remember(context, artUrl) { heroArtRequest(context, artUrl) }
                 AsyncImage(
@@ -578,6 +553,20 @@ private fun FranklinHeroArt(hero: MetaPreview?) {
                     contentDescription = hero?.name,
                     contentScale = ContentScale.Crop,
                     alignment = Alignment.Center,
+                    onSuccess = {
+                        scope.launch {
+                            if (android.os.SystemClock.uptimeMillis() - composedAt < 48L) shown.snapTo(1f)
+                            else shown.animateTo(
+                                1f,
+                                androidx.compose.animation.core.tween(
+                                    com.jio.franklin.ui.motion.FranklinMotion.Duration.Slow,
+                                    easing = com.jio.franklin.ui.motion.FranklinMotion.Ease.Standard
+                                )
+                            )
+                        }
+                    },
+                    // A picture that can't load still lets the text column's scrim show.
+                    onError = { scope.launch { shown.snapTo(1f) } },
                     modifier = Modifier.fillMaxSize()
                 )
             }
@@ -834,6 +823,7 @@ private fun FranklinContinueWatchingCard(
     item: ContinueWatchingItem,
     onFocused: (String?) -> Unit,
     onClick: () -> Unit,
+    onLongClick: (() -> Unit)? = null,
 ) {
     val title = when (item) {
         is ContinueWatchingItem.InProgress -> item.progress.name
@@ -865,7 +855,8 @@ private fun FranklinContinueWatchingCard(
         landscape = true,
         progress = progressFrac,
         onFocused = { onFocused(art) },
-        onClick = onClick
+        onClick = onClick,
+        onLongClick = onLongClick
     )
 }
 
@@ -875,6 +866,7 @@ private fun FranklinWatchNextCard(
     program: WatchNextProgramItem,
     onFocused: (String?) -> Unit,
     onClick: () -> Unit,
+    onLongClick: (() -> Unit)? = null,
 ) {
     val frac = if (program.durationMs > 0L) {
         (program.playbackPositionMs.toFloat() / program.durationMs.toFloat()).coerceIn(0.05f, 1f)
@@ -887,7 +879,8 @@ private fun FranklinWatchNextCard(
         landscape = true,
         progress = frac,
         onFocused = { onFocused(program.thumbnailUri ?: program.posterArtUri) },
-        onClick = onClick
+        onClick = onClick,
+        onLongClick = onLongClick
     )
 }
 
@@ -899,6 +892,11 @@ private fun FranklinCatalogRowSection(
     useLandscapePosters: Boolean = true,
     onItemFocused: (MetaPreview) -> Unit,
     onItemClick: (MetaPreview) -> Unit,
+    /** The tile whose hold-OK menu is open, and that menu once it is built. */
+    menuTileKey: String? = null,
+    posterMenu: FranklinHomeMenuModel? = null,
+    onItemLongClick: ((tileKey: String, MetaPreview) -> Unit)? = null,
+    onMenuDismiss: () -> Unit = {},
 ) {
     val typePlural = when (row.type) {
         ContentType.MOVIE -> stringResource(R.string.type_movies)
@@ -923,13 +921,15 @@ private fun FranklinCatalogRowSection(
                 row.items.take(18),
                 key = { idx, item -> "${row.catalogId}_${item.id}_$idx" },
                 contentType = { _, _ -> "home_tile" }
-            ) { _, item ->
+            ) { idx, item ->
+                val tileKey = "${row.catalogId}_${item.id}_$idx"
                 val artwork = if (useLandscapePosters) {
                     item.background?.takeIf { it.isNotBlank() } ?: item.poster
                 } else {
                     item.poster?.takeIf { it.isNotBlank() } ?: item.background
                 }
                 // Same tile as Discover (Paper): maturity chip left, IMDb chip right, "year · type".
+                Box {
                 FranklinHomeTile(
                     title = item.name,
                     caption = listOfNotNull(
@@ -941,13 +941,51 @@ private fun FranklinCatalogRowSection(
                     imageModel = artwork,
                     landscape = useLandscapePosters,
                     onFocused = { onItemFocused(item) },
-                    onClick = { onItemClick(item) }
+                    onClick = { onItemClick(item) },
+                    onLongClick = onItemLongClick?.let { { it(tileKey, item) } }
                 )
+                if (posterMenu != null && menuTileKey == tileKey) PosterMenu(posterMenu, onDismiss = onMenuDismiss)
+                }
             }
         }
     }
 }
 
+
+/**
+ * A home catalog that hasn't been fetched yet: its title and a row of empty tiles at the real
+ * row's size (so the list doesn't jump when it fills), not focusable. Composing it requests the
+ * catalog; once loaded the row is replaced by the real one, or dropped if the catalog is empty.
+ */
+@Composable
+private fun FranklinPlaceholderRowSection(
+    row: HomeRow.PlaceholderCatalog,
+    landscape: Boolean,
+    onRequestLoad: (String) -> Unit,
+) {
+    LaunchedEffect(row.catalogKey) { onRequestLoad(row.catalogKey) }
+    val tileWidth = if (landscape) FranklinLayout.LandscapeTileWidth else FranklinLayout.PosterTileWidth
+    val aspect = if (landscape) FranklinPosterAspect.Landscape else FranklinPosterAspect.Portrait
+    val container = FranklinTheme.colors.surfaceContainer
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        FranklinRowHeader(title = row.displayTitle)
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = FranklinLayout.ScreenMarginHorizontal),
+            horizontalArrangement = Arrangement.spacedBy(FranklinLayout.TileGap)
+        ) {
+            repeat(if (landscape) 4 else 6) {
+                Box(
+                    modifier = Modifier
+                        .width(tileWidth)
+                        .aspectRatio(aspect)
+                        .background(container, FranklinShapes.MediaCard)
+                )
+            }
+        }
+    }
+}
 
 /**
  * Home media tile: the design system's [FranklinPosterCard] at the shared tile width, with a
@@ -961,6 +999,7 @@ private fun FranklinHomeTile(
     landscape: Boolean,
     onFocused: () -> Unit,
     onClick: () -> Unit,
+    onLongClick: (() -> Unit)? = null,
     tag: String? = null,
     rating: String? = null,
     progress: Float? = null,
@@ -984,6 +1023,7 @@ private fun FranklinHomeTile(
         progress = progress,
         aspectRatio = if (landscape) FranklinPosterAspect.Landscape else FranklinPosterAspect.Portrait,
         onClick = onClick,
+        onLongClick = onLongClick,
         // The tile's container colour is painted by the image's placeholder/error/fallback
         // instead, so it is only drawn while there is no artwork (not under every poster).
         drawContainer = false,

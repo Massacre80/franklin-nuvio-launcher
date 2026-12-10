@@ -562,6 +562,9 @@ fun StreamScreen(
                     onAddonFilterSelected = { viewModel.onEvent(StreamScreenEvent.OnAddonFilterSelected(it)) },
                     onRefresh = { viewModel.onEvent(StreamScreenEvent.OnRefresh) },
                     sharedStream = sharedStream,
+                    rememberedStream = uiState.rememberedStream.takeIf { !downloadMode },
+                    rememberedExact = uiState.rememberedExact,
+                    rememberedFromOtherEpisode = uiState.rememberedFromOtherEpisode,
                     partySource = partySource,
                     onSharedStreamSelected = { stream ->
                         scope.coroutineLaunch {
@@ -884,6 +887,9 @@ private fun RightStreamSection(
     onAddonFilterSelected: (String?) -> Unit,
     onRefresh: () -> Unit,
     sharedStream: SharedStream?,
+    rememberedStream: Stream? = null,
+    rememberedExact: Boolean = true,
+    rememberedFromOtherEpisode: Boolean = false,
     partySource: PartySource?,
     onSharedStreamSelected: (Stream) -> Unit,
     onStreamSelected: (Stream) -> Unit,
@@ -989,6 +995,7 @@ private fun RightStreamSection(
                     text = when {
                         downloadMode -> stringResource(R.string.catalog_download_choose_source)
                         finding && streams.isEmpty() -> stringResource(R.string.stream_ui_finding)
+                        rememberedStream != null -> stringResource(R.string.stream_ui_change_source)
                         else -> stringResource(R.string.stream_ui_choose)
                     },
                     style = SheetType.title,
@@ -1104,9 +1111,18 @@ private fun RightStreamSection(
                 sharedStream == null && error != null -> ErrorState(message = error, onRetry = onRetry)
                 sharedStream == null && streams.isEmpty() -> EmptyState(downloadMode)
                 else -> {
+                    val pinned = rememberedStream.takeIf { sharedStream == null }
                     StreamsList(
-                        streams = streams,
+                        streams = if (pinned == null) streams else streams.filterNot { it.isSameStreamAs(pinned) },
                         sharedStream = sharedStream,
+                        rememberedStream = pinned,
+                        rememberedTitle = stringResource(
+                            if (rememberedExact) R.string.stream_ui_your_source else R.string.stream_ui_closest_source
+                        ),
+                        rememberedHint = stringResource(
+                            if (rememberedFromOtherEpisode) R.string.stream_ui_your_source_last_episode
+                            else R.string.stream_ui_your_source_hint
+                        ),
                         partySource = partySource,
                         onSharedStreamSelected = onSharedStreamSelected,
                         onStreamSelected = onStreamSelected,
@@ -1334,6 +1350,10 @@ private fun EmptyState(downloadMode: Boolean) {
 private fun StreamsList(
     streams: List<Stream>,
     sharedStream: SharedStream?,
+    /** "Your source", pinned above the list and focused first (Paper 11 · Sources 03). */
+    rememberedStream: Stream? = null,
+    rememberedTitle: String = "",
+    rememberedHint: String = "",
     partySource: PartySource?,
     onSharedStreamSelected: (Stream) -> Unit,
     onStreamSelected: (Stream) -> Unit,
@@ -1390,6 +1410,8 @@ private fun StreamsList(
     }
     var firstCardHasFocus by remember(firstStreamKey) { mutableStateOf(false) }
     val sharedFocusRequester = remember { FocusRequester() }
+    val rememberedFocusRequester = remember { FocusRequester() }
+    var rememberedCardHasFocus by remember { mutableStateOf(false) }
     var sharedCardHasFocus by remember { mutableStateOf(false) }
     val partySourceLabel = stringResource(R.string.party_source)
 
@@ -1423,14 +1445,15 @@ private fun StreamsList(
 
     LaunchedEffect(firstStreamFocusRequestId) {
         val requestedKey = firstStreamKey
-        if (firstStreamFocusRequestId <= 0 || requestedKey == null) return@LaunchedEffect
+        if (firstStreamFocusRequestId <= 0 || (requestedKey == null && rememberedStream == null)) return@LaunchedEffect
         streamListState.scrollToItem(0)
         repeat(30) {
             withFrameNanos { }
-            if (firstCardHasFocus || sharedCardHasFocus) return@LaunchedEffect
+            if (firstCardHasFocus || sharedCardHasFocus || rememberedCardHasFocus) return@LaunchedEffect
             runCatching {
                 if (sharedStream != null) sharedFocusRequester.requestFocus()
-                else streamFocusRequesters.getValue(requestedKey).requestFocus()
+                else if (rememberedStream != null) rememberedFocusRequester.requestFocus()
+                else streamFocusRequesters.getValue(requestedKey!!).requestFocus()
             }
         }
     }
@@ -1548,6 +1571,30 @@ private fun StreamsList(
                 }
             }
         }
+        if (sharedStream == null && rememberedStream != null) {
+            item(key = "remembered_stream") {
+                Column(
+                    modifier = Modifier.padding(bottom = 12.dp),
+                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                ) {
+                    RememberedSourceHeader(title = rememberedTitle, hint = rememberedHint)
+                    StreamCard(
+                        stream = rememberedStream,
+                        showFileSizeBadges = showFileSizeBadges,
+                        showAddonLogo = showAddonLogo,
+                        badgePlacement = badgePlacement,
+                        onClick = { onStreamSelected(rememberedStream) },
+                        focusRequester = rememberedFocusRequester,
+                        onFocusChanged = { focused -> rememberedCardHasFocus = focused },
+                        onUpKey = {
+                            val idx = if (selectedAddonFilter == null) 1
+                                      else orderedAddonNames.indexOf(selectedAddonFilter) + 2
+                            onRequestChipFocus(idx)
+                        }
+                    )
+                }
+            }
+        }
         itemsIndexed(streams, key = { index, _ ->
             streamKeys[index]
         }) { index, stream ->
@@ -1596,7 +1643,7 @@ private fun StreamsList(
                             firstCardHasFocus = focused
                         }
                     },
-                    onUpKey = if (index == 0 && sharedStream == null) {{
+                    onUpKey = if (index == 0 && sharedStream == null && rememberedStream == null) {{
                         val idx = if (selectedAddonFilter == null) 1
                                   else orderedAddonNames.indexOf(selectedAddonFilter) + 2
                         onRequestChipFocus(idx)
@@ -1638,6 +1685,39 @@ private val StreamRowFocusedChip = Color(0x140E0F14)
 private val StreamInstantOnWhite = Color(0xFF0E7A3A)
 
 /** The group header: addon name, and how many streams it has (or that it is still checking). */
+/** "Your source" over the pinned row, and what it is used for. */
+@Composable
+private fun RememberedSourceHeader(title: String, hint: String) {
+    val colors = FranklinTheme.colors
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(start = 4.dp, end = 4.dp, bottom = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween
+    ) {
+        Text(
+            text = title,
+            style = SheetType.body(11.sp, 14.sp, FontWeight.Medium).copy(letterSpacing = 0.01.em),
+            color = colors.focusSurface,
+            maxLines = 1
+        )
+        Text(
+            text = hint,
+            style = SheetType.body(11.sp, 14.sp),
+            color = colors.onSurfaceMuted,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.padding(start = 12.dp)
+        )
+    }
+}
+
+/** The same result, also after the list re-emitted it with new badges. */
+private fun Stream.isSameStreamAs(other: Stream): Boolean =
+    addonName == other.addonName && url == other.url && infoHash == other.infoHash &&
+        fileIdx == other.fileIdx && name == other.name && description == other.description
+
 @Composable
 private fun StreamGroupHeader(addon: String, count: Int, checking: Boolean, plugin: String?) {
     val colors = FranklinTheme.colors
