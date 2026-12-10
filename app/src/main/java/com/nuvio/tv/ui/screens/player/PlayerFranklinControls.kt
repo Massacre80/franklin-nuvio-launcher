@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -342,8 +343,9 @@ private fun Modifier.layoutWiden(by: Dp): Modifier = this.then(
 )
 
 /**
- * A 40dp menu row (radius 12, 14dp side padding, 10dp gaps): 15dp icon, 12.5sp label, an
- * optional trailing value. Focused: solid primary, on-primary text, `#5B5E68` value.
+ * A 40dp menu row (concentric R12 inside R20 + P8 panel, 12dp side padding, 10dp gaps):
+ * 16dp icon centered in a fixed 20dp optical slot, Inter Medium (SemiBold focused) label,
+ * and an optional trailing value, check, or chevron.
  */
 @Composable
 internal fun PlayerMenuRow(
@@ -359,22 +361,27 @@ internal fun PlayerMenuRow(
     focusRequester: FocusRequester? = null,
 ) {
     val colors = FranklinTheme.colors
+    val typography = FranklinTheme.typography
     val interaction = remember { MutableInteractionSource() }
     val focused by interaction.collectIsFocusedAsState()
     val shape = remember { RoundedCornerShape(12.dp) }
-    val iconTint = if (focused) colors.onPrimary else colors.onSurfaceVariant
+    val iconTint = when {
+        focused -> colors.onPrimary
+        !enabled -> colors.onSurfaceMuted
+        else -> colors.onSurfaceVariant
+    }
     val text = when {
         focused -> colors.onPrimary
         !enabled -> colors.onSurfaceMuted
         else -> colors.onSurface
     }
+    val valueTint = if (focused) colors.onPrimary.copy(alpha = 0.68f) else colors.onSurfaceVariant
     Surface(
         onClick = onClick,
         enabled = enabled,
         interactionSource = interaction,
         modifier = modifier
             .fillMaxWidth()
-            .height(40.dp)
             .then(if (focusRequester != null) Modifier.focusRequester(focusRequester) else Modifier),
         shape = ClickableSurfaceDefaults.shape(shape = shape),
         colors = ClickableSurfaceDefaults.colors(
@@ -392,14 +399,31 @@ internal fun PlayerMenuRow(
         glow = ClickableSurfaceDefaults.glow(glow = Glow.None, focusedGlow = Glow.None),
     ) {
         Row(
-            modifier = Modifier.fillMaxHeight().padding(horizontal = 14.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .defaultMinSize(minHeight = 40.dp)
+                .padding(horizontal = 12.dp, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            if (icon != null) Icon(imageVector = icon, contentDescription = null, tint = iconTint, modifier = Modifier.size(15.dp))
+            if (icon != null) {
+                Box(
+                    modifier = Modifier.size(20.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        imageVector = icon,
+                        contentDescription = null,
+                        tint = iconTint,
+                        modifier = Modifier.size(16.dp),
+                    )
+                }
+            }
             Text(
                 text = label,
-                style = PlayerType.body(12.5.sp, if (focused) FontWeight.SemiBold else FontWeight.Medium, 18.sp, (-0.01).em),
+                style = typography.sidebarLabel.copy(
+                    fontWeight = if (focused) FontWeight.SemiBold else FontWeight.Medium,
+                ),
                 color = text,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
@@ -408,13 +432,21 @@ internal fun PlayerMenuRow(
             if (value != null) {
                 Text(
                     text = value,
-                    style = if (valueMono) PlayerType.mono(11.sp, lineHeight = 15.sp) else PlayerType.body(11.sp, lineHeight = 15.sp),
-                    color = if (focused) PlayerMenuFocusedValue else colors.onSurfaceVariant,
+                    style = if (valueMono) typography.monoValue else typography.caption,
+                    color = valueTint,
                     maxLines = 1
                 )
             }
-            if (checked) Icon(imageVector = PlayerIcons.Check, contentDescription = null, tint = text, modifier = Modifier.size(14.dp))
-            if (trailingChevron) Icon(imageVector = PlayerIcons.ChevronRight, contentDescription = null, tint = iconTint, modifier = Modifier.size(12.dp))
+            if (checked) {
+                Box(modifier = Modifier.size(16.dp), contentAlignment = Alignment.Center) {
+                    Icon(imageVector = PlayerIcons.Check, contentDescription = null, tint = text, modifier = Modifier.size(14.dp))
+                }
+            }
+            if (trailingChevron) {
+                Box(modifier = Modifier.size(16.dp), contentAlignment = Alignment.Center) {
+                    Icon(imageVector = PlayerIcons.ChevronRight, contentDescription = null, tint = iconTint, modifier = Modifier.size(14.dp))
+                }
+            }
         }
     }
 }

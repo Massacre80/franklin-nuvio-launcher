@@ -1,6 +1,12 @@
 package com.nuvio.tv.ui.screens.detail
 
-import androidx.compose.material.icons.filled.StarOutline
+import androidx.compose.material.icons.rounded.GetApp
+import androidx.compose.material.icons.rounded.NotificationsActive
+import androidx.compose.material.icons.rounded.NotificationsNone
+import androidx.compose.material.icons.rounded.Shuffle
+import androidx.compose.material.icons.rounded.StarOutline
+import androidx.compose.material.icons.rounded.Stop
+import com.jio.franklin.ui.icons.FranklinIcons
 import androidx.compose.ui.platform.LocalDensity
 import com.nuvio.tv.core.util.formatRuntimeMinutes
 import com.nuvio.tv.ui.theme.NuvioMotion
@@ -559,7 +565,7 @@ private fun HeroMoreMenu(
             watched?.let {
                 com.nuvio.tv.ui.screens.player.PlayerMenuRow(
                     label = stringResource(if (it) R.string.hero_mark_unwatched else R.string.hero_mark_watched),
-                    icon = if (it) Icons.Default.Visibility else Icons.Default.VisibilityOff,
+                    icon = if (it) FranklinIcons.Eye else FranklinIcons.EyeOff,
                     enabled = !watchedPending,
                     onClick = { pick(onToggleWatched) },
                     focusRequester = f()
@@ -568,7 +574,7 @@ private fun HeroMoreMenu(
             rating?.let {
                 com.nuvio.tv.ui.screens.player.PlayerMenuRow(
                     label = stringResource(R.string.rating_your_rating),
-                    icon = Icons.Default.StarOutline,
+                    icon = Icons.Rounded.StarOutline,
                     value = it.rating?.let { r -> formatRating(r) } ?: stringResource(R.string.rating_rate),
                     valueMono = it.rating != null,
                     onClick = { pick(onRate) },
@@ -578,7 +584,7 @@ private fun HeroMoreMenu(
             bellOn?.let {
                 com.nuvio.tv.ui.screens.player.PlayerMenuRow(
                     label = stringResource(if (it) R.string.detail_ui_bell_off else R.string.detail_ui_bell_on),
-                    icon = if (it) Icons.Default.NotificationsActive else Icons.Default.NotificationsNone,
+                    icon = if (it) Icons.Rounded.NotificationsActive else Icons.Rounded.NotificationsNone,
                     onClick = { pick(onBell) },
                     focusRequester = f()
                 )
@@ -586,7 +592,7 @@ private fun HeroMoreMenu(
             onDownload?.let {
                 com.nuvio.tv.ui.screens.player.PlayerMenuRow(
                     label = stringResource(R.string.detail_ui_download),
-                    icon = Icons.Default.GetApp,
+                    icon = Icons.Rounded.GetApp,
                     onClick = { pick(it) },
                     focusRequester = f()
                 )
@@ -594,7 +600,7 @@ private fun HeroMoreMenu(
             shuffle?.let {
                 com.nuvio.tv.ui.screens.player.PlayerMenuRow(
                     label = stringResource(if (it) R.string.shuffle_stop else R.string.random_episode_title),
-                    icon = if (it) Icons.Default.Stop else Icons.Default.Shuffle,
+                    icon = if (it) Icons.Rounded.Stop else Icons.Rounded.Shuffle,
                     onClick = { pick(onShuffle) },
                     focusRequester = f()
                 )
