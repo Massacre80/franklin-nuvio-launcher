@@ -1164,7 +1164,8 @@ internal fun SectionHeader(
     /** In a list that already spaces its items: 0, so the heading sits one card gap above its cards. */
     bottom: Dp = 6.dp,
     /** Beside buttons that set the row's own spacing: 0. */
-    top: Dp = SportsSpace.SectionTop
+    top: Dp = SportsSpace.SectionTop,
+    unit: String = "GAME"
 ) {
     Row(modifier.fillMaxWidth().padding(top = top, bottom = bottom), verticalAlignment = Alignment.CenterVertically) {
         // Paper "Sports · 02": a 6dp live dot, the heading in sentence case, the count in mono.
@@ -1179,7 +1180,7 @@ internal fun SectionHeader(
         Spacer(Modifier.weight(1f))
         count?.let {
             androidx.tv.material3.Text(
-                (if (it == 1) "1 GAME" else "$it GAMES"), style = FranklinTheme.typography.monoTag,
+                (if (it == 1) "1 $unit" else "$it ${unit}S"), style = FranklinTheme.typography.monoTag,
                 color = FranklinTheme.colors.onSurfaceMuted, maxLines = 1
             )
         }

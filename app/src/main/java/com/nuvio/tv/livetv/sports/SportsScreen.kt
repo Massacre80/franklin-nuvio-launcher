@@ -2406,7 +2406,7 @@ private fun GamePage(
     }
     val details: @Composable (Boolean) -> Unit = { detailsFocused ->
         Column(Modifier.fillMaxWidth()) {
-            if (sides.size == 2 && showScore && sides.any { it.periods.isNotEmpty() } && (sport != Sport.RUGBY || periodsAddUp(sides))) {
+            if (sides.size == 2 && showScore && sport != Sport.CRICKET && sides.any { it.periods.isNotEmpty() } && (sport != Sport.RUGBY || periodsAddUp(sides))) {
                 Column(Modifier.fillMaxWidth().sportsFrame(false, accent = NuvioTheme.colors.Secondary).padding(horizontal = 12.dp, vertical = 9.dp)) {
                     LiveText(sentenceCase(periodHeading(sport)), color = SportsLook.Dim, size = 9.sp, weight = FontWeight.Black)
                     Spacer(Modifier.height(4.dp))

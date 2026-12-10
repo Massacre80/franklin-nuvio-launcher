@@ -272,7 +272,7 @@ internal fun LeagueNetworksPage(
             val bySport = matchedTiles.groupBy { it.network.sport }
             bySport.forEach { (sport, groupTiles) ->
                 item(key = "h|$sport", contentType = "section_header") {
-                    SectionHeader(sport, count = groupTiles.size, bottom = 2.dp)
+                    SectionHeader(sport, count = groupTiles.size, bottom = 2.dp, unit = "NETWORK")
                 }
                 groupTiles.chunked(columns).forEach { row ->
                     item(key = "r|" + row.first().network.id, contentType = "network_row") {
