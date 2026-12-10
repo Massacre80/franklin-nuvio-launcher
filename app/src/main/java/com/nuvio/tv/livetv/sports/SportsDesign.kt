@@ -70,7 +70,6 @@ import androidx.compose.ui.window.DialogProperties
 import androidx.tv.material3.Icon
 import coil3.compose.AsyncImage
 import com.nuvio.tv.livetv.ui.ChannelLogo
-import com.nuvio.tv.livetv.ui.LiveText
 import com.nuvio.tv.livetv.ui.formatClock
 import com.nuvio.tv.livetv.sports.probe.SportsProbeResult
 import com.nuvio.tv.livetv.sports.probe.SportsProbeStatusLine
@@ -253,24 +252,30 @@ internal fun TeamLogo(team: TeamInfo?, size: Dp) {
 /** A small rounded label: LIVE, PLAYING, FINAL, a start time… */
 @Composable
 internal fun SportsBadge(text: String, background: Color, color: Color, modifier: Modifier = Modifier) {
-    LiveText(
-        text,
-        modifier = modifier.clip(RoundedCornerShape(5.dp)).background(background).padding(horizontal = 6.dp, vertical = 1.5.dp),
-        color = color, size = 9.sp, weight = FontWeight.Black
+    // The design-system badge (Paper: "Live" with its dot, "Final", "Showing it"), in sentence case.
+    val plain = text.removePrefix("●").removePrefix("▶").trim()
+    val live = plain.equals("LIVE", true) || plain.equals("REC", true) || background == SportsLook.Live || color == SportsLook.Live
+    com.jio.franklin.ui.components.FranklinBadge(
+        sentenceCase(plain),
+        modifier = modifier,
+        tone = if (live) com.jio.franklin.ui.components.FranklinBadgeTone.Live else com.jio.franklin.ui.components.FranklinBadgeTone.Neutral
     )
 }
+
+/** "LIVE NOW" -> "Live now" (Paper writes headings and badges in sentence case); short codes like "HT" stay. */
+internal fun sentenceCase(s: String): String =
+    if (s.length <= 3 || s.any { it.isLowerCase() }) s else s.lowercase().replaceFirstChar { it.titlecase() }
 
 /**
  * PLAYING: an outline in the theme's colour, so it never reads as the solid red LIVE pill.
  * Same height as the other badges (the border takes the place of some padding).
  */
 @Composable
-internal fun PlayingBadge(color: Color = NuvioTheme.colors.Secondary, text: String = "▶ PLAYING", modifier: Modifier = Modifier) {
-    val shape = RoundedCornerShape(5.dp)
-    LiveText(
-        text,
-        modifier = modifier.clip(shape).border(1.dp, color, shape).padding(horizontal = 5.dp, vertical = 0.5.dp),
-        color = color, size = 9.sp, weight = FontWeight.Black
+internal fun PlayingBadge(@Suppress("UNUSED_PARAMETER") color: Color = NuvioTheme.colors.Secondary, text: String = "▶ PLAYING", modifier: Modifier = Modifier) {
+    com.jio.franklin.ui.components.FranklinBadge(
+        sentenceCase(text.removePrefix("▶").trim()),
+        modifier = modifier,
+        tone = com.jio.franklin.ui.components.FranklinBadgeTone.Accent
     )
 }
 
@@ -295,6 +300,62 @@ internal fun playingEventId(
         ))?.id
 }
 
+/** A team crest with an optional compact amber star badge pinned to the bottom-right corner (Paper FHN-0). */
+@Composable
+internal fun TeamCrestWithStar(
+    team: TeamInfo?,
+    size: Dp,
+    followed: Boolean,
+    cutoutColor: Color = FranklinTheme.colors.surfaceContainerLow,
+    modifier: Modifier = Modifier
+) {
+    val colors = FranklinTheme.colors
+    Box(modifier.size(size), contentAlignment = Alignment.Center) {
+        TeamLogo(team, size)
+        if (followed) {
+            val badgeSize = (size.value * 0.42f).coerceIn(12f, 18f).dp
+            Box(
+                Modifier
+                    .align(Alignment.BottomEnd)
+                    .size(badgeSize)
+                    .clip(CircleShape)
+                    .background(colors.warningSurface)
+                    .border(1.5.dp, cutoutColor, CircleShape),
+                contentAlignment = Alignment.Center
+            ) {
+                androidx.tv.material3.Text(
+                    "★",
+                    color = colors.warning,
+                    fontSize = (badgeSize.value * 0.62f).sp,
+                    lineHeight = (badgeSize.value * 0.68f).sp,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1
+                )
+            }
+        }
+    }
+}
+
+/** Picks the winning side using ESPN's explicit `side.winner` first, then numeric comparison. */
+internal fun winningSideOf(sides: List<Side>): Side? {
+    if (sides.size != 2) return null
+    sides.firstOrNull { it.winner }?.let { return it }
+    val a = sides[0].score?.substringBefore("/")?.trim()?.toDoubleOrNull()
+    val b = sides[1].score?.substringBefore("/")?.trim()?.toDoubleOrNull()
+    return when {
+        a != null && b != null && a > b -> sides[0]
+        a != null && b != null && b > a -> sides[1]
+        else -> null
+    }
+}
+
+/** Splits a finished result status like "Nepal won by 64 runs" into (highlightPrefix, rest). */
+internal fun splitWinnerPhrase(text: String?): Pair<String?, String?> {
+    val s = text?.trim()?.takeIf { it.isNotBlank() } ?: return null to null
+    val m = Regex("""^(.+?\bwon)\b(.*)$""", RegexOption.IGNORE_CASE).matchEntire(s)
+    return if (m != null) m.groupValues[1].trim() to m.groupValues[2] else null to s
+}
+
 /** A score that flashes briefly when the same game or team's score changes. */
 @Composable
 internal fun ScoreLabel(eventId: String, score: String, dim: Boolean, size: TextUnit, teamId: String? = null) {
@@ -310,9 +371,9 @@ internal fun ScoreLabel(eventId: String, score: String, dim: Boolean, size: Text
     }
     val shape = RoundedCornerShape(6.dp)
     val ink = LocalSportsInk.current
-    androidx.compose.material3.Text(
+    androidx.tv.material3.Text(
         text = score,
-        style = SportsLook.ScoreStyle,
+        style = FranklinTheme.typography.monoValue.merge(SportsLook.ScoreStyle),
         fontSize = size,
         color = if (dim && !flash) ink.copy(alpha = 0.5f) else ink,
         maxLines = 1,
@@ -489,8 +550,11 @@ internal fun GameCard(
     hideScores: Boolean,
     playing: Boolean,
     modifier: Modifier = Modifier,
-    /** Its place in a group of cards (outer corners round, inner 6dp). */
+    /** Its place in a group of cards (outer corners 20dp, inner 6dp). */
     shape: androidx.compose.ui.graphics.Shape = SportsLook.Shape,
+    channelCount: Int = 0,
+    dateTag: String? = null,
+    resultBadge: Char? = null,
     onClick: () -> Unit,
     onLongClick: () -> Unit
 ) {
@@ -499,50 +563,264 @@ internal fun GameCard(
     androidx.compose.runtime.DisposableEffect(focusOwner) {
         onDispose { GameFocus.changed(focusOwner, ev, false) }
     }
+    val colors = FranklinTheme.colors
+    val type = FranklinTheme.typography
     val league = SportsCatalog.league(ev.leagueId)
     val sport = league?.sport ?: Sport.OTHER
     val sides = ev.ordered(sport)
-    val premium = sides.size != 2 && eventLook(ev, league).premium
-    androidx.compose.runtime.CompositionLocalProvider(LocalSportsInk provides sportsInk(focused)) {
-    Box(
-        modifier
-            .fillMaxWidth()
-            .height(86.dp)
-            // Highlighted: white (text turns dark). Playing or a big event: a lighter grey.
-            .sportsFrame(focused, playing || premium, whiteFocus = true, shape = shape)
-            .onFocusChanged { focused = it.isFocused; GameFocus.changed(focusOwner, ev, it.isFocused) }
-            .combinedClickable(
-                interactionSource = remember { MutableInteractionSource() },
-                indication = null,
-                onClick = onClick,
-                onLongClick = onLongClick
-            )
-    ) {
-        Row(Modifier.fillMaxSize()) {
-            Box(Modifier.padding(start = 10.dp).width(30.dp).fillMaxHeight(), contentAlignment = Alignment.Center) { EventMark(ev, league, 24.dp) }
-            Column(Modifier.weight(1f).fillMaxHeight()) {
-                if (sides.size == 2) {
-                    val showScore = ev.hasScore && !hideScores
-                    val lead = if (showScore) sides.maxByOrNull { it.score?.toDoubleOrNull() ?: 0.0 } else null
-                    val tied = showScore && sides[0].score == sides[1].score
-                    sides.forEach { side ->
-                        TeamBand(
-                            eventId = ev.id,
-                            side = side,
-                            showScore = showScore,
-                            dim = showScore && !tied && side != lead,
-                            followed = follows.followsTeam(ev.leagueId, side.team.id),
-                            offenseSport = sport.takeIf { ev.state == GameState.LIVE && !hideScores },
-                            modifier = Modifier.weight(1f)
+    val ink = sportsInk(focused)
+    val dim = if (focused) ink.copy(alpha = 0.72f) else colors.onSurfaceVariant
+    val muted = if (focused) ink.copy(alpha = 0.52f) else colors.onSurfaceMuted
+    val isLive = ev.state == GameState.LIVE
+    val isPost = ev.state == GameState.POST
+    val isOff = ev.state == GameState.OFF
+    val showScore = ev.hasScore && !hideScores && !isOff
+    val winner = if (showScore && isPost) winningSideOf(sides) else null
+
+    androidx.compose.runtime.CompositionLocalProvider(LocalSportsInk provides ink) {
+        Column(
+            modifier
+                .fillMaxWidth()
+                .sportsFrame(focused, playing, whiteFocus = true, shape = shape)
+                .onFocusChanged { focused = it.isFocused; GameFocus.changed(focusOwner, ev, it.isFocused) }
+                .combinedClickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null,
+                    onClick = onClick,
+                    onLongClick = onLongClick
+                )
+                .padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                // Top meta row (16dp): state badge + league on left, format/date/channels on right.
+                Row(
+                    Modifier.fillMaxWidth().height(16.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Row(
+                        Modifier.weight(1f),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        when {
+                            playing -> Box(
+                                Modifier.height(16.dp).clip(RoundedCornerShape(8.dp))
+                                    .background(if (focused) Color(0xFF191A1E).copy(alpha = 0.14f) else colors.surfaceContainerHigh)
+                                    .padding(horizontal = 8.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                androidx.tv.material3.Text(
+                                    "Playing",
+                                    style = type.caption.copy(fontSize = 10.sp, lineHeight = 12.sp, fontWeight = FontWeight.SemiBold),
+                                    color = ink, maxLines = 1
+                                )
+                            }
+                            isLive -> Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                                Box(Modifier.size(6.dp).clip(CircleShape).background(colors.error))
+                                androidx.tv.material3.Text(
+                                    "Live",
+                                    style = type.caption.copy(fontSize = 10.sp, lineHeight = 12.sp, fontWeight = FontWeight.SemiBold),
+                                    color = ink, maxLines = 1
+                                )
+                                cornerStatus(ev, use24h, hideScores).takeIf { it.isNotBlank() && !it.equals("Live", true) }?.let { clk ->
+                                    androidx.tv.material3.Text("·", color = muted, fontSize = 10.sp, maxLines = 1)
+                                    androidx.tv.material3.Text(
+                                        clk.uppercase(),
+                                        style = type.monoTag.copy(fontSize = 10.sp, lineHeight = 12.sp, fontWeight = FontWeight.SemiBold),
+                                        color = dim, maxLines = 1
+                                    )
+                                }
+                            }
+                            isOff -> Box(
+                                Modifier.height(16.dp).clip(RoundedCornerShape(8.dp))
+                                    .background(if (focused) colors.warning.copy(alpha = 0.22f) else colors.warningSurface)
+                                    .padding(horizontal = 8.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                androidx.tv.material3.Text(
+                                    sentenceCase(ev.status ?: "Postponed"),
+                                    style = type.caption.copy(fontSize = 10.sp, lineHeight = 12.sp, fontWeight = FontWeight.SemiBold),
+                                    color = if (focused) Color(0xFF78350F) else colors.warning, maxLines = 1
+                                )
+                            }
+                            else -> Box(
+                                Modifier.height(16.dp).clip(RoundedCornerShape(8.dp))
+                                    .background(if (focused) Color(0xFF191A1E).copy(alpha = 0.14f) else colors.surfaceContainerHigh)
+                                    .padding(horizontal = 8.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                androidx.tv.material3.Text(
+                                    "Final",
+                                    style = type.caption.copy(fontSize = 10.sp, lineHeight = 12.sp, fontWeight = FontWeight.SemiBold),
+                                    color = ink, maxLines = 1
+                                )
+                            }
+                        }
+                        androidx.tv.material3.Text(
+                            league?.name ?: "",
+                            style = type.caption.copy(fontSize = 11.sp, lineHeight = 14.sp, fontWeight = FontWeight.Medium),
+                            color = dim, maxLines = 1, overflow = TextOverflow.Ellipsis
                         )
                     }
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        if (isLive && channelCount > 0) {
+                            Row(
+                                Modifier
+                                    .height(16.dp)
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .background(if (focused) Color(0x2216A34A) else Color.Transparent)
+                                    .padding(horizontal = if (focused) 8.dp else 4.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Box(Modifier.size(6.dp).clip(CircleShape).background(if (focused) Color(0xFF15803D) else colors.success))
+                                androidx.tv.material3.Text(
+                                    if (channelCount == 1) "1 channel" else "$channelCount channels",
+                                    style = type.caption.copy(fontSize = 10.sp, lineHeight = 12.sp, fontWeight = FontWeight.SemiBold),
+                                    color = if (focused) Color(0xFF14532D) else dim, maxLines = 1
+                                )
+                            }
+                        } else if (dateTag != null) {
+                            androidx.tv.material3.Text(
+                                dateTag.uppercase(),
+                                style = type.monoTag.copy(fontSize = 10.sp, lineHeight = 12.sp),
+                                color = muted, maxLines = 1
+                            )
+                        } else if (isPost && !ev.note.isNullOrBlank()) {
+                            androidx.tv.material3.Text(
+                                ev.note,
+                                style = type.caption.copy(fontSize = 10.sp, lineHeight = 12.sp, fontWeight = FontWeight.Medium),
+                                color = dim, maxLines = 1
+                            )
+                        }
+                        if (resultBadge != null) {
+                            val (bg, fg) = when (resultBadge) {
+                                'W' -> Color(0x2222C55E) to (if (focused) Color(0xFF15803D) else colors.success)
+                                'L' -> Color(0x22E04848) to (if (focused) Color(0xFFB91C1C) else colors.error)
+                                else -> colors.surfaceContainerHigh to dim
+                            }
+                            Box(
+                                Modifier.size(16.dp).clip(RoundedCornerShape(4.dp)).background(bg),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                androidx.tv.material3.Text(
+                                    resultBadge.toString(),
+                                    style = type.monoTag.copy(fontSize = 9.sp, lineHeight = 10.sp, fontWeight = FontWeight.Bold),
+                                    color = fg, maxLines = 1
+                                )
+                            }
+                        }
+                    }
+                }
+
+                // Team rows (6dp gap between teams; cricket overs parsed beside score; side.winner bright).
+                if (sides.size == 2) {
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        sides.forEach { side ->
+                            val isLoser = isPost && showScore && winner != null && side != winner
+                            val rowInk = if (isLoser) dim else ink
+                            val followed = follows.followsTeam(ev.leagueId, side.team.id)
+                            val (scoreMain, oversSub) = if (showScore && sport == Sport.CRICKET) {
+                                parseCricketScore(side.score)
+                            } else (side.score.orEmpty() to null)
+                            Row(
+                                Modifier.fillMaxWidth().height(20.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                TeamLogo(side.team, 20.dp)
+                                Row(
+                                    Modifier.weight(1f),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    androidx.tv.material3.Text(
+                                        side.rankedName(),
+                                        style = type.body.copy(
+                                            fontSize = 14.sp, lineHeight = 18.sp,
+                                            fontWeight = if (isLoser) FontWeight.Medium else FontWeight.SemiBold
+                                        ),
+                                        color = rowInk, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f, fill = false)
+                                    )
+                                    if (followed) {
+                                        androidx.tv.material3.Text(
+                                            "★", color = if (focused) Color(0xFFB45309) else colors.warning,
+                                            fontSize = 10.sp, maxLines = 1
+                                        )
+                                    }
+                                    if (side.onOffense && isLive && !hideScores && sport == Sport.CRICKET) {
+                                        Box(Modifier.size(5.dp).clip(CircleShape).background(colors.error))
+                                    }
+                                }
+                                if (showScore && scoreMain.isNotBlank()) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        if (oversSub != null) {
+                                            androidx.tv.material3.Text(
+                                                oversSub,
+                                                style = type.monoTag.copy(fontSize = 9.5.sp, lineHeight = 12.sp),
+                                                color = muted, maxLines = 1
+                                            )
+                                        }
+                                        androidx.tv.material3.Text(
+                                            scoreMain,
+                                            style = type.monoValue.copy(
+                                                fontSize = 14.sp, lineHeight = 18.sp,
+                                                fontWeight = if (isLoser) FontWeight.SemiBold else FontWeight.Bold
+                                            ),
+                                            color = rowInk, maxLines = 1
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
                 } else {
-                    EventBand(ev, league, sport, Modifier.fillMaxSize(), scroll = focused)
+                    val look = eventLook(ev, league)
+                    androidx.tv.material3.Text(
+                        look.headline,
+                        style = type.body.copy(fontSize = 14.sp, lineHeight = 18.sp, fontWeight = FontWeight.SemiBold),
+                        color = ink, maxLines = 1, overflow = TextOverflow.Ellipsis
+                    )
                 }
             }
-            StatusColumn(ev, playing, now, use24h, hideScores, Modifier.width(108.dp))
+
+            // Footer line: white winner highlight on Finished, live progress or subtitle on Live.
+            val footerStatus = when {
+                isPost && !hideScores -> ev.status?.takeIf { !it.equals("Final", true) && !it.equals("FT", true) }
+                isLive && !hideScores -> ev.situation ?: ev.status?.takeIf { it.length > 10 }
+                else -> null
+            }
+            val footerText = listOfNotNull(footerStatus, ev.subtitle).distinct().joinToString(" · ")
+            if (footerText.isNotBlank()) {
+                val (winPrefix, rest) = if (isPost && !hideScores) splitWinnerPhrase(footerText) else (null to footerText)
+                if (winPrefix != null) {
+                    androidx.tv.material3.Text(
+                        androidx.compose.ui.text.buildAnnotatedString {
+                            pushStyle(androidx.compose.ui.text.SpanStyle(color = ink, fontWeight = FontWeight.Medium))
+                            append(winPrefix)
+                            pop()
+                            append(rest.orEmpty())
+                        },
+                        style = type.caption.copy(fontSize = 11.sp, lineHeight = 14.sp),
+                        color = dim, maxLines = 1, overflow = TextOverflow.Ellipsis
+                    )
+                } else {
+                    androidx.tv.material3.Text(
+                        footerText,
+                        style = type.caption.copy(fontSize = 11.sp, lineHeight = 14.sp),
+                        color = dim, maxLines = 1, overflow = TextOverflow.Ellipsis
+                    )
+                }
+            } else if (isLive) {
+                GameProgress(progressOf(ev, now))
+            }
         }
-    }
     }
 }
 
@@ -613,7 +891,10 @@ internal fun EventBand(ev: SportsEvent, league: League?, sport: Sport, modifier:
                 Spacer(Modifier.height(2.dp))
             }
             // A long name scrolls (on the highlighted card, and on the game page) so all of it can be read.
-            LiveText(look.headline, color = if (onWhite) ink else look.text, size = if (big) 28.sp else 19.sp, weight = FontWeight.Black, maxLines = 1, marquee = scroll)
+            // Paper type scale: headline (18) on the game page, two lines instead of a scrolling line;
+            // body SemiBold on cards (scrolls when highlighted).
+            if (big) LiveText(look.headline, color = if (onWhite) ink else look.text, size = 18.sp, weight = FontWeight.SemiBold, maxLines = 2, lineHeight = 24.sp)
+            else LiveText(look.headline, color = if (onWhite) ink else look.text, size = 15.sp, weight = FontWeight.SemiBold, maxLines = 1, marquee = scroll)
             (ev.note ?: ev.word?.let { "Mentions $it" } ?: ev.subtitle)?.let {
                 OneLine(it, ink.copy(alpha = 0.72f), if (big) 13.sp else 10.sp)
             }
@@ -632,7 +913,11 @@ internal fun PlaceholderCard(modifier: Modifier = Modifier, height: Dp = 86.dp) 
 
 // ------------------------------------------------------------------ coming up
 
-/** A game still to come: start time, league, both teams with logos and records, the channel. */
+/**
+ * A game still to come (Paper "Sports · Coming Up Card" & "All Events" & "Team Detail"):
+ * R20 outer cap / R6 inner seam, P12, mono time + league, bell & channel count pill,
+ * inline 20dp team crests + sans team names, and tour/matchday/venue footer line.
+ */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 internal fun UpcomingRow(
@@ -643,8 +928,11 @@ internal fun UpcomingRow(
     use24h: Boolean,
     playing: Boolean,
     modifier: Modifier = Modifier,
-    /** Its place in a group of rows (outer corners round, inner 6dp). */
+    /** Its place in a group of rows (outer corners 20dp, inner 6dp). */
     shape: androidx.compose.ui.graphics.Shape = SportsLook.Shape,
+    channelCount: Int = if (channel != null) 1 else 0,
+    showDate: Boolean = false,
+    showFollowStar: Boolean = true,
     onClick: () -> Unit,
     onLongClick: () -> Unit
 ) {
@@ -653,67 +941,200 @@ internal fun UpcomingRow(
     androidx.compose.runtime.DisposableEffect(focusOwner) {
         onDispose { GameFocus.changed(focusOwner, ev, false) }
     }
+    val colors = FranklinTheme.colors
+    val type = FranklinTheme.typography
     val league = SportsCatalog.league(ev.leagueId)
     val sport = league?.sport ?: Sport.OTHER
     val sides = ev.ordered(sport)
     val ink = sportsInk(focused)
-    val dim = if (focused) ink.copy(alpha = 0.62f) else SportsLook.Dim
-    androidx.compose.runtime.CompositionLocalProvider(LocalSportsInk provides ink) {
-    Row(
-        modifier
-            .fillMaxWidth()
-            .height(50.dp)
-            .sportsFrame(focused, playing, clipContent = false, whiteFocus = true, shape = shape)
-            .onFocusChanged { focused = it.isFocused; GameFocus.changed(focusOwner, ev, it.isFocused) }
-            .combinedClickable(
-                interactionSource = remember { MutableInteractionSource() },
-                indication = null,
-                onClick = onClick,
-                onLongClick = onLongClick
-            )
-            .padding(start = 12.dp, end = 8.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        val time = startLabel(ev, use24h)
-        val ampm = time.takeLast(2).takeIf { it == "AM" || it == "PM" }
-        Row(Modifier.width(62.dp), verticalAlignment = Alignment.Bottom) {
-            LiveText(if (ampm != null) time.dropLast(2).trim() else time, color = ink, size = 13.sp, weight = FontWeight.SemiBold)
-            ampm?.let { LiveText(" $it", color = dim, size = 8.sp, weight = FontWeight.Bold) }
-        }
-        EventMark(ev, league, 20.dp)
-        Box(Modifier.padding(horizontal = 10.dp).width(1.dp).height(26.dp).background(ink.copy(alpha = 0.12f)))
-        if (sides.size == 2) {
-            UpcomingTeam(sides[0], follows.followsTeam(ev.leagueId, sides[0].team.id), Modifier.weight(1f))
-            LiveText(if (sport.homeFirst) "v" else "@", color = dim, size = 11.sp, modifier = Modifier.padding(horizontal = 6.dp))
-            UpcomingTeam(sides[1], follows.followsTeam(ev.leagueId, sides[1].team.id), Modifier.weight(1f))
-        } else {
-            LiveText(sport.icon, size = 15.sp)
-            Spacer(Modifier.width(8.dp))
-            LiveText(ev.title, color = ink, size = 12.sp, weight = FontWeight.SemiBold, modifier = Modifier.weight(1f), marquee = focused)
-        }
-        if (reminded) {
-            LiveText("🔔", size = 12.sp, modifier = Modifier.padding(horizontal = 6.dp))
-        }
-        channel?.let {
-            LiveText(
-                it,
-                modifier = Modifier.widthIn(max = 140.dp).padding(start = 8.dp),
-                color = dim, size = 11.sp
-            )
-        }
-    }
-    }
-}
+    val dim = if (focused) ink.copy(alpha = 0.85f) else colors.onSurfaceVariant
+    val muted = if (focused) ink.copy(alpha = 0.45f) else colors.onSurfaceMuted
+    val isOff = ev.state == GameState.OFF
 
-@Composable
-private fun UpcomingTeam(side: Side, followed: Boolean, modifier: Modifier) {
-    Row(modifier, verticalAlignment = Alignment.CenterVertically) {
-        TeamLogo(side.team, 26.dp)
-        Spacer(Modifier.width(7.dp))
-        Column {
-            val ink = LocalSportsInk.current
-            LiveText(side.rankedName() + if (followed) " ★" else "", color = ink, size = 12.sp, weight = FontWeight.SemiBold)
-            side.record?.let { LiveText(it, color = ink.copy(alpha = 0.6f), size = 9.sp) }
+    val timeLabel = remember(ev.startMs, ev.hasTime, use24h, showDate) {
+        val t = startLabel(ev, use24h).uppercase()
+        if (showDate) {
+            val d = java.text.SimpleDateFormat("EEE d MMM", java.util.Locale.getDefault())
+                .format(java.util.Date(ev.startMs)).uppercase()
+            if (ev.hasTime) "$d · $t" else d
+        } else t
+    }
+
+    androidx.compose.runtime.CompositionLocalProvider(LocalSportsInk provides ink) {
+        Column(
+            modifier
+                .fillMaxWidth()
+                .sportsFrame(focused, playing, whiteFocus = true, shape = shape)
+                .onFocusChanged { focused = it.isFocused; GameFocus.changed(focusOwner, ev, it.isFocused) }
+                .combinedClickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null,
+                    onClick = onClick,
+                    onLongClick = onLongClick
+                )
+                .padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                // Top meta line (16dp): uppercase mono time · league on left; bell + channel pill on right.
+                Row(
+                    Modifier.fillMaxWidth().height(16.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Row(
+                        Modifier.weight(1f),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        if (isOff) {
+                            Box(
+                                Modifier.height(16.dp).clip(RoundedCornerShape(8.dp))
+                                    .background(if (focused) colors.warning.copy(alpha = 0.22f) else colors.warningSurface)
+                                    .padding(horizontal = 8.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                androidx.tv.material3.Text(
+                                    sentenceCase(ev.status ?: "Postponed"),
+                                    style = type.caption.copy(fontSize = 10.sp, lineHeight = 12.sp, fontWeight = FontWeight.SemiBold),
+                                    color = if (focused) Color(0xFF78350F) else colors.warning, maxLines = 1
+                                )
+                            }
+                        } else {
+                            androidx.tv.material3.Text(
+                                timeLabel,
+                                style = type.monoTag.copy(fontSize = 11.sp, lineHeight = 14.sp, fontWeight = FontWeight.SemiBold),
+                                color = ink, maxLines = 1
+                            )
+                        }
+                        if (!league?.name.isNullOrBlank()) {
+                            androidx.tv.material3.Text("·", color = muted, fontSize = 10.sp, maxLines = 1)
+                            androidx.tv.material3.Text(
+                                league!!.name,
+                                style = type.caption.copy(
+                                    fontSize = 11.sp, lineHeight = 14.sp,
+                                    fontWeight = if (focused) FontWeight.SemiBold else FontWeight.Medium
+                                ),
+                                color = dim, maxLines = 1, overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        if (reminded) {
+                            Box(
+                                Modifier.size(width = 20.dp, height = 16.dp)
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .background(if (focused) Color(0x1F191A1E) else colors.surfaceContainerHigh),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    com.jio.franklin.ui.icons.FranklinIcons.Notifications,
+                                    contentDescription = "Reminder set",
+                                    tint = ink,
+                                    modifier = Modifier.size(10.dp)
+                                )
+                            }
+                        }
+                        if (channelCount > 0 && !isOff) {
+                            Row(
+                                Modifier
+                                    .height(16.dp)
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .background(if (focused) Color(0x2216A34A) else Color.Transparent)
+                                    .padding(horizontal = if (focused) 8.dp else 4.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Box(Modifier.size(6.dp).clip(CircleShape).background(if (focused) Color(0xFF15803D) else colors.success))
+                                androidx.tv.material3.Text(
+                                    if (channelCount == 1) (channel ?: "1 channel") else "$channelCount channels",
+                                    style = type.caption.copy(
+                                        fontSize = 10.sp, lineHeight = 12.sp,
+                                        fontWeight = if (focused) FontWeight.SemiBold else FontWeight.Medium
+                                    ),
+                                    color = if (focused) Color(0xFF14532D) else dim,
+                                    maxLines = 1, overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.widthIn(max = 120.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+
+                // Inline Teams row (20dp crests + sans 14sp SemiBold).
+                Row(
+                    Modifier.fillMaxWidth().height(20.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    if (sides.size == 2) {
+                        TeamLogo(sides[0].team, 20.dp)
+                        Row(
+                            Modifier.weight(1f, fill = false),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            androidx.tv.material3.Text(
+                                sides[0].rankedName(),
+                                style = type.body.copy(fontSize = 14.sp, lineHeight = 18.sp, fontWeight = FontWeight.SemiBold),
+                                color = ink, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f, fill = false)
+                            )
+                            if (showFollowStar && follows.followsTeam(ev.leagueId, sides[0].team.id)) {
+                                androidx.tv.material3.Text(
+                                    "★", color = if (focused) Color(0xFFB45309) else colors.warning,
+                                    fontSize = 10.sp, maxLines = 1
+                                )
+                            }
+                        }
+                        androidx.tv.material3.Text(
+                            if (sport.homeFirst) "v" else "@",
+                            style = type.caption.copy(fontSize = 11.sp, lineHeight = 14.sp, fontWeight = FontWeight.Medium),
+                            color = muted, maxLines = 1
+                        )
+                        TeamLogo(sides[1].team, 20.dp)
+                        Row(
+                            Modifier.weight(1f, fill = false),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            androidx.tv.material3.Text(
+                                sides[1].rankedName(),
+                                style = type.body.copy(fontSize = 14.sp, lineHeight = 18.sp, fontWeight = FontWeight.SemiBold),
+                                color = ink, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f, fill = false)
+                            )
+                            if (showFollowStar && follows.followsTeam(ev.leagueId, sides[1].team.id)) {
+                                androidx.tv.material3.Text(
+                                    "★", color = if (focused) Color(0xFFB45309) else colors.warning,
+                                    fontSize = 10.sp, maxLines = 1
+                                )
+                            }
+                        }
+                    } else {
+                        EventMark(ev, league, 20.dp)
+                        androidx.tv.material3.Text(
+                            ev.title,
+                            style = type.body.copy(fontSize = 14.sp, lineHeight = 18.sp, fontWeight = FontWeight.SemiBold),
+                            color = ink, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                }
+            }
+
+            // Subtitle / Tour / Matchday / Venue footer line (1 line ellipsis, never wraps/breaks).
+            val sub = listOfNotNull(ev.subtitle, ev.note?.takeIf { ev.subtitle?.contains(it, true) != true }).joinToString(" · ")
+            if (sub.isNotBlank()) {
+                androidx.tv.material3.Text(
+                    sub,
+                    style = type.caption.copy(
+                        fontSize = 11.sp, lineHeight = 14.sp,
+                        fontWeight = if (focused) FontWeight.Medium else FontWeight.Normal
+                    ),
+                    color = dim, maxLines = 1, overflow = TextOverflow.Ellipsis
+                )
+            }
         }
     }
 }
@@ -746,13 +1167,22 @@ internal fun SectionHeader(
     top: Dp = SportsSpace.SectionTop
 ) {
     Row(modifier.fillMaxWidth().padding(top = top, bottom = bottom), verticalAlignment = Alignment.CenterVertically) {
+        // Paper "Sports · 02": a 6dp live dot, the heading in sentence case, the count in mono.
         if (live) {
-            Box(Modifier.size(8.dp).clip(CircleShape).background(SportsLook.Live))
-            Spacer(Modifier.width(7.dp))
+            com.jio.franklin.ui.components.FranklinLiveDot()
+            Spacer(Modifier.width(6.dp))
         }
-        LiveText(title, color = FranklinTheme.colors.onSurface, size = 12.sp, weight = FontWeight.Medium)
+        androidx.tv.material3.Text(
+            sentenceCase(title), style = FranklinTheme.typography.body.copy(fontWeight = FontWeight.Medium),
+            color = FranklinTheme.colors.onSurface, maxLines = 1
+        )
         Spacer(Modifier.weight(1f))
-        count?.let { LiveText(if (it == 1) "1 game" else "$it games", color = SportsLook.Faint, size = 11.sp) }
+        count?.let {
+            androidx.tv.material3.Text(
+                (if (it == 1) "1 GAME" else "$it GAMES"), style = FranklinTheme.typography.monoTag,
+                color = FranklinTheme.colors.onSurfaceMuted, maxLines = 1
+            )
+        }
     }
 }
 
@@ -772,12 +1202,14 @@ internal fun SportsAction(
     dot: Color? = null,
     @Suppress("UNUSED_PARAMETER") tint: Color? = null,
     enabled: Boolean = true,
+    /** Its place in a connected button group (the game page's actions); Single on its own. */
+    position: com.jio.franklin.ui.theme.FranklinShapes.GroupPosition = com.jio.franklin.ui.theme.FranklinShapes.GroupPosition.Single,
     onClick: () -> Unit
 ) {
     if (dot == null) {
         com.jio.franklin.ui.components.FranklinConnectedButton(
             text = text,
-            position = com.jio.franklin.ui.theme.FranklinShapes.GroupPosition.Single,
+            position = position,
             selected = selected,
             enabled = enabled,
             size = com.jio.franklin.ui.components.FranklinButtonSize.Compact,
@@ -794,7 +1226,9 @@ internal fun SportsAction(
         modifier = modifier
             .height(com.jio.franklin.ui.components.FranklinButtonSize.Compact.height)
             .onFocusChanged { focused = it.isFocused },
-        shape = androidx.tv.material3.ClickableSurfaceDefaults.shape(CircleShape),
+        shape = androidx.tv.material3.ClickableSurfaceDefaults.shape(
+            com.jio.franklin.ui.theme.FranklinShapes.connectedButton(position, com.jio.franklin.ui.components.FranklinButtonSize.Compact.height)
+        ),
         colors = androidx.tv.material3.ClickableSurfaceDefaults.colors(
             containerColor = if (selected) colors.surfaceContainerHighest else colors.surfaceContainerHigh,
             contentColor = colors.onSurface,
