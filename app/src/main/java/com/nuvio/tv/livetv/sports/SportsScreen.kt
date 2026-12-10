@@ -1013,6 +1013,9 @@ private fun SportsHub(
                 CHIP_TABLES to stringResource(R.string.sports_tab_tables),
                 CHIP_NETWORKS to stringResource(R.string.sports_tab_networks)
             )
+            val totalLiveCount = remember(events, allSections.liveCount) {
+                maxOf(allSections.liveCount, events.count { it.state == GameState.LIVE })
+            }
             FranklinButtonGroup {
                 tabs.forEachIndexed { i, (c, label) ->
                     val on = effectiveChip == c || (c == CHIP_MINE && rowsSport != null)
@@ -1025,7 +1028,7 @@ private fun SportsHub(
                         text = label,
                         position = FranklinShapes.groupPosition(i, tabs.size),
                         selected = on,
-                        trailingText = if (c == CHIP_ALL && allSections.liveCount > 0) allSections.liveCount.toString() else null,
+                        trailingText = if (c == CHIP_ALL && totalLiveCount > 0) totalLiveCount.toString() else null,
                         size = FranklinButtonSize.Compact,
                         onClick = { pickChip(c) },
                         modifier = (if (c == CHIP_MINE) Modifier.focusRequester(firstChip) else Modifier).then(here)
@@ -2291,21 +2294,41 @@ private fun GamePage(
                         )
                     }
                 }
-                matching -> LiveText("Looking through your channels…", color = SportsLook.Dim, size = 12.sp)
-                !hasChannels -> LiveText("No playlist yet. Add one in Settings › Live TV › Playlists & Guides.", color = SportsLook.Dim, size = 12.sp)
+                matching -> SportsEmptyPanelCard(
+                    headerTitle = "Your channels",
+                    headerMeta = "CHECKING",
+                    title = "Finding matching channels…",
+                    body = "Scanning your live guide and sports streams for this match.",
+                    showHeader = false
+                )
+                !hasChannels -> SportsEmptyPanelCard(
+                    headerTitle = "Your channels",
+                    headerMeta = "0 MATCHED",
+                    title = "No playlist configured",
+                    body = "Add a playlist in Settings › Live TV › Playlists & Guides to watch live sports here.",
+                    showHeader = false
+                )
                 // Too far off to have been looked for yet: say when it will be.
-                ev.startMs - System.currentTimeMillis() > SportsMatcher.AHEAD_MS -> LiveText(
-                    "Your channels are checked for this game from " +
+                ev.startMs - System.currentTimeMillis() > SportsMatcher.AHEAD_MS -> SportsEmptyPanelCard(
+                    headerTitle = "Your channels",
+                    headerMeta = "0 MATCHED",
+                    title = "Not checked yet",
+                    body = "Guide check starts " +
                         java.text.SimpleDateFormat(if (use24h) "EEE HH:mm" else "EEE h:mm a", java.util.Locale.getDefault())
                             .format(java.util.Date(ev.startMs - SportsMatcher.AHEAD_MS)) +
-                        ". To search now, open Fix channel and choose Find Channels.",
-                    color = SportsLook.Dim, size = 12.sp, maxLines = 3
+                        ". Use Fix channel to search or assign one now.",
+                    showHeader = false
                 )
-                else -> LiveText(
-                    (if (ev.state == GameState.LIVE) "Not found in your channels yet. It's checked again every minute while this page is open. "
-                    else "Not in your channels' guides right now. Guides update during the day, so check back closer to the start. ") +
-                        "Know where it's on? Pick a channel and it's remembered.",
-                    color = SportsLook.Dim, size = 12.sp, maxLines = 3
+                else -> SportsEmptyPanelCard(
+                    headerTitle = "Your channels",
+                    headerMeta = "0 MATCHED",
+                    title = "Not found on your channels yet",
+                    body = if (ev.state == GameState.LIVE) {
+                        "Checked automatically every minute while this page is open. Use Fix channel to pick one manually."
+                    } else {
+                        "We check your guide automatically as kickoff gets closer. Use Fix channel to assign one manually."
+                    },
+                    showHeader = false
                 )
             }
         }
@@ -2445,8 +2468,10 @@ private fun GamePage(
     val defaultTab = if (isCricketWithCards) tabs.first().second.key else "overview"
     var tab by remember(ev.id) { mutableStateOf(defaultTab) }
     val tabKey = tab.takeIf { k -> (!isCricketWithCards && k == "overview") || tabs.any { it.second.key == k } } ?: defaultTab
-    // Show live video window ONLY for Live games (never hijack Upcoming/Finished with unrelated video).
-    val showVideo = videoOn && ev.state == GameState.LIVE && (windowInUse || displayRows.isNotEmpty())
+    // Show live video window ONLY for Live games that actually have matched channels (or are playing a channel for THIS game).
+    // Never hijack a game with an unrelated background Live TV stream!
+    val isPlayingThisGame = playingKey != null && displayRows.any { group -> group.any { it.channel.key == playingKey } }
+    val showVideo = videoOn && ev.state == GameState.LIVE && (isPlayingThisGame || displayRows.isNotEmpty())
     val detailsReq = remember(ev.id) { FocusRequester() }
     val detailsScroll = remember(ev.id) { androidx.compose.foundation.ScrollState(0) }
     val tabRow: @Composable () -> Unit = tabRow@{
@@ -2477,7 +2502,7 @@ private fun GamePage(
         val panel = tabs.firstOrNull { it.second.key == tabKey }?.second
         if (panel == null) ScrollingDetails(m, detailsScroll, detailsReq) { f -> details(f) }
         else if (isCricketWithCards) {
-            Box(m.verticalScroll(remember(ev.id, tabKey) { androidx.compose.foundation.ScrollState(0) })) {
+            Column(m.verticalScroll(remember(ev.id, tabKey) { androidx.compose.foundation.ScrollState(0) })) {
                 panel.content()
             }
         } else Row(m) { ExtrasBox(panel) }

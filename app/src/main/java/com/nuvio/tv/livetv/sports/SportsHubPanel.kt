@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
@@ -312,7 +313,10 @@ internal fun GameTablePanel(
     /** Hide Scores on: the game's channels instead of nothing (My Sports). */
     channelsWhenHidden: Boolean = false,
     now: Long = 0L,
-    use24h: Boolean = false
+    use24h: Boolean = false,
+    /** True on My Sports Hero companion (Paper aT9Q: 388x188dp Watch live + connected footer). */
+    companionMode: Boolean = false,
+    footerCounter: String? = null,
 ) {
     val league = SportsCatalog.league(ev.leagueId)
     val tables by viewModel.repo.standings.collectAsStateWithLifecycle()
@@ -327,35 +331,159 @@ internal fun GameTablePanel(
     }
     Column(modifier) {
         when {
-            settings.hideScores -> if (channelsWhenHidden) ChannelsList(ev, ms, viewModel, now, use24h)
+            companionMode && ev.state == GameState.LIVE && ms.isNotEmpty() ->
+                ChannelsList(ev, ms, viewModel, now, use24h, companionMode = true, footerCounter = footerCounter)
+            settings.hideScores -> if (channelsWhenHidden) {
+                ChannelsList(ev, ms, viewModel, now, use24h, companionMode = companionMode, footerCounter = footerCounter)
+            }
             canHave && table != null -> MiniTable(table, ev.sides.map { it.team.id }.toSet(), league, Modifier.fillMaxWidth().weight(1f), rowH)
-            canHave && !failed -> LiveText("Getting the ${league?.name ?: ""} table…", color = SportsLook.Dim, size = 11.sp, modifier = Modifier.padding(start = 4.dp))
-            else -> ChannelsList(ev, ms, viewModel, now, use24h)
+            canHave && !failed -> SportsEmptyPanelCard(
+                headerTitle = league?.name ?: "Table",
+                headerMeta = "LOADING",
+                title = "Loading league table…",
+                body = "Fetching current standings for ${league?.name ?: "this league"}.",
+                footerLeft = if (companionMode) "Press OK on hero for info & sources" else null,
+                footerRight = footerCounter,
+                modifier = Modifier.fillMaxSize()
+            )
+            else -> ChannelsList(ev, ms, viewModel, now, use24h, companionMode = companionMode, footerCounter = footerCounter)
         }
     }
 }
 
 /**
- * Leagues without a table: the game's channels, best first, each with what its guide says
- * (showing it now, shows it later, something else on), checked every minute.
+ * Reusable Franklin empty-state panel for Sports right-side companions & GamePage (Paper aSE3 04 & aT9Q):
+ * header ("Watch live" / "Your channels" + "0 MATCHED") + connected surfaceContainerLow R20 card
+ * (with optional connected 34dp footer strip).
  */
 @Composable
-private fun ChannelsList(ev: SportsEvent, ms: List<ChannelMatch>, viewModel: SportsViewModel, now: Long, use24h: Boolean) {
+internal fun SportsEmptyPanelCard(
+    headerTitle: String,
+    headerMeta: String,
+    title: String,
+    body: String,
+    modifier: Modifier = Modifier,
+    footerLeft: String? = null,
+    footerRight: String? = null,
+    showHeader: Boolean = true,
+) {
     val fc = FranklinTheme.colors
     val ft = FranklinTheme.typography
+    val hasFooter = footerLeft != null || footerRight != null
+    val cardShape = if (hasFooter) {
+        RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp, bottomStart = 6.dp, bottomEnd = 6.dp)
+    } else {
+        RoundedCornerShape(20.dp)
+    }
+    Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        if (showHeader) {
+            Row(
+                Modifier.fillMaxWidth().height(16.dp).padding(horizontal = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Text(headerTitle, style = ft.body.copy(fontSize = 11.5.sp, lineHeight = 15.sp, fontWeight = FontWeight.SemiBold), color = fc.onSurface, maxLines = 1)
+                Text(headerMeta, style = ft.monoTag.copy(fontSize = 10.sp, lineHeight = 14.sp), color = fc.onSurfaceMuted, maxLines = 1)
+            }
+        }
+        Column(
+            Modifier.fillMaxWidth().then(if (hasFooter) Modifier.weight(1f) else Modifier),
+            verticalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            Column(
+                Modifier
+                    .fillMaxWidth()
+                    .then(if (hasFooter) Modifier.weight(1f) else Modifier)
+                    .background(fc.surfaceContainerLow, cardShape)
+                    .padding(horizontal = 16.dp, vertical = 14.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterVertically)
+            ) {
+                Text(
+                    title,
+                    style = ft.body.copy(fontSize = 12.5.sp, lineHeight = 16.sp, fontWeight = FontWeight.SemiBold),
+                    color = fc.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    body,
+                    style = ft.caption.copy(fontSize = 11.sp, lineHeight = 15.5.sp),
+                    color = fc.onSurfaceVariant,
+                    maxLines = 3,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            if (hasFooter) {
+                val footerShape = RoundedCornerShape(topStart = 6.dp, topEnd = 6.dp, bottomStart = 20.dp, bottomEnd = 20.dp)
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .height(34.dp)
+                        .background(fc.surfaceContainerLow, footerShape)
+                        .padding(horizontal = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text(
+                        footerLeft.orEmpty(),
+                        style = ft.caption.copy(fontSize = 10.5.sp, lineHeight = 14.sp, fontWeight = FontWeight.Medium),
+                        color = fc.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f)
+                    )
+                    if (!footerRight.isNullOrBlank()) {
+                        Text(
+                            footerRight,
+                            style = ft.monoTag.copy(fontSize = 9.5.sp, lineHeight = 12.sp),
+                            color = fc.onSurfaceMuted,
+                            maxLines = 1
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+/**
+ * Leagues without a table (and My Sports live hero companion): the game's channels, best first,
+ * each with what its guide says, in a connected R20 / R6 / R20 stack (Paper aT9Q & aSE3).
+ */
+@Composable
+private fun ChannelsList(
+    ev: SportsEvent,
+    ms: List<ChannelMatch>,
+    viewModel: SportsViewModel,
+    now: Long,
+    use24h: Boolean,
+    companionMode: Boolean = false,
+    footerCounter: String? = null,
+) {
+    val fc = FranklinTheme.colors
+    val ft = FranklinTheme.typography
+    val headerTitle = if (companionMode && ev.state == GameState.LIVE) "Watch live" else "Your channels"
     if (ms.isEmpty()) {
-        Text(
-            if (ev.state == GameState.POST) "Finished · Press OK for results, highlights and replays"
-            else "Not matched to your channels yet · Press OK to pick one",
-            style = ft.caption, color = fc.onSurfaceVariant,
-            modifier = Modifier.padding(horizontal = 4.dp)
+        val (title, body) = when (ev.state) {
+            GameState.POST -> "Match finished" to "Press OK to view the full result, stats, highlights and replays."
+            GameState.OFF -> "Match postponed" to "This fixture has been delayed. Kickoff time and channels update once confirmed."
+            else -> "Not found on your channels yet" to "We check your guide automatically as the match updates. Press OK to view details or assign a channel manually."
+        }
+        SportsEmptyPanelCard(
+            headerTitle = headerTitle,
+            headerMeta = "0 MATCHED",
+            title = title,
+            body = body,
+            footerLeft = if (companionMode) "Press OK on hero for info & sources" else null,
+            footerRight = footerCounter,
+            modifier = Modifier.fillMaxSize()
         )
         return
     }
     // Rank EPG-confirmed channels first so guide-confirmed listings always lead (Paper aSE3).
     val ranked = remember(ms) { ms.sortedByDescending { if (it.sure || it.program != null) 1 else 0 } }
-    val maxShown = 3
-    val shown = remember(ranked) { ranked.take(maxShown) }
+    val maxShown = if (companionMode) 2 else 3
+    val shown = remember(ranked, maxShown) { ranked.take(maxShown) }
     val extraCount = (ranked.size - shown.size).coerceAtLeast(0)
     val clock = if (now > 0L) now else System.currentTimeMillis()
     var guideNow by remember(ev.id) { mutableStateOf<Map<String, com.nuvio.tv.livetv.model.EpgProgram?>>(emptyMap()) }
@@ -364,20 +492,24 @@ private fun ChannelsList(ev: SportsEvent, ms: List<ChannelMatch>, viewModel: Spo
         if (ev.state == GameState.POST || keys.isEmpty()) return@LaunchedEffect
         guideNow = runCatching { viewModel.repo.nowAndNext(keys).mapValues { it.value.first } }.getOrDefault(guideNow)
     }
-    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    val hasFooter = companionMode || extraCount > 0
+    val totalRows = shown.size + if (hasFooter) 1 else 0
+    Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Row(
-            Modifier.fillMaxWidth().padding(horizontal = 4.dp),
+            Modifier.fillMaxWidth().height(16.dp).padding(horizontal = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
-            Text("Your channels", style = ft.body.copy(fontSize = 12.sp, fontWeight = FontWeight.SemiBold), color = fc.onSurface)
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+            Text(headerTitle, style = ft.body.copy(fontSize = 11.5.sp, lineHeight = 15.sp, fontWeight = FontWeight.SemiBold), color = fc.onSurface)
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 Box(Modifier.size(6.dp).clip(CircleShape).background(fc.success))
-                Text("${ranked.size} MATCHED", style = ft.monoTag.copy(fontSize = 10.sp), color = fc.onSurfaceMuted)
+                Text("${ranked.size} MATCHED", style = ft.monoTag.copy(fontSize = 10.sp, lineHeight = 14.sp), color = fc.onSurfaceMuted)
             }
         }
-        val totalRows = shown.size + if (extraCount > 0) 1 else 0
-        Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+        Column(
+            Modifier.fillMaxWidth().then(if (companionMode) Modifier.weight(1f) else Modifier),
+            verticalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
             shown.forEachIndexed { i, m ->
                 val line = if (ev.state == GameState.POST || m.channel.sourceId == SportsAddonSource.SOURCE_ID) null
                 else guideLine(ev, m, guideNow[m.channel.key], clock, use24h)
@@ -385,56 +517,69 @@ private fun ChannelsList(ev: SportsEvent, ms: List<ChannelMatch>, viewModel: Spo
                 Row(
                     Modifier
                         .fillMaxWidth()
+                        .then(if (companionMode) Modifier.weight(1f) else Modifier.heightIn(min = 44.dp))
                         .background(fc.surfaceContainerLow, shape)
-                        .heightIn(min = 44.dp)
                         .padding(horizontal = 12.dp, vertical = 7.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                         Text(
-                            m.channel.name, style = ft.body.copy(fontSize = 12.5.sp, fontWeight = FontWeight.Medium),
+                            m.channel.name, style = ft.body.copy(fontSize = 12.sp, lineHeight = 16.sp, fontWeight = FontWeight.Medium),
                             color = fc.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis
                         )
                         if (line != null) {
                             GuideLineText(line, 10.sp)
                         } else if (m.sure || m.program != null) {
-                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                                Box(Modifier.size(5.dp).clip(CircleShape).background(fc.success))
-                                Text("Guide confirmed · ${startLabel(ev, use24h)}", style = ft.caption.copy(fontSize = 10.sp), color = fc.onSurfaceVariant, maxLines = 1)
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Box(Modifier.size(6.dp).clip(CircleShape).background(fc.success))
+                                Text("Guide confirmed · ${startLabel(ev, use24h)}", style = ft.caption.copy(fontSize = 10.sp, lineHeight = 14.sp), color = fc.onSurfaceVariant, maxLines = 1)
                             }
                         }
                     }
                     m.quality?.takeIf { it.isNotBlank() }?.let { q ->
                         Box(
                             Modifier
-                                .clip(RoundedCornerShape(6.dp))
-                                .background(fc.surfaceContainerHigh)
-                                .padding(horizontal = 7.dp, vertical = 3.dp)
+                                .height(16.dp)
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(fc.surfaceContainer)
+                                .padding(horizontal = 8.dp),
+                            contentAlignment = Alignment.Center
                         ) {
-                            Text(q.uppercase(Locale.ROOT), style = ft.monoTag.copy(fontSize = 9.5.sp, fontWeight = FontWeight.SemiBold), color = fc.onSurfaceVariant, maxLines = 1)
+                            Text(q.uppercase(Locale.ROOT), style = ft.monoTag.copy(fontSize = 9.5.sp, lineHeight = 12.sp, fontWeight = FontWeight.SemiBold), color = fc.onSurfaceVariant, maxLines = 1)
                         }
                     }
                 }
             }
-            if (extraCount > 0) {
+            if (hasFooter) {
                 val shape = FranklinShapes.groupedRow(FranklinShapes.groupPosition(totalRows - 1, totalRows))
+                val leftText = when {
+                    extraCount > 0 -> if (extraCount == 1) "+1 more channel · Press OK for all sources" else "+$extraCount more channels · Press OK for all sources"
+                    else -> "Press OK on hero for info & sources"
+                }
+                val rightText = footerCounter ?: if (extraCount > 0) "OK" else null
                 Row(
                     Modifier
                         .fillMaxWidth()
+                        .height(34.dp)
                         .background(fc.surfaceContainerLow, shape)
-                        .padding(horizontal = 12.dp, vertical = 9.dp),
+                        .padding(horizontal = 12.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
                     Text(
-                        if (extraCount == 1) "1 more channel" else "$extraCount more channels",
-                        style = ft.caption.copy(fontSize = 11.sp), color = fc.onSurfaceVariant, maxLines = 1
+                        leftText,
+                        style = ft.caption.copy(fontSize = 10.5.sp, lineHeight = 14.sp, fontWeight = FontWeight.Medium),
+                        color = fc.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f)
                     )
-                    Text(
-                        "Press OK for all sources",
-                        style = ft.caption.copy(fontSize = 10.5.sp, fontWeight = FontWeight.Medium), color = fc.onSurfaceMuted, maxLines = 1
-                    )
+                    if (!rightText.isNullOrBlank()) {
+                        Text(
+                            rightText,
+                            style = ft.monoTag.copy(fontSize = 9.5.sp, lineHeight = 12.sp),
+                            color = fc.onSurfaceMuted, maxLines = 1
+                        )
+                    }
                 }
             }
         }

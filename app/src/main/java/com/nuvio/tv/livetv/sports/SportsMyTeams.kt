@@ -54,6 +54,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Star
 import androidx.tv.material3.Icon
 import com.jio.franklin.ui.icons.FranklinIcons
 import com.jio.franklin.ui.theme.FranklinTheme
@@ -171,29 +173,33 @@ internal fun MyTeamsRows(
     }
     fun playing(ev: SportsEvent) = ev.id == playingId
     fun channelOf(ev: SportsEvent) = matches[ev.id]?.firstOrNull()?.channel?.name ?: ev.broadcasts.firstOrNull()
-    val heroes = page.heroes
+    // Hero card ONLY shows currently LIVE games (never upcoming/finished).
+    val liveHeroes = remember(page.heroes) { page.heroes.filter { it.state == GameState.LIVE } }
     var heroIndex by remember { mutableStateOf(0) }
-    val heroAt = heroIndex.coerceIn(0, (heroes.size - 1).coerceAtLeast(0))
-    val hero = heroes.getOrNull(heroAt)
+    val heroAt = heroIndex.coerceIn(0, (liveHeroes.size - 1).coerceAtLeast(0))
+    val hero = liveHeroes.getOrNull(heroAt)
     val heroReq = requesterFor("hero")
-    // The top half follows the card you're on: the big card shows the highlighted row game (the
-    // next big game again when the highlight goes back up to it), the table beside it its league.
+    // Preview updates the top card only when a LIVE row game is focused; otherwise keep the live hero.
     var previewId by remember { mutableStateOf<String?>(null) }
     val preview = remember(page, previewId) {
-        previewId?.let { id -> page.rows.firstNotNullOfOrNull { row -> row.events.firstOrNull { it.id == id } } }
+        previewId?.let { id ->
+            page.rows.firstNotNullOfOrNull { row -> row.events.firstOrNull { it.id == id && it.state == GameState.LIVE } }
+        }
     }
     val shownEv: SportsEvent? = preview ?: hero
-    // Only show the preview video window when the active stream actually matches a sports game here,
+    // Only show the preview video window when the active stream actually matches a LIVE sports game here,
     // never for an unrelated Live TV channel playing in the background.
-    val showVideo = videoOn && windowInUse && playingId != null
-    // No big card while the window is in use: the highlight starts on the first row instead.
+    val showVideo = videoOn && windowInUse && playingId != null &&
+        (page.heroes + page.rows.flatMap { it.events }).any { it.id == playingId && it.state == GameState.LIVE }
+    val hasTopHero = loading || showVideo || (hero != null && shownEv != null) || (follows.isEmpty && page.rows.isEmpty())
+    // No big card while the window is in use or when no live games exist: highlight starts on the first row.
     val firstRowReq: () -> FocusRequester? = {
         page.rows.firstOrNull { it.events.isNotEmpty() }?.let { r ->
             requesterFor("${r.key}|${r.events[r.startIndex.coerceIn(0, r.events.size - 1)].id}")
         }
     }
     fun focusTop(back: FocusRequester?) {
-        val first = if (showVideo) firstRowReq() else null
+        val first = if (showVideo || hero == null) firstRowReq() else null
         runCatching { (back ?: first ?: heroReq).requestFocus() }
             .onFailure { runCatching { (first ?: heroReq).requestFocus() }.onFailure { runCatching { firstRowReq()?.requestFocus() } } }
     }
@@ -259,86 +265,99 @@ internal fun MyTeamsRows(
     // Full-bleed LazyRows with internal SPORTS_MARGIN horizontal padding (Paper aT9Q: cards never clip at right margin).
     Column(Modifier.fillMaxSize().padding(top = SPORTS_TOP, bottom = 8.dp)) {
         Box(Modifier.fillMaxWidth().padding(horizontal = SPORTS_MARGIN)) { header() }
-        Spacer(Modifier.height(SportsSpace.RowGap + SportsSpace.RowPad))
-        Row(
-            Modifier.fillMaxWidth().padding(horizontal = SPORTS_MARGIN).height(TOP_HEIGHT),
-            horizontalArrangement = Arrangement.spacedBy(16.dp)
-        ) {
-            if (loading) {
-                Box(Modifier.weight(1f).fillMaxHeight(), contentAlignment = Alignment.Center) {
-                    com.jio.franklin.ui.components.FranklinSpinner()
-                }
-            } else if (showVideo) {
-                videoSlot(Modifier.fillMaxHeight().aspectRatio(16f / 9f))
-                shownEv?.let { ev ->
-                    Column(Modifier.weight(1f).fillMaxHeight()) {
-                        FText(
-                            listOfNotNull(gameName(ev), whenLabel(ev, now, use24h, settings.hideScores)).joinToString(" · "),
-                            style = FranklinTheme.typography.body.copy(fontWeight = FontWeight.SemiBold), color = FranklinTheme.colors.onSurface,
-                            maxLines = 1, overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.fillMaxWidth().padding(start = 4.dp, bottom = 6.dp)
-                        )
-                        viewModel?.let { vm ->
-                            GameTablePanel(
-                                ev, matches[ev.id].orEmpty(), settings, vm, Modifier.fillMaxWidth().weight(1f),
-                                rowH = 20.dp, channelsWhenHidden = true, now = now, use24h = use24h
+        if (hasTopHero) {
+            Spacer(Modifier.height(14.dp))
+            Row(
+                Modifier.fillMaxWidth().padding(horizontal = SPORTS_MARGIN).height(TOP_HEIGHT),
+                horizontalArrangement = Arrangement.spacedBy(16.dp)
+            ) {
+                if (loading) {
+                    Box(Modifier.weight(1f).fillMaxHeight(), contentAlignment = Alignment.Center) {
+                        com.jio.franklin.ui.components.FranklinSpinner()
+                    }
+                } else if (showVideo) {
+                    videoSlot(Modifier.fillMaxHeight().aspectRatio(16f / 9f))
+                    shownEv?.let { ev ->
+                        Column(Modifier.weight(1f).fillMaxHeight()) {
+                            FText(
+                                listOfNotNull(gameName(ev), whenLabel(ev, now, use24h, settings.hideScores)).joinToString(" · "),
+                                style = FranklinTheme.typography.body.copy(fontWeight = FontWeight.SemiBold), color = FranklinTheme.colors.onSurface,
+                                maxLines = 1, overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.fillMaxWidth().padding(start = 4.dp, bottom = 6.dp)
                             )
+                            viewModel?.let { vm ->
+                                GameTablePanel(
+                                    ev, matches[ev.id].orEmpty(), settings, vm, Modifier.fillMaxWidth().weight(1f),
+                                    rowH = 20.dp, channelsWhenHidden = true, now = now, use24h = use24h
+                                )
+                            }
                         }
                     }
-                }
-            } else if (hero != null && shownEv != null) {
-                val previewing = preview != null
-                val shownMatches = matches[shownEv.id].orEmpty()
-                HeroCard(
-                    ev = shownEv,
-                    index = if (previewing) 0 else heroAt,
-                    count = if (previewing) 1 else heroes.size,
-                    follows = follows,
-                    now = now,
-                    use24h = use24h,
-                    hideScores = settings.hideScores,
-                    channel = channelOf(shownEv),
-                    extraChannels = (shownMatches.size - 1).coerceAtLeast(0),
-                    playing = playing(shownEv),
-                    reminded = follows.reminders.any { it.eventId == shownEv.id },
-                    modifier = Modifier.weight(1.27f).fillMaxHeight().focusRequester(heroReq)
-                        .onFocusChanged { heroFocused = it.isFocused; if (it.isFocused) { previewId = null; onFocusKey("hero") } },
-                    onStep = { d -> heroIndex = Math.floorMod(heroAt + d, heroes.size) },
-                    onClick = { onOpen(hero) },
-                    onLongClick = { onQuickWatch(hero) }
-                )
-                viewModel?.let { vm ->
-                    GameTablePanel(
-                        shownEv, shownMatches, settings, vm, Modifier.weight(1f).fillMaxHeight(),
-                        rowH = 20.dp, channelsWhenHidden = true, now = now, use24h = use24h
+                } else if (hero != null && shownEv != null) {
+                    val previewing = preview != null
+                    val shownMatches = matches[shownEv.id].orEmpty()
+                    val activeCount = if (previewing) 1 else liveHeroes.size
+                    val activeIdx = if (previewing) 0 else heroAt
+                    HeroCard(
+                        ev = shownEv,
+                        index = activeIdx,
+                        count = activeCount,
+                        follows = follows,
+                        now = now,
+                        use24h = use24h,
+                        hideScores = settings.hideScores,
+                        matchedCount = shownMatches.size,
+                        reminded = follows.reminders.any { it.eventId == shownEv.id },
+                        modifier = Modifier.weight(1.27f).fillMaxHeight().focusRequester(heroReq)
+                            .onFocusChanged { heroFocused = it.isFocused; if (it.isFocused) { previewId = null; onFocusKey("hero") } },
+                        onStep = { d -> heroIndex = Math.floorMod(heroAt + d, liveHeroes.size) },
+                        onClick = { onOpen(shownEv) },
+                        onLongClick = { onQuickWatch(shownEv) }
                     )
-                }
-            } else {
-                Column(
-                    Modifier.weight(1f).fillMaxHeight(),
-                    verticalArrangement = Arrangement.Center,
-                    horizontalAlignment = Alignment.CenterHorizontally
-                ) {
-                    FText(
-                        when {
-                            follows.isEmpty -> "Follow your teams"
-                            sport != null -> "Nothing coming up in ${sport.label}"
-                            else -> "Nothing coming up yet"
-                        },
-                        style = FranklinTheme.typography.headline, color = FranklinTheme.colors.onSurface
-                    )
-                    Spacer(Modifier.height(8.dp))
-                    FText(
-                        "Follow teams or leagues and this page fills with their games, live scores and reminders.",
-                        style = FranklinTheme.typography.body, color = FranklinTheme.colors.onSurfaceVariant,
-                        textAlign = androidx.compose.ui.text.style.TextAlign.Center, modifier = Modifier.widthIn(max = 320.dp)
-                    )
-                    Spacer(Modifier.height(16.dp))
-                    SportsAction("Set up in Settings", modifier = Modifier.focusRequester(heroReq), onClick = onPick)
+                    viewModel?.let { vm ->
+                        GameTablePanel(
+                            ev = shownEv,
+                            ms = shownMatches,
+                            settings = settings,
+                            viewModel = vm,
+                            modifier = Modifier.weight(1f).fillMaxHeight(),
+                            rowH = 20.dp,
+                            channelsWhenHidden = true,
+                            now = now,
+                            use24h = use24h,
+                            companionMode = true,
+                            footerCounter = if (activeCount > 1) "${activeIdx + 1} OF $activeCount" else null
+                        )
+                    }
+                } else {
+                    Column(
+                        Modifier.weight(1f).fillMaxHeight(),
+                        verticalArrangement = Arrangement.Center,
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
+                        FText(
+                            when {
+                                follows.isEmpty -> "Follow your teams"
+                                sport != null -> "Nothing coming up in ${sport.label}"
+                                else -> "Nothing coming up yet"
+                            },
+                            style = FranklinTheme.typography.headline, color = FranklinTheme.colors.onSurface
+                        )
+                        Spacer(Modifier.height(8.dp))
+                        FText(
+                            "Follow teams or leagues and this page fills with their games, live scores and reminders.",
+                            style = FranklinTheme.typography.body, color = FranklinTheme.colors.onSurfaceVariant,
+                            textAlign = androidx.compose.ui.text.style.TextAlign.Center, modifier = Modifier.widthIn(max = 320.dp)
+                        )
+                        Spacer(Modifier.height(16.dp))
+                        SportsAction("Set up in Settings", modifier = Modifier.focusRequester(heroReq), onClick = onPick)
+                    }
                 }
             }
+            Spacer(Modifier.height(14.dp))
+        } else {
+            Spacer(Modifier.height(14.dp))
         }
-        Spacer(Modifier.height(10.dp))
         androidx.compose.runtime.CompositionLocalProvider(androidx.compose.foundation.gestures.LocalBringIntoViewSpec provides verticalSpec) {
             LazyColumn(
                 state = columnState,
@@ -524,60 +543,71 @@ internal fun RowCard(
             )
     ) {
         Column(
-            Modifier.weight(1f).fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 14.dp, bottom = 10.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp)
+            Modifier.weight(1f).fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 14.dp, bottom = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            // Line 1: Unified top-left timing/state + bare bell/rec on right.
-            Row(
-                Modifier.fillMaxWidth().height(18.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    when {
-                        playing -> {
-                            Box(Modifier.size(6.dp).clip(CircleShape).background(if (focused) colors.onPrimary else colors.success))
-                            FText("Playing", style = type.caption.copy(fontSize = 11.sp, fontWeight = FontWeight.SemiBold), color = ink, maxLines = 1)
+            // Header block: timing/state + League · Location (Paper aT9Q aU4S).
+            Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Row(
+                    Modifier.fillMaxWidth().height(18.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        when {
+                            playing -> {
+                                Box(Modifier.size(6.dp).clip(CircleShape).background(if (focused) colors.onPrimary else colors.success))
+                                FText("Playing", style = type.body.copy(fontSize = 12.sp, lineHeight = 16.sp, fontWeight = FontWeight.SemiBold), color = ink, maxLines = 1)
+                            }
+                            isLive -> {
+                                Box(Modifier.size(6.dp).clip(CircleShape).background(colors.error))
+                                FText("Live", style = type.body.copy(fontSize = 12.sp, lineHeight = 16.sp, fontWeight = FontWeight.SemiBold), color = ink, maxLines = 1)
+                            }
+                            isPost -> Box(
+                                Modifier
+                                    .clip(RoundedCornerShape(6.dp))
+                                    .background(if (focused) colors.onPrimary.copy(alpha = 0.12f) else colors.surfaceContainerHigh)
+                                    .padding(horizontal = 7.dp, vertical = 2.dp)
+                            ) {
+                                FText("Final", style = type.caption.copy(fontSize = 10.5.sp, lineHeight = 13.sp, fontWeight = FontWeight.SemiBold), color = if (focused) ink else dim, maxLines = 1)
+                            }
+                            isOff -> FText(sentenceCase(ev.status ?: "Postponed"), style = type.body.copy(fontSize = 12.sp, lineHeight = 16.sp, fontWeight = FontWeight.SemiBold), color = if (focused) Color(0xFF78350F) else colors.warning, maxLines = 1)
+                            else -> FText(mySportsTiming(ev, now, use24h), style = type.monoValue.copy(fontSize = 12.sp, lineHeight = 16.sp, fontWeight = FontWeight.Bold), color = ink, maxLines = 1)
                         }
-                        isLive -> {
-                            Box(Modifier.size(6.dp).clip(CircleShape).background(colors.error))
-                            FText("Live", style = type.caption.copy(fontSize = 11.sp, fontWeight = FontWeight.SemiBold), color = ink, maxLines = 1)
-                            cornerStatus(ev, use24h, hideScores).takeIf { it.isNotBlank() && !it.equals("Live", true) }?.let { clk ->
-                                FText("·", color = muted, fontSize = 11.sp)
-                                FText(clk.uppercase(Locale.ROOT), style = type.monoTag.copy(fontSize = 10.5.sp), color = dim, maxLines = 1)
+                    }
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        // Short stage/clock on top-right for Live only (e.g. "Day 2", "64'", "Q3"); never duplicate long status lines.
+                        if (isLive && !playing) {
+                            val shortStage = cornerStatus(ev, use24h, hideScores)
+                                .takeIf { it.isNotBlank() && it.length <= 12 && !it.equals("Live", true) }
+                            if (shortStage != null) {
+                                FText(shortStage, style = type.caption.copy(fontSize = 11.sp, lineHeight = 16.sp, fontWeight = FontWeight.Medium), color = dim, maxLines = 1)
                             }
                         }
-                        isPost -> FText("Final", style = type.caption.copy(fontSize = 11.sp, fontWeight = FontWeight.SemiBold), color = dim, maxLines = 1)
-                        isOff -> FText(sentenceCase(ev.status ?: "Postponed"), style = type.caption.copy(fontSize = 11.sp, fontWeight = FontWeight.SemiBold), color = if (focused) Color(0xFF78350F) else colors.warning, maxLines = 1)
-                        else -> FText(mySportsTiming(ev, now, use24h), style = type.monoTag.copy(fontSize = 11.sp, fontWeight = FontWeight.SemiBold), color = ink, maxLines = 1)
+                        if (isRecording(ev)) {
+                            Box(Modifier.size(6.dp).clip(CircleShape).background(colors.error))
+                        }
+                        if (reminded) {
+                            Icon(FranklinIcons.Notifications, contentDescription = "Reminder set", tint = dim, modifier = Modifier.size(14.dp))
+                        }
                     }
                 }
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    if (isRecording(ev)) {
-                        Box(Modifier.size(6.dp).clip(CircleShape).background(colors.error))
-                    }
-                    if (reminded) {
-                        Icon(FranklinIcons.Notifications, contentDescription = "Reminder set", tint = dim, modifier = Modifier.size(13.dp))
-                    }
+
+                val leagueLoc = listOfNotNull(league?.name, ev.subtitle).distinct().joinToString(" · ")
+                if (leagueLoc.isNotBlank()) {
+                    FText(leagueLoc, style = type.body.copy(fontSize = 12.sp, lineHeight = 15.sp, fontWeight = FontWeight.Medium), color = dim, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
             }
 
-            // Line 2: League · Location
-            val leagueLoc = listOfNotNull(league?.name, ev.subtitle).distinct().joinToString(" · ")
-            if (leagueLoc.isNotBlank()) {
-                FText(leagueLoc, style = type.caption.copy(fontSize = 11.sp, lineHeight = 14.sp), color = dim, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            }
-
-            // Line 3: Teams (24dp crests, 16sp sans names, 16sp mono scores, 6dp gap)
-            Spacer(Modifier.weight(1f))
+            // Teams block (Paper aT9Q aU4Z: 24dp crests, 16sp sans names, 16sp mono scores, 8dp gap).
             if (sides.size == 2) {
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     sides.forEach { side ->
                         val isLoser = isPost && showScore && winner != null && side != winner
                         val rowInk = if (isLoser) dim else ink
                         val (scoreMain, oversSub) = if (showScore && sport == Sport.CRICKET) parseCricketScore(side.score) else (side.score.orEmpty() to null)
                         Row(
-                            Modifier.fillMaxWidth().height(26.dp),
+                            Modifier.fillMaxWidth().height(24.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
@@ -588,9 +618,9 @@ internal fun RowCard(
                                 color = rowInk, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f)
                             )
                             if (showScore && scoreMain.isNotBlank()) {
-                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                                Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                     if (oversSub != null) {
-                                        FText(oversSub, style = type.monoTag.copy(fontSize = 10.sp), color = muted, maxLines = 1)
+                                        FText(oversSub, style = type.monoTag.copy(fontSize = 11.sp, lineHeight = 14.sp, fontWeight = FontWeight.Medium), color = dim, maxLines = 1)
                                     }
                                     FText(
                                         scoreMain,
@@ -609,9 +639,8 @@ internal fun RowCard(
                     color = ink, maxLines = 2, overflow = TextOverflow.Ellipsis
                 )
             }
-            Spacer(Modifier.weight(1f))
 
-            // Line 4: Match status inside card (live summary / finished winner / note).
+            // Status / tour context line inside card (Paper aT9Q aU5E).
             val statusLine = when {
                 isLive && !hideScores -> ev.situation ?: ev.status?.takeIf { !it.equals("Live", true) }
                 isPost && !hideScores -> ev.status?.takeIf { !it.equals("Final", true) && !it.equals("FT", true) }
@@ -627,42 +656,49 @@ internal fun RowCard(
                             pop()
                             append(rest.orEmpty())
                         },
-                        style = type.caption.copy(fontSize = 11.5.sp, lineHeight = 15.sp),
+                        style = type.body.copy(fontSize = 12.sp, lineHeight = 15.sp, fontWeight = FontWeight.Medium),
                         color = dim, maxLines = 1, overflow = TextOverflow.Ellipsis
                     )
                 } else {
-                    FText(statusLine, style = type.caption.copy(fontSize = 11.5.sp, lineHeight = 15.sp), color = dim, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    FText(
+                        statusLine,
+                        style = type.body.copy(fontSize = 12.sp, lineHeight = 15.sp, fontWeight = FontWeight.Medium),
+                        color = if (isLive && !focused) Color(0xFFD5D7E0) else dim,
+                        maxLines = 1, overflow = TextOverflow.Ellipsis
+                    )
                 }
             }
         }
 
-        // End-to-end 1dp divider + 1-line watch bar (flex channel name + pinned +N).
+        // End-to-end 1dp divider + 1-line watch bar (Paper aT9Q aU5F).
         Box(Modifier.fillMaxWidth().height(1.dp).background(dividerColor))
         Row(
-            Modifier.fillMaxWidth().height(36.dp).padding(horizontal = 16.dp),
+            Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 10.dp, bottom = 11.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             if (!channel.isNullOrBlank() && !isPost) {
-                Box(Modifier.size(6.dp).clip(CircleShape).background(if (focused) Color(0xFF15803D) else colors.success))
-                FText(
-                    channel,
-                    style = type.caption.copy(fontSize = 11.5.sp, fontWeight = FontWeight.Medium),
-                    color = if (focused) Color(0xFF14532D) else ink,
-                    maxLines = 1, overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f)
-                )
+                Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Box(Modifier.size(6.dp).clip(CircleShape).background(if (focused) Color(0xFF15803D) else colors.success))
+                    FText(
+                        channel,
+                        style = type.body.copy(fontSize = 12.sp, lineHeight = 15.sp, fontWeight = FontWeight.Medium),
+                        color = if (focused) Color(0xFF14532D) else ink,
+                        maxLines = 1, overflow = TextOverflow.Ellipsis
+                    )
+                }
                 if (extraChannels > 0) {
                     FText(
                         "+$extraChannels",
-                        style = type.monoTag.copy(fontSize = 10.5.sp, fontWeight = FontWeight.SemiBold),
+                        style = type.monoTag.copy(fontSize = 11.sp, lineHeight = 14.sp, fontWeight = FontWeight.SemiBold),
                         color = dim, maxLines = 1
                     )
                 }
             } else {
                 FText(
-                    if (isPost) "Press OK for recap & replays" else "Press OK for match info",
-                    style = type.caption.copy(fontSize = 11.sp), color = dim, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    if (isPost) "Highlights & replay" else "No channels yet",
+                    style = type.body.copy(fontSize = 12.sp, lineHeight = 15.sp, fontWeight = FontWeight.Normal),
+                    color = if (isPost) dim else muted, maxLines = 1, overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f)
                 )
             }
@@ -671,7 +707,8 @@ internal fun RowCard(
 }
 
 /**
- * Borderless white-focus HeroCard (Paper aT9Q: 492x188dp, R20, end-to-end divider, flex watch bar).
+ * Borderless white-focus LIVE HeroCard (Paper aT9Q: 492x188dp, R20, 2-row vertical scoreboard,
+ * end-to-end divider, minimal 4dp pagination dots).
  */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -683,9 +720,7 @@ private fun HeroCard(
     now: Long,
     use24h: Boolean,
     hideScores: Boolean,
-    channel: String?,
-    extraChannels: Int = 0,
-    playing: Boolean,
+    matchedCount: Int,
     reminded: Boolean,
     modifier: Modifier,
     onStep: (Int) -> Unit,
@@ -701,10 +736,8 @@ private fun HeroCard(
     val look = if (sides.size != 2) eventLook(ev, league) else null
     val ink = if (focused) colors.onPrimary else colors.onSurface
     val dim = if (focused) colors.onPrimary.copy(alpha = 0.72f) else colors.onSurfaceVariant
-    val muted = if (focused) colors.onPrimary.copy(alpha = 0.48f) else colors.onSurfaceMuted
-    val dividerColor = if (focused) colors.onPrimary.copy(alpha = 0.14f) else colors.outline
-    val isLive = ev.state == GameState.LIVE
-    val isPost = ev.state == GameState.POST
+    val muted = if (focused) colors.onPrimary.copy(alpha = 0.45f) else colors.onSurfaceMuted
+    val dividerColor = if (focused) colors.onPrimary.copy(alpha = 0.12f) else colors.outline
     val showScore = ev.hasScore && !hideScores && ev.state != GameState.OFF
 
     Column(
@@ -724,90 +757,176 @@ private fun HeroCard(
                 indication = null,
                 onClick = onClick,
                 onLongClick = onLongClick
-            )
+            ),
+        verticalArrangement = Arrangement.SpaceBetween
     ) {
+        // Top header block (Paper aT9Q aTQI): [● Live] League ··· [● N channels] + Venue · Stage.
         Column(
-            Modifier.weight(1f).fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 14.dp, bottom = 10.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
+            Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 14.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp)
         ) {
-            // Unified top-left timing + league · venue + right-side dots/bell.
-            Row(Modifier.fillMaxWidth().height(18.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
-                Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    if (isLive) {
-                        Box(Modifier.size(6.dp).clip(CircleShape).background(colors.error))
-                        FText("Live", style = type.caption.copy(fontSize = 11.sp, fontWeight = FontWeight.SemiBold), color = ink, maxLines = 1)
-                        cornerStatus(ev, use24h, hideScores).takeIf { it.isNotBlank() && !it.equals("Live", true) }?.let { clk ->
-                            FText("· ${clk.uppercase(Locale.ROOT)}", style = type.monoTag.copy(fontSize = 10.5.sp), color = dim, maxLines = 1)
-                        }
-                    } else {
-                        FText(mySportsTiming(ev, now, use24h), style = type.monoTag.copy(fontSize = 11.sp, fontWeight = FontWeight.SemiBold), color = ink, maxLines = 1)
+            Row(
+                Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Row(
+                    Modifier.weight(1f),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Row(
+                        Modifier
+                            .height(20.dp)
+                            .clip(RoundedCornerShape(6.dp))
+                            .background(if (focused) colors.onPrimary.copy(alpha = 0.08f) else colors.surfaceContainerHigh)
+                            .padding(horizontal = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                    ) {
+                        Box(Modifier.size(6.dp).clip(CircleShape).background(Color(0xFFD93838)))
+                        FText(
+                            "Live",
+                            style = type.caption.copy(fontSize = 10.sp, lineHeight = 12.sp, fontWeight = FontWeight.SemiBold),
+                            color = ink, maxLines = 1
+                        )
                     }
-                    val meta = listOfNotNull(league?.name, ev.subtitle).distinct().joinToString(" · ")
-                    if (meta.isNotBlank()) {
-                        FText("·", color = muted, fontSize = 11.sp)
-                        FText(meta, style = type.caption.copy(fontSize = 11.sp), color = dim, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    }
-                }
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    if (reminded) Icon(FranklinIcons.Notifications, contentDescription = "Reminder set", tint = dim, modifier = Modifier.size(13.dp))
-                    if (count > 1) com.jio.franklin.ui.components.FranklinPageIndicator(pageCount = count, activePage = index)
-                }
-            }
-
-            Spacer(Modifier.weight(1f))
-            if (sides.size == 2) {
-                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    HeroSide(
-                        side = sides[0],
-                        followed = follows.followsTeam(ev.leagueId, sides[0].team.id),
-                        ink = ink,
-                        cutout = if (focused) colors.primary else colors.surfaceContainerLow,
-                        modifier = Modifier.weight(1f)
-                    )
-                    Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.padding(horizontal = 10.dp)) {
-                        if (showScore) {
-                            val s0 = if (sport == Sport.CRICKET) parseCricketScore(sides[0].score).first else sides[0].score.orEmpty()
-                            val s1 = if (sport == Sport.CRICKET) parseCricketScore(sides[1].score).first else sides[1].score.orEmpty()
-                            FText("$s0 – $s1", style = type.monoValue.copy(fontSize = 22.sp, fontWeight = FontWeight.Bold), color = ink, maxLines = 1)
-                        } else {
-                            FText(if (sport.homeFirst) "v" else "at", style = type.headline, color = dim, maxLines = 1)
-                        }
-                    }
-                    HeroSide(
-                        side = sides[1],
-                        followed = follows.followsTeam(ev.leagueId, sides[1].team.id),
-                        ink = ink,
-                        cutout = if (focused) colors.primary else colors.surfaceContainerLow,
+                    FText(
+                        league?.name.orEmpty(),
+                        style = type.body.copy(fontSize = 12.sp, lineHeight = 16.sp, fontWeight = FontWeight.SemiBold),
+                        color = if (focused) colors.onPrimary.copy(alpha = 0.85f) else colors.onSurface,
+                        maxLines = 1, overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f)
                     )
                 }
-            } else {
-                FText(look?.headline ?: ev.title, style = type.headline, color = ink, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                if (matchedCount > 0) {
+                    Row(
+                        Modifier
+                            .height(20.dp)
+                            .clip(RoundedCornerShape(6.dp))
+                            .background(Color(0x1A2E8B57))
+                            .padding(horizontal = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                    ) {
+                        Box(Modifier.size(5.dp).clip(CircleShape).background(Color(0xFF2E8B57)))
+                        FText(
+                            if (matchedCount == 1) "1 channel" else "$matchedCount channels",
+                            style = type.caption.copy(fontSize = 10.sp, lineHeight = 12.sp, fontWeight = FontWeight.SemiBold),
+                            color = if (focused) Color(0xFF1F6E43) else colors.success,
+                            maxLines = 1
+                        )
+                    }
+                } else if (reminded) {
+                    Icon(FranklinIcons.Notifications, contentDescription = "Reminder set", tint = dim, modifier = Modifier.size(13.dp))
+                }
             }
-            Spacer(Modifier.weight(1f))
+            val subLine = ev.subtitle?.takeIf { it.isNotBlank() } ?: ev.note?.takeIf { it.isNotBlank() }
+            if (subLine != null) {
+                FText(
+                    subLine,
+                    style = type.caption.copy(fontSize = 11.sp, lineHeight = 14.sp, fontWeight = FontWeight.Medium),
+                    color = dim, maxLines = 1, overflow = TextOverflow.Ellipsis
+                )
+            }
         }
 
-        // End-to-end 1dp divider + clean watch bar.
-        Box(Modifier.fillMaxWidth().height(1.dp).background(dividerColor))
-        Row(
-            Modifier.fillMaxWidth().height(36.dp).padding(horizontal = 16.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        // Middle 2-row vertical scoreboard (Paper aT9Q aTCR: 28dp crests, 17sp sans, 20sp mono scores).
+        Column(
+            Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            if (!channel.isNullOrBlank() && !isPost) {
-                Box(Modifier.size(6.dp).clip(CircleShape).background(if (focused) Color(0xFF15803D) else colors.success))
-                FText(
-                    channel,
-                    style = type.caption.copy(fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold),
-                    color = if (focused) Color(0xFF14532D) else ink,
-                    maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f)
-                )
-                if (extraChannels > 0) {
-                    FText("+$extraChannels channels", style = type.monoTag.copy(fontSize = 10.5.sp), color = dim, maxLines = 1)
+            if (sides.size == 2) {
+                sides.forEach { side ->
+                    val followed = follows.followsTeam(ev.leagueId, side.team.id)
+                    val (scoreMain, oversSub) = if (showScore && sport == Sport.CRICKET) parseCricketScore(side.score) else (side.score.orEmpty() to null)
+                    Row(
+                        Modifier.fillMaxWidth().height(28.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        TeamLogo(side.team, 28.dp)
+                        Row(
+                            Modifier.weight(1f),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            FText(
+                                side.rankedName(),
+                                style = type.body.copy(fontSize = 17.sp, lineHeight = 22.sp, fontWeight = FontWeight.SemiBold),
+                                color = ink, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f, fill = false)
+                            )
+                            if (followed) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Star,
+                                    contentDescription = "Following",
+                                    tint = if (focused) Color(0xFFB45309) else Color(0xFFF59E0B),
+                                    modifier = Modifier.size(12.dp)
+                                )
+                            }
+                        }
+                        if (showScore && scoreMain.isNotBlank()) {
+                            Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                if (oversSub != null) {
+                                    FText(
+                                        oversSub.uppercase(Locale.ROOT),
+                                        style = type.monoTag.copy(fontSize = 11.sp, lineHeight = 14.sp, fontWeight = FontWeight.SemiBold),
+                                        color = if (focused) colors.onPrimary.copy(alpha = 0.65f) else colors.onSurfaceVariant,
+                                        maxLines = 1
+                                    )
+                                }
+                                FText(
+                                    scoreMain,
+                                    style = type.monoValue.copy(fontSize = 20.sp, lineHeight = 24.sp, fontWeight = FontWeight.Bold),
+                                    color = ink, maxLines = 1
+                                )
+                            }
+                        }
+                    }
                 }
             } else {
-                val note = ev.status?.takeIf { !it.equals("Final", true) } ?: "Press OK to open match"
-                FText(note, style = type.caption.copy(fontSize = 11.5.sp), color = dim, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                FText(
+                    look?.headline ?: ev.title,
+                    style = type.headline, color = ink, maxLines = 2, overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+
+        // Bottom divider + match status + minimal 4dp pagination dots (Paper aT9Q aTD7).
+        Column(Modifier.fillMaxWidth()) {
+            Box(Modifier.fillMaxWidth().height(1.dp).background(dividerColor))
+            Row(
+                Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 10.dp, bottom = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                val statusText = when {
+                    !hideScores && !ev.situation.isNullOrBlank() -> ev.situation
+                    !hideScores && !ev.status.isNullOrBlank() && !ev.status.equals("Live", true) -> ev.status
+                    else -> cornerStatus(ev, use24h, hideScores).takeIf { it.isNotBlank() } ?: "Live now"
+                }
+                FText(
+                    statusText,
+                    style = type.caption.copy(fontSize = 11.sp, lineHeight = 14.sp, fontWeight = FontWeight.SemiBold),
+                    color = ink, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f)
+                )
+                if (count > 1) {
+                    val visibleDots = count.coerceAtMost(8)
+                    val activeDot = index.coerceIn(0, visibleDots - 1)
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        repeat(visibleDots) { i ->
+                            Box(
+                                Modifier
+                                    .width(if (i == activeDot) 14.dp else 4.dp)
+                                    .height(4.dp)
+                                    .clip(CircleShape)
+                                    .background(if (i == activeDot) ink else muted)
+                            )
+                        }
+                    }
+                }
             }
         }
     }
