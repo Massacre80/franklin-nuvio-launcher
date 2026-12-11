@@ -220,10 +220,9 @@ private fun padLabel(context: Context, minutes: Int): String = if (minutes <= 0)
 
 private fun clockSizes(context: Context) = listOf("small" to context.getString(R.string.iptv_settings_small), "medium" to context.getString(R.string.iptv_settings_medium), "large" to context.getString(R.string.iptv_settings_large))
 
-/** A full page inside Live TV settings (a playlist's own page, Add a playlist); Back closes it. */
+/** A full page inside Live TV settings (a playlist's own page); Back closes it. */
 private sealed interface LiveSubPage {
     data class Playlist(val id: String) : LiveSubPage
-    data object Add : LiveSubPage
 }
 
 private sealed interface LiveDialog {
@@ -575,20 +574,6 @@ internal fun LiveTvSettingsContent(
                             onSave = { viewModel.savePlaylist(it) }
                         )
                     }
-                    LiveSubPage.Add -> LiveAddPlaylistPage(
-                        onAddXtream = { name, server, user, pass, vod, backups ->
-                            viewModel.addXtream(name, server, user, pass, importVod = vod, importLive = true, backupServers = backups)
-                            subPage = null
-                        },
-                        onAddM3u = { name, url, epgUrl, vod ->
-                            viewModel.addPlaylist(name, url, "", epgUrl = epgUrl, importVod = vod)
-                            subPage = null
-                        },
-                        onStalker = { dialog = LiveDialog.AddStalker },
-                        onAddon = { dialog = LiveDialog.AddFromAddon },
-                        onPhone = { dialog = LiveDialog.AddFromPhone },
-                        onCancel = { subPage = null }
-                    )
                 }
             }
         } else androidx.compose.runtime.key(page) {
@@ -763,10 +748,28 @@ internal fun LiveTvSettingsContent(
                         )
                     }
                     SettingsActionRow(
-                        title = "Add a playlist",
-                        subtitle = "Xtream login, M3U link, Stalker portal or an add-on",
+                        title = context.getString(R.string.iptv_settings_add_m3u_playlist),
+                        subtitle = context.getString(R.string.iptv_settings_a_channel_list_from_the_m3u_link_your),
                         leadingIcon = Icons.Default.Add,
-                        onClick = { subPage = LiveSubPage.Add }
+                        onClick = { dialog = LiveDialog.AddM3u }
+                    )
+                    SettingsActionRow(
+                        title = context.getString(R.string.iptv_settings_add_xtream_codes_login),
+                        subtitle = context.getString(R.string.iptv_settings_sign_in_with_the_server_username_and_password),
+                        leadingIcon = Icons.Default.Add,
+                        onClick = { dialog = LiveDialog.AddXtream }
+                    )
+                    SettingsActionRow(
+                        title = context.getString(R.string.iptv_settings_add_stalker_ministra_portal),
+                        subtitle = context.getString(R.string.iptv_settings_use_the_portal_url_and_mac_address_supplied),
+                        leadingIcon = Icons.Default.Add,
+                        onClick = { dialog = LiveDialog.AddStalker }
+                    )
+                    SettingsActionRow(
+                        title = context.getString(R.string.iptv_addon_add_title),
+                        subtitle = context.getString(R.string.iptv_addon_add_subtitle),
+                        leadingIcon = Icons.Default.Add,
+                        onClick = { dialog = LiveDialog.AddFromAddon }
                     )
                     SettingsSectionLabel(context.getString(R.string.iptv_settings_tv_guides_epg))
                     epgs.forEach { e ->
