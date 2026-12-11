@@ -110,8 +110,8 @@ private fun splitSubtitle(ev: SportsEvent): Pair<String?, String?> {
 /** Where a highlighted row sits in the list: its heading just below the top, so two rows show whole. */
 private val ROW_TOP_INSET = 33.dp
 
-/** The top half of My Sports (Paper aT9Q): 492x188dp HeroCard + 388x188dp Companion. */
-private val TOP_HEIGHT = 188.dp
+/** The top half of My Sports (Paper aT9Q): compact 172dp HeroCard + Companion so Row 1 fits unclipped in 540dp TV viewport. */
+private val TOP_HEIGHT = 172.dp
 private const val ROW_PREVIEW_DELAY_MS = 450L
 
 /** Unified top-left timing label across HeroCard, RowCard, and All Events (Paper aT9Q). */
@@ -266,7 +266,7 @@ internal fun MyTeamsRows(
     Column(Modifier.fillMaxSize().padding(top = SPORTS_TOP, bottom = 8.dp)) {
         Box(Modifier.fillMaxWidth().padding(horizontal = SPORTS_MARGIN)) { header() }
         if (hasTopHero) {
-            Spacer(Modifier.height(14.dp))
+            Spacer(Modifier.height(10.dp))
             Row(
                 Modifier.fillMaxWidth().padding(horizontal = SPORTS_MARGIN).height(TOP_HEIGHT),
                 horizontalArrangement = Arrangement.spacedBy(16.dp)
@@ -354,9 +354,9 @@ internal fun MyTeamsRows(
                     }
                 }
             }
-            Spacer(Modifier.height(14.dp))
+            Spacer(Modifier.height(8.dp))
         } else {
-            Spacer(Modifier.height(14.dp))
+            Spacer(Modifier.height(10.dp))
         }
         androidx.compose.runtime.CompositionLocalProvider(androidx.compose.foundation.gestures.LocalBringIntoViewSpec provides verticalSpec) {
             LazyColumn(
@@ -441,7 +441,7 @@ internal fun MyTeamsRows(
 private fun RowHeader(row: SportsRow, follows: SportsFollows, place: String? = null, modifier: Modifier = Modifier) {
     val colors = FranklinTheme.colors
     val type = FranklinTheme.typography
-    Row(modifier.fillMaxWidth().height(34.dp).padding(top = 8.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+    Row(modifier.fillMaxWidth().height(28.dp).padding(top = 4.dp, bottom = 2.dp), verticalAlignment = Alignment.CenterVertically) {
         when (row.kind) {
             SportsRow.Kind.UPCOMING -> com.jio.franklin.ui.components.FranklinLiveDot()
             SportsRow.Kind.TEAM -> row.team?.let { t ->
@@ -467,9 +467,9 @@ private fun RowHeader(row: SportsRow, follows: SportsFollows, place: String? = n
 
 // ------------------------------------------------------------------ cards (Paper aT9Q)
 
-/** Spacious 2.5-up My Sports rail card (Paper aT9Q): 348 x 192dp, R20, pure white focus fill. */
+/** Spacious 2.5-up My Sports rail card (Paper aT9Q): 348 x 176dp, R20, pure white focus fill (fits unclipped below Hero). */
 private val ROW_CARD_W = 348.dp
-private val ROW_CARD_H = 192.dp
+private val ROW_CARD_H = 176.dp
 private val CARD_RADIUS = RoundedCornerShape(20.dp)
 
 @Composable

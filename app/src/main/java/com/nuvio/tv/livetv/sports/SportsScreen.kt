@@ -719,7 +719,7 @@ fun SportsScreen(
 }
 
 /** How long the video window can have no spot on the page before its picture is let go. */
-private const val HIDE_PICTURE_AFTER_MS = 600L
+private const val HIDE_PICTURE_AFTER_MS = 250L
 
 /** How far down the theme glow reaches (as in the guide). */
 private val SPORTS_GLOW_HEIGHT = 220.dp
@@ -2660,21 +2660,26 @@ private fun GameHeaderCard(
                             else -> false
                         }
                         val (scoreMain, oversSub) = if (showScore) parseCricketScore(s.score) else ("" to null)
+                        var rowFocused by remember { mutableStateOf(false) }
+                        val rowInk = if (rowFocused) colors.onPrimary else if (isDim) colors.onSurfaceVariant else colors.onSurface
+                        val rowMuted = if (rowFocused) colors.onPrimary.copy(alpha = 0.68f) else colors.onSurfaceMuted
                         Row(
                             Modifier
                                 .fillMaxWidth()
-                                .clip(RoundedCornerShape(10.dp))
-                                .teamSelectable { onTeam(s) }
-                                .padding(horizontal = 4.dp, vertical = 4.dp),
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(if (rowFocused) colors.primary else Color.Transparent)
+                                .onFocusChanged { rowFocused = it.isFocused }
+                                .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) { onTeam(s) }
+                                .padding(horizontal = 8.dp, vertical = 6.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
-                            TeamCrestWithStar(s.team, 28.dp, followed = followed(s), cutoutColor = colors.surfaceContainerLow)
+                            TeamCrestWithStar(s.team, 28.dp, followed = followed(s), cutoutColor = if (rowFocused) colors.primary else colors.surfaceContainerLow)
                             Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                 Text(
                                     s.rankedName(),
-                                    style = type.body.copy(fontSize = 16.sp, fontWeight = if (isDim) FontWeight.Medium else FontWeight.SemiBold),
-                                    color = if (isDim) colors.onSurfaceVariant else colors.onSurface,
+                                    style = type.body.copy(fontSize = 16.sp, fontWeight = if (isDim && !rowFocused) FontWeight.Medium else FontWeight.SemiBold),
+                                    color = rowInk,
                                     maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
                                 )
                                 if (isBattingNow) {
@@ -2684,12 +2689,12 @@ private fun GameHeaderCard(
                             if (showScore && scoreMain.isNotBlank()) {
                                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                     if (oversSub != null) {
-                                        Text(oversSub, style = type.monoTag.copy(fontSize = 10.sp), color = colors.onSurfaceMuted, maxLines = 1)
+                                        Text(oversSub, style = type.monoTag.copy(fontSize = 10.sp), color = rowMuted, maxLines = 1)
                                     }
                                     Text(
                                         scoreMain,
-                                        style = type.monoValue.copy(fontSize = 18.sp, fontWeight = if (isDim) FontWeight.SemiBold else FontWeight.Bold),
-                                        color = if (isDim) colors.onSurfaceVariant else colors.onSurface,
+                                        style = type.monoValue.copy(fontSize = 18.sp, fontWeight = if (isDim && !rowFocused) FontWeight.SemiBold else FontWeight.Bold),
+                                        color = rowInk,
                                         maxLines = 1
                                     )
                                 }
