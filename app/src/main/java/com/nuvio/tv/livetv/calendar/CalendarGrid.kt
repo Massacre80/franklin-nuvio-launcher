@@ -19,6 +19,8 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -26,6 +28,14 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -73,6 +83,11 @@ private val PANEL_THUMB_GAP = 10.dp
 
 /** Today's date sits on a filled circle this big (the rest of the date line is as tall). */
 private val TODAY_DOT = 20.dp
+/** A month cell's date line (Paper: 18dp, today's circle overflows it by 1dp and sits 3dp left). */
+private val DATE_ROW = 18.dp
+private val TODAY_DOT_PULL = 3.dp
+/** Between the lines of what's on in a month cell. */
+private val CELL_LINE_GAP = 1.dp
 
 /** First day of the week where you are (Sunday in the US). */
 internal fun firstDayOfWeek(locale: Locale = Locale.getDefault()): DayOfWeek = WeekFields.of(locale).firstDayOfWeek
@@ -169,6 +184,29 @@ internal fun CalendarGrid(
     fun cell(day: LocalDate) = cellFocus.getOrPut(day) { FocusRequester() }
     val panelFocus = remember { FocusRequester() }
     val list = byDay[selected].orEmpty()
+    // Down from the last week, Right from the last day, Left from the 1st: the neighbouring month
+    // (its days are greyed and skipped here, so focus would otherwise stop dead at the edge).
+    var pendingFocus by remember { mutableStateOf<LocalDate?>(null) }
+    LaunchedEffect(pendingFocus, month) {
+        val d = pendingFocus ?: return@LaunchedEffect
+        if (YearMonth.from(d) != month) return@LaunchedEffect
+        androidx.compose.runtime.withFrameNanos { }
+        runCatching { cell(d).requestFocus() }
+        pendingFocus = null
+    }
+    val edgeKeys = Modifier.onPreviewKeyEvent { ev ->
+        if (span != GridSpan.MONTH || ev.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+        val col = (selected.dayOfWeek.value - firstDow.value + 7) % 7
+        val target = when (ev.key) {
+            Key.DirectionDown -> selected.plusDays(7)
+            Key.DirectionRight -> if (col < 6) selected.plusDays(1) else null
+            Key.DirectionLeft -> if (col > 0) selected.minusDays(1) else null
+            else -> null
+        }?.takeIf { YearMonth.from(it) != month } ?: return@onPreviewKeyEvent false
+        pendingFocus = target
+        onSelect(target)
+        true
+    }
 
     Row(
         Modifier.fillMaxSize().padding(
@@ -184,6 +222,7 @@ internal fun CalendarGrid(
                 Modifier
                     .weight(1f)
                     .fillMaxWidth()
+                    .then(edgeKeys)
                     // Coming in (Down from the header, Left from the list): the selected day.
                     .focusProperties { onEnter = { runCatching { cell(selected).requestFocus() } } }
                     .focusGroup(),
@@ -265,10 +304,10 @@ private fun ColumnScope.DayCellContent(
     val main = FranklinGridCellDefaults.contentColor(focused, enabled)
     val sub = FranklinGridCellDefaults.secondaryContentColor(focused, enabled)
     val past = day.isBefore(today)
-    Box(Modifier.height(TODAY_DOT), contentAlignment = Alignment.CenterStart) {
+    Box(Modifier.height(DATE_ROW), contentAlignment = Alignment.CenterStart) {
         if (day == today) {
             Box(
-                Modifier.size(TODAY_DOT).clip(CircleShape).background(if (focused) colors.onPrimary else colors.primary),
+                Modifier.offset(x = -TODAY_DOT_PULL).requiredSize(TODAY_DOT).clip(CircleShape).background(if (focused) colors.onPrimary else colors.primary),
                 contentAlignment = Alignment.Center
             ) {
                 Text(
@@ -288,10 +327,11 @@ private fun ColumnScope.DayCellContent(
     if (list.isEmpty() || !enabled) return
     Spacer(Modifier.height(FranklinGridCellDefaults.HeadingGap))
     BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
-        val line = with(LocalDensity.current) { type.caption.lineHeight.toDp() }
-        val fit = (maxHeight / line).toInt()
+        // Paper: 15dp lines 1dp apart.
+        val line = with(LocalDensity.current) { type.caption.lineHeight.toDp() } + CELL_LINE_GAP
+        val fit = ((maxHeight + CELL_LINE_GAP) / line).toInt()
         val shown = if (list.size <= fit) list else list.take((fit - 1).coerceAtLeast(0))
-        Column {
+        Column(verticalArrangement = Arrangement.spacedBy(CELL_LINE_GAP)) {
             shown.forEach { e ->
                 val ink = if (past) sub else main
                 if (isOnNow(e, now)) LiveLine(shortName(e), ink) else Text(
@@ -335,7 +375,12 @@ private fun DayPanel(
             return@Column
         }
         LazyColumn(
-            modifier = Modifier.weight(1f).fillMaxWidth().keepFocusIn(right = true, down = true),
+            // Cut off at the bottom like the end of the group (the grid's rounded corners), not square.
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxWidth()
+                .clip(androidx.compose.foundation.shape.RoundedCornerShape(bottomStart = FranklinShapes.CardRadius, bottomEnd = FranklinShapes.CardRadius))
+                .keepFocusIn(right = true, down = true),
             verticalArrangement = Arrangement.spacedBy(FranklinShapes.GroupGap)
         ) {
             itemsIndexed(entries, key = { _, e -> e.key }) { i, e ->
@@ -394,7 +439,14 @@ private fun PanelThumb(e: CalendarEntry, shape: androidx.compose.ui.graphics.Sha
                 model = art, contentDescription = null,
                 contentScale = if (e.kind == CalendarKind.GAME) ContentScale.Fit else ContentScale.Crop,
                 modifier = Modifier.fillMaxSize()
-            )
+            ) else (e.league ?: e.note)?.let {
+                // A game with no picture: its competition, not an empty box.
+                Text(
+                    it, style = type.caption.copy(fontWeight = FontWeight.SemiBold), color = colors.onSurfaceVariant,
+                    maxLines = 2, overflow = TextOverflow.Ellipsis, textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                    modifier = Modifier.padding(horizontal = FranklinShapes.NestedMinCorner)
+                )
+            }
         }
     }
 }
@@ -433,7 +485,7 @@ private fun androidx.compose.foundation.layout.RowScope.PanelText(
                 FranklinLiveDot()
                 Spacer(Modifier.width(FranklinShapes.NestedMinCorner))
             }
-            Text(line, style = type.caption, color = sub, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(line, style = type.caption.copy(fontWeight = FontWeight.Medium), color = sub, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
     }
 }
@@ -553,8 +605,12 @@ private fun WeekGrid(
         .firstOrNull { byDay[it].orEmpty().isNotEmpty() }
     val rowState = androidx.compose.foundation.lazy.rememberLazyListState()
     // A new week (the stepper): its selected day on screen, with the day before it for context.
+    // scrollToItem lines the item up with the list's edge, not its content padding: step back by
+    // the padding so that day sits on the screen margin (Paper Calendar · Week), not cut off at x=0.
+    val marginPx = with(androidx.compose.ui.platform.LocalDensity.current) { FranklinLayout.ScreenMarginHorizontal.roundToPx() }
     androidx.compose.runtime.LaunchedEffect(start) {
-        rowState.scrollToItem((days.indexOf(selected) - 1).coerceAtLeast(0))
+        val index = (days.indexOf(selected) - 1).coerceAtLeast(0)
+        if (index == 0) rowState.scrollToItem(0) else rowState.scrollToItem(index, -marginPx)
     }
     androidx.compose.foundation.lazy.LazyRow(
         state = rowState,

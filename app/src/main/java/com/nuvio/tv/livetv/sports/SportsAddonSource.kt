@@ -414,11 +414,17 @@ class SportsAddonSource @Inject constructor(
                 val info = listOfNotNull(s.name, s.title, s.description).joinToString(" ")
                 // "Support Us" / donation entries in the stream list aren't the game.
                 if (NOT_A_STREAM.containsMatchIn(info)) return@mapNotNull null
-                val first = listOfNotNull(s.name, s.title ?: s.description?.lineSequence()?.firstOrNull())
-                    .map { it.trim() }.filter { it.isNotEmpty() }
-                    .joinToString(" · ").take(70)
+                val first = cleanStreamLabel(listOfNotNull(s.name, s.title ?: s.description?.lineSequence()?.firstOrNull()))
                 AddonStream(link, first.ifBlank { g.addon.displayName }, s.behaviorHints?.proxyHeaders?.request.orEmpty(), info)
-            }.distinctBy { it.url }.take(MAX_STREAMS)
+            }.distinctBy { it.url }.take(MAX_STREAMS).let { list ->
+                // Several streams with the same name: number them ("… 2", "… 3") so the rows differ.
+                val seen = HashMap<String, Int>()
+                list.map { st ->
+                    val n = (seen[st.label] ?: 0) + 1
+                    seen[st.label] = n
+                    if (n == 1) st else st.copy(label = "${st.label} ${n}")
+                }
+            }
             else -> emptyList()
         }
     }
@@ -439,6 +445,28 @@ class SportsAddonSource @Inject constructor(
     )
 
     companion object {
+        /**
+         * An addon stream's name as a channel name: no emoji or decoration, no filler ("Auto",
+         * "Buffer-free", "auto q…") and no quality (shown on its own), parts joined with " · ".
+         */
+        internal fun cleanStreamLabel(parts: List<String>): String {
+            val noise = Regex(
+                "^(auto( ?q(uality)?)?|buffer[- ]?free|multi|direct|stream|link|watch|hd|fhd|uhd|sd|4k|\\d{3,4}p|\\d+ ?fps)$",
+                RegexOption.IGNORE_CASE
+            )
+            val chunks = parts.flatMap { it.split('•', '·', '|', '\n', '\r') }
+                .map { chunk ->
+                    chunk.filter { ch ->
+                        val t = Character.getType(ch)
+                        ch != '\uFE0F' && ch != '\u200D' && !Character.isSurrogate(ch) &&
+                            t != Character.OTHER_SYMBOL.toInt() && t != Character.MODIFIER_SYMBOL.toInt()
+                    }.replace(Regex("\\s+"), " ").trim().trim('-', ':', ',', '.', '[', ']', '(', ')').trim()
+                }
+                .filter { it.length > 1 && !noise.matches(it) }
+                .distinctBy { it.lowercase() }
+            return chunks.take(2).joinToString(" · ").take(48).trim()
+        }
+
         const val SOURCE_ID = "addon:sports"
 
         /** Recommended when a finished game has no replays and you don't have it. */

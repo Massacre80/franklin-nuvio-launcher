@@ -133,6 +133,9 @@ private val HEADER_GAP = 8.dp
 private val STEPPER_LABEL_W = 104.dp
 /** Space between media tiles in a row or grid, and between agenda rows' cards. */
 private val CARD_GAP = 14.dp
+/** Paper Calendar agenda: 14dp from the date column to the first card, 16dp between cards. */
+private val CARD_LEAD = 14.dp
+private val AGENDA_CARD_GAP = 16.dp
 /** The agenda's date column. */
 private val DATE_COL_W = 64.dp
 /** Airing today and Following: posters across. */
@@ -462,7 +465,7 @@ fun CalendarScreen(
                         onNext = { gridDay = gridStep(span, gridDay, forward = true, today = LocalDate.now()) },
                         onClick = { gridDay = LocalDate.now() },
                         labelMinWidth = STEPPER_LABEL_W,
-                        contentDescription = (if (span == GridSpan.MONTH) "Month" else "Week") + ". Left or Right to change, OK for today"
+                        contentDescription = (if (span == GridSpan.MONTH) "Month" else "Week") + ". Hold OK for today"
                     )
                 }
                 Spacer(Modifier.weight(1f))
@@ -933,8 +936,8 @@ private fun AgendaRows(
                     state = rowStates.getOrPut(rowKey) {
                         LazyListState(restoreAt?.takeIf { it.second == rowKey }?.let { (it.third - 1).coerceAtLeast(0) } ?: 0)
                     },
-                    contentPadding = PaddingValues(start = CARD_GAP, end = EDGE),
-                    horizontalArrangement = Arrangement.spacedBy(CARD_GAP)
+                    contentPadding = PaddingValues(start = CARD_LEAD, end = EDGE),
+                    horizontalArrangement = Arrangement.spacedBy(AGENDA_CARD_GAP)
                 ) {
                     itemsIndexed(r.list, key = { _, e -> e.key }) { i, e ->
                         EntryCard(

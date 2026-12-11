@@ -53,6 +53,8 @@
     <uses-permission android:name="android.permission.QUERY_ALL_PACKAGES" tools:ignore="QueryAllPackagesPermission" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+    <!-- Uninstall from an app's long-press menu (the system still asks to confirm). -->
+    <uses-permission android:name="android.permission.REQUEST_DELETE_PACKAGES" />
     <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
@@ -66,6 +68,9 @@
     <!-- Android 13+: granted automatically (SCHEDULE_EXACT_ALARM isn't on Android 14+), so
          recordings start on time and can run in the background with the app closed. -->
     <uses-permission android:name="android.permission.USE_EXACT_ALARM" />
+    <!-- Franklin: lets the launcher turn off SurfaceFlinger's HW overlays at start (FranklinDisplayFix). -->
+    <uses-permission android:name="android.permission.HARDWARE_TEST"
+        tools:ignore="ProtectedPermissions" />
     <!-- Live TV fork: recordings to a folder the user picks on a USB drive (Android 11+), for boxes
          that don't give apps their own folder on the drive. Only asked for when a folder is picked. -->
     <uses-permission android:name="android.permission.MANAGE_EXTERNAL_STORAGE"

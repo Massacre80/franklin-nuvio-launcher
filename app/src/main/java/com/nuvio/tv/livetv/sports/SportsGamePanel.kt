@@ -48,7 +48,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.nuvio.tv.livetv.ui.LiveText
 import com.nuvio.tv.livetv.ui.glass
 import com.nuvio.tv.ui.theme.NuvioTheme
 import kotlinx.coroutines.delay
@@ -316,7 +315,7 @@ private fun LiveTableView(t: LiveTable, leagueId: String) {
     Row(Modifier.fillMaxWidth().padding(horizontal = 6.dp), verticalAlignment = Alignment.CenterVertically) {
         LiveText("#", color = SportsLook.Dim, size = 10.sp, weight = FontWeight.Black, modifier = Modifier.width(24.dp))
         Spacer(Modifier.width(18.dp))
-        LiveText("TEAM", color = SportsLook.Dim, size = 10.sp, weight = FontWeight.Black, modifier = Modifier.weight(1f))
+        LiveText("Team", color = SportsLook.Dim, size = 10.sp, weight = FontWeight.Black, modifier = Modifier.weight(1f))
         listOf("P", "GD", "PTS").forEach {
             LiveText(it, color = SportsLook.Dim, size = 10.sp, weight = FontWeight.Black, modifier = Modifier.width(38.dp), align = TextAlign.End)
         }

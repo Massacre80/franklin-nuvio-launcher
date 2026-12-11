@@ -99,6 +99,9 @@ fun NuvioTheme(
         // The Franklin design system (tv-ui/core-ui) that every Franklin component reads.
         com.jio.franklin.ui.theme.LocalFranklinColors provides DefaultFranklinColors,
         com.jio.franklin.ui.theme.LocalFranklinTypography provides com.jio.franklin.ui.theme.DefaultFranklinTypography,
+        // Scrolling to off-screen items: the same eased glide and edge room everywhere (FranklinScroll).
+        androidx.compose.foundation.gestures.LocalBringIntoViewSpec provides
+            com.jio.franklin.ui.motion.rememberFranklinBringIntoViewSpec(),
         LocalNuvioColors provides colorScheme,
         LocalNuvioExtendedColors provides extendedColors,
         LocalNuvioTextStyles provides textStyles,

@@ -1,5 +1,7 @@
 package com.nuvio.tv.livetv.ui
 
+import androidx.compose.ui.graphics.toArgb
+
 import com.nuvio.tv.livetv.model.EpgProgram
 import com.nuvio.tv.livetv.model.LiveSubtitleAppearance
 
@@ -322,6 +324,13 @@ private fun backdropBlobs(styleKey: String): List<Blob> {
 /** Resolve the current theme/AMOLED background without changing the saved backdrop choice. */
 @Composable
 internal fun resolveBackdrop(style: String): String {
+    // "Match Theme" (the default) is the launcher's own flat surface, the same as Home, Discover
+    // and Settings: no coloured blobs or glow, so the background doesn't change between screens.
+    // The coloured backdrops are still there to pick on purpose.
+    if (GuideBackdrops.normalize(style) == "auto" && !style.startsWith("auto:")) {
+        val surface = com.jio.franklin.ui.theme.FranklinTheme.colors.surface
+        return GuideColors.FLAT_PREFIX + (surface.toArgb().toLong() and 0xFFFFFFFFL)
+    }
     return GuideColors.backdrop(style, NuvioTheme.colors)
 }
 
@@ -330,6 +339,7 @@ internal fun resolveBackdrop(style: String): String {
 internal fun Modifier.guideBackdrop(styleKey: String): Modifier {
     val style = resolveBackdrop(styleKey)
     if (style == GuideColors.BLACK_BACKDROP) return this.background(Color.Black)
+    GuideColors.flatColor(style)?.let { return this.background(it) }
     // One modifier per style, kept across redraws. Built fresh on every pass, its picture was
     // painted again (by the processor, five full-screen gradients) each time anything on the
     // screen changed: that was the guide's freezing.
@@ -371,6 +381,10 @@ private fun backdropBrushes(style: String, w: Float, h: Float): List<Brush> {
 internal fun androidx.compose.ui.graphics.drawscope.DrawScope.drawGuideBackdrop(style: String, w: Float, h: Float) {
     if (style == GuideColors.BLACK_BACKDROP) {
         drawRect(Color.Black, size = androidx.compose.ui.geometry.Size(w, h))
+        return
+    }
+    GuideColors.flatColor(style)?.let {
+        drawRect(it, size = androidx.compose.ui.geometry.Size(w, h))
         return
     }
     drawRect(backdropBase(style), size = androidx.compose.ui.geometry.Size(w, h))
@@ -611,7 +625,7 @@ internal object DeadLogos {
 @Composable
 internal fun ThemeGlow(backdrop: String, modifier: Modifier = Modifier) {
     val style = resolveBackdrop(backdrop)
-    if (style == GuideColors.BLACK_BACKDROP) return
+    if (style == GuideColors.BLACK_BACKDROP || GuideColors.flatColor(style) != null) return
     val accent = NuvioTheme.colors.Secondary
     val top = NuvioTheme.colors.BackgroundElevated
     Box(modifier = modifier.drawBehind { drawThemeGlow(accent, top, size.width, size.height, style) })
@@ -622,7 +636,7 @@ internal fun ThemeGlow(backdrop: String, modifier: Modifier = Modifier) {
  * rounded corners in exactly the colors behind them.
  */
 internal fun androidx.compose.ui.graphics.drawscope.DrawScope.drawThemeGlow(accent: Color, top: Color, w: Float, h: Float, backdrop: String) {
-    if (backdrop == GuideColors.BLACK_BACKDROP) return
+    if (backdrop == GuideColors.BLACK_BACKDROP || GuideColors.flatColor(backdrop) != null) return
     val strength = if (accent.luminance() > 0.8f) 0.08f else 0.16f
     drawRect(
         Brush.verticalGradient(listOf(top.copy(alpha = 0.85f), Color.Transparent), startY = 0f, endY = h),
@@ -1049,33 +1063,48 @@ internal fun PlayerStatusMessage(
     detail: String?,
     modifier: Modifier = Modifier,
     /** The small guide preview (smaller text) rather than full screen. */
-    compact: Boolean = false
+    compact: Boolean = false,
+    /** Show the animated loader (loading, buffering, reconnecting). */
+    loading: Boolean = false,
+    /** A problem the user must act on (red accent instead of the loader). */
+    problem: Boolean = false
 ) {
-    Column(
+    // Paper design system: a surface-container card with the outline, 14/20 radius, the
+    // accent loader on the left; replaces the plain black box.
+    val c = com.jio.franklin.ui.theme.FranklinTheme.colors
+    val shape = RoundedCornerShape(if (compact) 14.dp else 20.dp)
+    androidx.compose.foundation.layout.Row(
         modifier = modifier
             .padding(if (compact) 8.dp else 32.dp)
-            .widthIn(max = if (compact) 480.dp else 760.dp)
-            .clip(RoundedCornerShape(if (compact) 8.dp else 12.dp))
-            .background(Color.Black.copy(alpha = 0.65f))
-            .padding(horizontal = if (compact) 10.dp else 20.dp, vertical = if (compact) 6.dp else 12.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(if (compact) 2.dp else 4.dp)
+            .widthIn(max = if (compact) 420.dp else 560.dp)
+            .clip(shape)
+            .background(c.surfaceContainer.copy(alpha = 0.94f))
+            .border(1.dp, c.outline, shape)
+            .padding(horizontal = if (compact) 12.dp else 20.dp, vertical = if (compact) 10.dp else 16.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(if (compact) 10.dp else 16.dp)
     ) {
-        LiveText(
-            title,
-            color = Color.White,
-            size = if (compact) 14.sp else 18.sp,
-            weight = FontWeight.SemiBold,
-            align = TextAlign.Center
-        )
-        if (!detail.isNullOrBlank()) {
-            LiveText(
-                detail,
-                color = Color.White.copy(alpha = 0.8f),
-                size = if (compact) 12.sp else 15.sp,
-                maxLines = if (compact) 4 else 6,
-                align = TextAlign.Center
+        when {
+            loading -> com.jio.franklin.ui.components.FranklinSpinner(size = if (compact) 22.dp else 28.dp)
+            problem -> Box(
+                Modifier.size(if (compact) 8.dp else 10.dp).clip(androidx.compose.foundation.shape.CircleShape).background(c.error)
             )
+        }
+        Column(verticalArrangement = Arrangement.spacedBy(if (compact) 2.dp else 4.dp)) {
+            LiveText(
+                title,
+                color = c.onSurface,
+                size = if (compact) 13.sp else 16.sp,
+                weight = FontWeight.SemiBold
+            )
+            if (!detail.isNullOrBlank()) {
+                LiveText(
+                    detail,
+                    color = c.onSurfaceVariant,
+                    size = if (compact) 11.sp else 13.sp,
+                    maxLines = if (compact) 3 else 5
+                )
+            }
         }
     }
 }

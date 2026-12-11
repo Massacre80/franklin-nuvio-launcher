@@ -294,6 +294,19 @@ class LiveTvPlaybackController @Inject constructor(
     }
 
     /** The buffer couldn't keep up (or the stream won't record): play this channel directly. */
+    /**
+     * The server itself failed (no connection, a timeout, or an error answer such as Cloudflare's
+     * 52x or a 5xx/4xx), not the stream's content: worth trying a backup server.
+     */
+    private fun isServerFailure(error: PlaybackException): Boolean = when (error.errorCode) {
+        PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED,
+        PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT,
+        PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS,
+        PlaybackException.ERROR_CODE_IO_UNSPECIFIED,
+        PlaybackException.ERROR_CODE_TIMEOUT -> true
+        else -> false
+    }
+
     private fun bufferFailed() {
         val ch = currentChannel ?: return
         bufferFailedKey = ch.key
@@ -512,16 +525,21 @@ class LiveTvPlaybackController @Inject constructor(
     @Volatile private var pausedWhileHidden: String? = null
 
     /**
-     * The Sports page's video window has nowhere to go (Follow Teams & Leagues and the like): a
-     * replay or highlight waits paused until it's back, rather than playing on unseen (some boxes
-     * lost their picture altogether doing that). A live channel keeps playing; only its picture stops.
+     * The Sports page's video window has nowhere to go (My Sports, All Events, Tables, or an
+     * unmatched game page): pause clips so they resume when visible again, and stop live TV
+     * playback so an unrelated live channel never keeps playing invisibly in the background.
      */
     fun setPictureHidden(hidden: Boolean) {
         val p = _player ?: return
         if (hidden) {
-            if (playingClip() && p.playWhenReady) {
-                pausedWhileHidden = currentChannel?.key
-                p.playWhenReady = false
+            if (playingClip()) {
+                if (p.playWhenReady) {
+                    pausedWhileHidden = currentChannel?.key
+                    p.playWhenReady = false
+                }
+            } else if (currentChannel != null || p.isPlaying || p.playWhenReady) {
+                pausedWhileHidden = null
+                stop()
             }
         } else {
             val key = pausedWhileHidden ?: return
@@ -2595,6 +2613,7 @@ class LiveTvPlaybackController @Inject constructor(
 
         override fun onPlaybackStateChanged(playbackState: Int) {
             if (pendingProviderTune?.isActive == true) return
+            if (playbackState == Player.STATE_READY) (currentUrl ?: currentChannel?.url)?.let { com.nuvio.tv.livetv.data.XtreamFailover.worked(it) }
             _state.value = _state.value.copy(
                 isBuffering = playbackState == Player.STATE_BUFFERING,
                 error = if (playbackState == Player.STATE_READY) null else _state.value.error,
@@ -2782,6 +2801,20 @@ class LiveTvPlaybackController @Inject constructor(
             if (error.errorCode == PlaybackException.ERROR_CODE_BEHIND_LIVE_WINDOW && p != null) {
                 p.seekToDefaultPosition()
                 p.prepare()
+                return
+            }
+            // An Xtream login with backup servers: the server didn't answer or sent an error.
+            // Switch the login to its next server and play the same channel from there.
+            val failedLink = currentUrl ?: ch?.url
+            if (ch != null && p != null && failedLink != null && isServerFailure(error) &&
+                com.nuvio.tv.livetv.data.XtreamFailover.failed(failedLink)
+            ) {
+                com.nuvio.tv.livetv.model.LiveTvLoadReport.add(
+                    "Channel ${ch.name}: server failed (${error.errorCodeName}); playing it from backup server ${com.nuvio.tv.livetv.data.XtreamFailover.serverOf(failedLink)}"
+                )
+                p.setMediaSource(buildMediaSource(failedLink, ch.headers, isLive = _state.value.catchupTitle == null))
+                p.prepare()
+                p.playWhenReady = true
                 return
             }
             if (_state.value.catchupTitle != null) com.nuvio.tv.livetv.model.LiveTvLoadReport.add(

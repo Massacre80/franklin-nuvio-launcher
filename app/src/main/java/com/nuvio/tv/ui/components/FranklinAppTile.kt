@@ -5,6 +5,12 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.PushPin
+import androidx.tv.material3.Icon
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
@@ -27,6 +33,8 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.em
+import androidx.compose.ui.unit.sp
 import androidx.tv.material3.Border
 import androidx.tv.material3.ClickableSurfaceDefaults
 import androidx.tv.material3.ExperimentalTvMaterial3Api
@@ -50,11 +58,35 @@ object FranklinAppTileDefaults {
     val IconSize = 26.dp
 }
 
+/** Paper's tile edge: a white hairline (8%), so the tile keeps its tint instead of a grey outline. */
+private val TileHairline = Color.White.copy(alpha = 0.08f)
+
+@Composable
+private fun rememberTint(visual: AppTileVisual?): Brush {
+    val base = FranklinTheme.colors.surfaceContainer
+    val tint = visual?.tintColor?.let { Color(it) } ?: base
+    // 135 degrees: the tint top-left fading to the tile colour bottom-right.
+    return remember(tint, base) {
+        Brush.linearGradient(listOf(tint, base), start = Offset.Zero, end = Offset(Float.POSITIVE_INFINITY, Float.POSITIVE_INFINITY))
+    }
+}
+
+@Composable
+private fun TileLogo(visual: AppTileVisual?, size: androidx.compose.ui.unit.Dp, focused: Boolean) {
+    visual?.foreground?.let { bmp ->
+        val image = remember(bmp) { bmp.asImageBitmap() }
+        // A white or pastel logo would vanish on the focused (white) tile: draw it in the tile's ink there.
+        val ink = FranklinTheme.colors.onPrimary
+        val filter = if (focused && visual.lightLogo) androidx.compose.ui.graphics.ColorFilter.tint(ink) else null
+        Image(bitmap = image, contentDescription = null, contentScale = ContentScale.Fit, colorFilter = filter, modifier = Modifier.size(size))
+    }
+}
+
 /**
- * An app tile (Paper "Pinned app"): the app's icon and name on a soft tint of the icon's colour.
- * Focused, the whole tile fills primary with onPrimary text (Paper "Filled Focused"), no ring.
- * [visual] comes from InstalledAppsViewModel.tileVisual, so the icon (icon pack, picked image or
- * the app's own) is the same wherever the tile is shown.
+ * An app tile (Paper "Pinned app", Home): the app's logo and name on a faint tint of the logo's
+ * colour, with a white hairline edge. Focused, the whole tile fills primary with onPrimary text
+ * (Paper "Filled Focused"), no ring. [visual] comes from InstalledAppsViewModel.tileVisual, so the
+ * logo (plate removed, trimmed, same size for every app) is the same wherever the tile is shown.
  */
 @OptIn(ExperimentalTvMaterial3Api::class)
 @Composable
@@ -65,15 +97,15 @@ fun FranklinAppTile(
     modifier: Modifier = Modifier,
     onLongClick: (() -> Unit)? = null,
     onFocused: () -> Unit = {},
+    /** Being carried by Move: an outline shows it is picked up. */
+    moving: Boolean = false,
+    /** A small pin in the corner: the app is pinned to Home (the Apps page shows it). */
+    showPin: Boolean = false,
 ) {
     val colors = FranklinTheme.colors
     var focused by remember { mutableStateOf(false) }
     val shape = RoundedCornerShape(FranklinAppTileDefaults.Radius)
-    val base = colors.surfaceContainer
-    val tint = visual?.tintColor?.let { Color(it) } ?: base
-    val gradient = remember(tint, base) {
-        Brush.linearGradient(listOf(tint, base), start = Offset.Zero, end = Offset(Float.POSITIVE_INFINITY, Float.POSITIVE_INFINITY))
-    }
+    val gradient = rememberTint(visual)
     Surface(
         onClick = onClick,
         onLongClick = onLongClick,
@@ -93,33 +125,34 @@ fun FranklinAppTile(
             focusedContentColor = colors.onPrimary
         ),
         border = ClickableSurfaceDefaults.border(
-            border = Border(BorderStroke(1.dp, colors.outline), shape = shape),
-            focusedBorder = Border.None
+            border = Border(BorderStroke(1.dp, TileHairline), shape = shape),
+            focusedBorder = if (moving) Border(BorderStroke(2.dp, colors.onSurfaceVariant), inset = 3.dp, shape = shape) else Border.None
         ),
         scale = ClickableSurfaceDefaults.scale(focusedScale = 1.0f)
     ) {
-        Row(
-            modifier = Modifier
-                .fillMaxSize()
-                .then(if (focused) Modifier else Modifier.background(gradient, shape))
-                .padding(horizontal = 14.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(9.dp, Alignment.CenterHorizontally)
-        ) {
-            visual?.foreground?.let { bmp ->
-                Image(
-                    bitmap = bmp.asImageBitmap(),
-                    contentDescription = null,
-                    contentScale = ContentScale.Fit,
-                    modifier = Modifier.size(FranklinAppTileDefaults.IconSize)
+        Box(Modifier.fillMaxSize().then(if (focused) Modifier else Modifier.background(gradient, shape))) {
+            Row(
+                modifier = Modifier.fillMaxSize().padding(horizontal = 14.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(9.dp, Alignment.CenterHorizontally)
+            ) {
+                TileLogo(visual, FranklinAppTileDefaults.IconSize, focused)
+                Text(
+                    text = app.label,
+                    style = FranklinTheme.typography.sidebarLabel.copy(fontWeight = FontWeight.SemiBold),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
                 )
             }
-            Text(
-                text = app.label,
-                style = FranklinTheme.typography.sidebarLabel.copy(fontWeight = FontWeight.SemiBold),
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
+            if (showPin) {
+                Icon(
+                    imageVector = Icons.Filled.PushPin,
+                    contentDescription = "Pinned to Home",
+                    tint = if (focused) colors.onPrimary.copy(alpha = 0.7f) else colors.onSurfaceVariant,
+                    modifier = Modifier.align(Alignment.TopEnd).padding(top = 7.dp, end = 9.dp).size(11.dp)
+                )
+            }
         }
     }
 }
+

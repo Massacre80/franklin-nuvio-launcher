@@ -188,8 +188,12 @@ class LayoutPreferenceDataStore @Inject constructor(
             ?: CalendarViewMode.MONTH
     }
 
+    // Franklin has no first-run layout picker: Home is always the launcher's own layout (Modern
+    // unless changed in Settings). Defaulting to "not chosen" left a fresh install (or one whose
+    // layout settings were reset) ignoring every link sent to it: the assistant's results, Quick
+    // Settings' shortcuts, Continue Watching launches. Only an explicit false keeps it unchosen.
     val hasChosenLayout: Flow<Boolean> = profileFlow { prefs ->
-        prefs[hasChosenKey] ?: false
+        prefs[hasChosenKey] ?: true
     }
 
     val heroCatalogSelections: Flow<List<String>> = profileFlow { prefs ->

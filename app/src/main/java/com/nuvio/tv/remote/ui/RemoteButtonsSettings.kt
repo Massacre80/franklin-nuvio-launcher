@@ -8,6 +8,15 @@ import android.content.ContextWrapper
 import android.view.KeyEvent as AndroidKeyEvent
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import com.nuvio.tv.ui.screens.settings.SettingsChoiceChip
+import com.jio.franklin.ui.theme.FranklinTheme
+import com.jio.franklin.ui.theme.FranklinShapes
+import com.jio.franklin.ui.components.FranklinPillButton
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -447,7 +456,7 @@ fun RemoteButtonsSettingsContent(
         repeat(12) {
             when {
                 row >= 0 -> listState.scrollToItem(FIRST_BUTTON_ROW + row)
-                target == "find" || target == "add" -> listState.scrollToItem(1)
+                target == "find" || target == "add" -> listState.scrollToItem(0)
             }
             withFrameNanos { }
             if (runCatching { requester.requestFocus(FocusDirection.Enter) }.getOrDefault(false)) {
@@ -466,60 +475,72 @@ fun RemoteButtonsSettingsContent(
             modifier = Modifier.fillMaxWidth().weight(1f).testTag("remote_buttons"),
             state = listState,
             contentPadding = PaddingValues(bottom = 18.dp),
-            verticalArrangement = Arrangement.spacedBy(NuvioTheme.spacing.sm)
+            verticalArrangement = Arrangement.spacedBy(2.dp)
         ) {
             item(key = "screens") {
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                // Which screen's buttons: the settings pages' option chips (34 dp), not big cards.
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                     RemoteScreen.entries.forEach { item ->
-                        RemoteScreenTab(
+                        SettingsChoiceChip(
                             label = stringResource(item.titleRes()),
                             selected = item == screen,
-                            onSelect = { if (screen != item) { screen = item; status = null } },
-                            modifier = Modifier.weight(1f)
+                            onClick = { if (screen != item) { screen = item; status = null } },
+                            onFocused = { if (screen != item) { screen = item; status = null } },
+                            modifier = Modifier
                                 .then(if (item == screen) Modifier.focusRequester(firstFocus) else Modifier)
                                 .testTag("remote_screen_${item.name}")
                         )
                     }
+                    Spacer(Modifier.weight(1f))
+                    val toolsEnabled = !state.loading && !busy && capture == null
+                    FranklinPillButton(
+                        text = stringResource(R.string.remote_guide_find_button),
+                        onClick = { startCapture(GuideCapturePurpose.FIND) },
+                        leadingIcon = Icons.Default.Search, height = 34.dp, enabled = toolsEnabled,
+                        modifier = Modifier.focusRequester(findFocus).testTag("remote_find_button")
+                    )
+                    FranklinPillButton(
+                        text = stringResource(R.string.remote_buttons_add_title),
+                        onClick = { startCapture(GuideCapturePurpose.ADD) },
+                        leadingIcon = Icons.Default.Add, height = 34.dp, enabled = toolsEnabled,
+                        modifier = Modifier.focusRequester(addFocus).testTag("remote_add_button")
+                    )
                 }
             }
-            item(key = "tools") {
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    GuideRow(stringResource(R.string.remote_guide_find_button), { startCapture(GuideCapturePurpose.FIND) },
-                        Modifier.weight(1f).focusRequester(findFocus).testTag("remote_find_button"),
-                        enabled = !state.loading && !busy && capture == null, leadingIcon = Icons.Default.Search)
-                    GuideRow(stringResource(R.string.remote_buttons_add_title), { startCapture(GuideCapturePurpose.ADD) },
-                        Modifier.weight(1f).focusRequester(addFocus).testTag("remote_add_button"),
-                        enabled = !state.loading && !busy && capture == null, leadingIcon = Icons.Default.Add)
-                }
-            }
+            item(key = "tools") { Spacer(Modifier.height(6.dp)) }
             item(key = "status") {
                 val message = visibleError ?: status ?: if (state.loading) stringResource(R.string.remote_guide_wait) else null
                 if (message != null || state.canUndo) Row(
-                    Modifier.fillMaxWidth().background(NuvioTheme.colors.BackgroundCard, NuvioTheme.shapes.badge)
-                        .padding(horizontal = NuvioTheme.spacing.md, vertical = NuvioTheme.spacing.xs),
-                    horizontalArrangement = Arrangement.spacedBy(NuvioTheme.spacing.md),
+                    Modifier.fillMaxWidth().padding(bottom = 6.dp)
+                        .background(FranklinTheme.colors.surfaceContainerLow, FranklinShapes.groupedRow(FranklinShapes.GroupPosition.Single))
+                        .padding(start = 16.dp, end = 6.dp, top = 6.dp, bottom = 6.dp)
+                        .heightIn(min = 34.dp),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(message ?: stringResource(R.string.remote_guide_saved), Modifier.weight(1f).testTag("remote_status"),
-                        color = if (visibleError == null) NuvioTheme.colors.TextSecondary else NuvioTheme.colors.TextPrimary,
-                        style = MaterialTheme.typography.bodyMedium)
-                    if (state.canUndo) GuideRow(stringResource(R.string.remote_guide_undo), {
-                        perform(context.getString(R.string.remote_guide_undone)) { store.undo() }
-                    }, Modifier.widthIn(max = 230.dp).testTag("remote_undo"), enabled = !busy && capture == null,
-                        style = GuideRowStyle.QUIET, leadingIcon = Icons.Default.Undo)
+                        color = if (visibleError == null) FranklinTheme.colors.onSurfaceVariant else FranklinTheme.colors.onSurface,
+                        style = FranklinTheme.typography.body)
+                    if (state.canUndo) FranklinPillButton(
+                        text = stringResource(R.string.remote_guide_undo),
+                        onClick = { perform(context.getString(R.string.remote_guide_undone)) { store.undo() } },
+                        leadingIcon = Icons.Default.Undo, height = 34.dp, enabled = !busy && capture == null,
+                        modifier = Modifier.testTag("remote_undo")
+                    )
                 }
             }
             item(key = "columns") {
-                Row(Modifier.fillMaxWidth().padding(horizontal = 18.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 6.dp, bottom = 4.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     ColumnLabel(stringResource(R.string.remote_buttons_column_button), Modifier.weight(0.3f))
-                    ColumnLabel(stringResource(R.string.remote_press_once), Modifier.weight(0.35f))
-                    ColumnLabel(stringResource(R.string.remote_press_hold), Modifier.weight(0.35f))
+                    ColumnLabel(stringResource(R.string.remote_press_once), Modifier.weight(0.35f).padding(start = 12.dp))
+                    ColumnLabel(stringResource(R.string.remote_press_hold), Modifier.weight(0.35f).padding(start = 12.dp))
                 }
             }
-            items(buttons, key = { it.identity }) { button ->
+            itemsIndexed(buttons, key = { _, it -> it.identity }) { index, button ->
                 val fixed = RemoteCatalog.isProtected(screen, button)
                 val extra = extras.firstOrNull { it.button.canonical() == button.canonical() }
                 ButtonRow(
+                    position = FranklinShapes.groupPosition(index, buttons.size),
                     name = remoteButtonName(context, button, configuration),
                     detail = extra?.label?.takeIf { it.isNotBlank() }?.let {
                         context.getString(R.string.remote_guide_physical_button, remotePhysicalButtonName(context, button, configuration))
@@ -540,6 +561,7 @@ fun RemoteButtonsSettingsContent(
                 }
             }
             item(key = "more") {
+                Spacer(Modifier.height(16.dp))
                 SettingsGroupCard(title = stringResource(R.string.remote_buttons_more)) {
                     if (helperAvailable) SettingsActionRow(
                         title = stringResource(R.string.app_buttons_row_title),
@@ -653,7 +675,7 @@ fun RemoteButtonsSettingsContent(
 
 @Composable
 private fun ColumnLabel(text: String, modifier: Modifier) {
-    Text(text.uppercase(), modifier, color = NuvioTheme.colors.TextSecondary, style = MaterialTheme.typography.labelMedium,
+    Text(text.uppercase(), modifier, color = FranklinTheme.colors.onSurfaceVariant, style = FranklinTheme.typography.caption,
         maxLines = 1, overflow = TextOverflow.Ellipsis)
 }
 
@@ -662,90 +684,81 @@ private fun ListeningReadout(prompt: String, hint: String) {
     GuideReadout(prompt, hint, Modifier.testTag("remote_listening"), emphasized = true)
 }
 
+/**
+ * One button of the table: a grouped settings row (2 dp apart, outer corners on the first and
+ * last) with the button's name and its Press / Hold actions as compact focusable cells.
+ */
 @Composable
-private fun RemoteScreenTab(label: String, selected: Boolean, onSelect: () -> Unit, modifier: Modifier = Modifier) {
-    val shape = settingsRowShape()
-    Card(
-        onClick = onSelect,
-        modifier = modifier.onFocusChanged { if (it.isFocused) onSelect() },
-        colors = CardDefaults.colors(
-            containerColor = if (selected) NuvioTheme.colors.SurfaceVariant else NuvioTheme.colors.BackgroundCard,
-            focusedContainerColor = NuvioTheme.colors.FocusBackground
-        ),
-        shape = CardDefaults.shape(shape),
-        border = CardDefaults.border(
-            border = if (selected) Border(BorderStroke(1.dp, NuvioTheme.colors.Secondary), shape = shape) else Border.None,
-            focusedBorder = Border(NuvioTheme.focusRing.border(2.dp), shape = shape)
-        ),
-        scale = CardDefaults.scale(focusedScale = 1f, pressedScale = 1f)
-    ) {
-        Box(Modifier.fillMaxWidth().heightIn(min = 46.dp).padding(horizontal = 12.dp, vertical = 10.dp), contentAlignment = Alignment.Center) {
-            Text(label, color = NuvioTheme.colors.TextPrimary, style = MaterialTheme.typography.bodyMedium,
-                maxLines = 1, overflow = TextOverflow.Ellipsis)
-        }
-    }
-}
-
-@Composable
-private fun ButtonRow(name: String, detail: String?, cells: @Composable RowScope.() -> Unit) {
+private fun ButtonRow(position: FranklinShapes.GroupPosition, name: String, detail: String?, cells: @Composable RowScope.() -> Unit) {
     Row(
-        Modifier.fillMaxWidth().background(NuvioTheme.colors.BackgroundCard, settingsRowShape())
-            .padding(start = 18.dp, end = 8.dp, top = 6.dp, bottom = 6.dp),
-        horizontalArrangement = Arrangement.spacedBy(10.dp),
+        Modifier.fillMaxWidth()
+            .background(FranklinTheme.colors.surfaceContainerLow, FranklinShapes.groupedRow(position))
+            .heightIn(min = 46.dp)
+            .padding(start = 16.dp, end = 6.dp, top = 5.dp, bottom = 5.dp),
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Column(Modifier.weight(0.3f)) {
-            Text(name, color = NuvioTheme.colors.TextPrimary, style = MaterialTheme.typography.bodyLarge,
+            Text(name, color = FranklinTheme.colors.onSurface, style = FranklinTheme.typography.rowTitle,
                 maxLines = 1, overflow = TextOverflow.Ellipsis)
-            if (detail != null) Text(detail, color = NuvioTheme.colors.TextSecondary, style = MaterialTheme.typography.bodySmall,
+            if (detail != null) Text(detail, color = FranklinTheme.colors.onSurfaceVariant, style = FranklinTheme.typography.caption,
                 maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
         cells()
     }
 }
 
+private val CellShape = RoundedCornerShape(10.dp)
+
 @Composable
 private fun PressCell(text: String, changed: Boolean, fixed: Boolean, onClick: () -> Unit, modifier: Modifier = Modifier) {
-    val shape = settingsRowShape()
+    val colors = FranklinTheme.colors
     if (fixed) {
-        Row(modifier.heightIn(min = 46.dp).padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically,
+        Row(modifier.heightIn(min = 36.dp).padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text(text, Modifier.weight(1f, fill = false), color = NuvioTheme.colors.TextSecondary,
-                style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Tag(stringResource(R.string.remote_buttons_fixed))
+            Text(text, Modifier.weight(1f, fill = false), color = colors.onSurfaceVariant,
+                style = FranklinTheme.typography.body, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Tag(stringResource(R.string.remote_buttons_fixed), focused = false)
         }
         return
     }
+    var focused by remember { mutableStateOf(false) }
     Card(
         onClick = onClick,
-        modifier = modifier,
+        modifier = modifier.onFocusChanged { focused = it.isFocused },
         colors = CardDefaults.colors(
             containerColor = Color.Transparent,
-            focusedContainerColor = NuvioTheme.colors.FocusBackground
+            contentColor = colors.onSurface,
+            focusedContainerColor = colors.focusSurface,
+            focusedContentColor = colors.onFocusSurface
         ),
-        shape = CardDefaults.shape(shape),
-        border = CardDefaults.border(
-            border = Border.None,
-            focusedBorder = Border(NuvioTheme.focusRing.border(2.dp), shape = shape)
-        ),
+        shape = CardDefaults.shape(CellShape),
+        border = CardDefaults.border(border = Border.None, focusedBorder = Border.None),
         scale = CardDefaults.scale(focusedScale = 1f, pressedScale = 1f)
     ) {
-        Row(Modifier.fillMaxWidth().heightIn(min = 46.dp).padding(horizontal = 12.dp, vertical = 8.dp),
+        Row(Modifier.fillMaxWidth().heightIn(min = 36.dp).padding(horizontal = 12.dp, vertical = 6.dp),
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text(text, Modifier.weight(1f, fill = false), color = NuvioTheme.colors.TextPrimary,
-                style = MaterialTheme.typography.bodyMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
-            if (changed) Tag(stringResource(R.string.remote_buttons_changed), strong = true)
+            Text(text, Modifier.weight(1f, fill = false),
+                color = if (focused) colors.onFocusSurface else colors.onSurface,
+                style = FranklinTheme.typography.body, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            if (changed) Tag(stringResource(R.string.remote_buttons_changed), focused = focused, strong = true)
         }
     }
 }
 
 @Composable
-private fun Tag(text: String, strong: Boolean = false) {
+private fun Tag(text: String, focused: Boolean, strong: Boolean = false) {
+    val colors = FranklinTheme.colors
     Text(text,
-        Modifier.background(if (strong) NuvioTheme.colors.Secondary.copy(alpha = .18f) else NuvioTheme.colors.Secondary.copy(alpha = .08f), NuvioTheme.shapes.badge)
-            .padding(horizontal = 8.dp, vertical = 2.dp),
-        color = if (strong) NuvioTheme.colors.TextPrimary else NuvioTheme.colors.TextSecondary,
-        style = MaterialTheme.typography.labelSmall, maxLines = 1)
+        Modifier.background(
+            when {
+                focused -> colors.onFocusSurface.copy(alpha = 0.10f)
+                strong -> colors.surfaceContainerHighest
+                else -> colors.surfaceContainerHigh
+            }, CircleShape
+        ).padding(horizontal = 8.dp, vertical = 2.dp),
+        color = if (focused) colors.onFocusSurface else if (strong) colors.onSurface else colors.onSurfaceVariant,
+        style = FranklinTheme.typography.caption, maxLines = 1)
 }
 
 @Composable

@@ -14,6 +14,11 @@ import com.nuvio.tv.ui.theme.NuvioColorScheme
 internal object GuideColors {
     // Resolved drawing key only: never a saved backdrop choice.
     const val BLACK_BACKDROP = "amoled:black"
+    /** Resolved drawing key for "Match Theme": `flat:<argb>`, one flat colour (the launcher surface). */
+    const val FLAT_PREFIX = "flat:"
+
+    fun flatColor(style: String): Color? =
+        if (style.startsWith(FLAT_PREFIX)) style.removePrefix(FLAT_PREFIX).toLongOrNull()?.let { Color(it.toInt()) } else null
 
     fun backdrop(style: String, colors: NuvioColorScheme): String {
         val key = GuideBackdrops.normalize(style)

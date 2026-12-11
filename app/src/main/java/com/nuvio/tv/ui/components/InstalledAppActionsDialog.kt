@@ -5,6 +5,7 @@ package com.nuvio.tv.ui.components
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Apps
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.Info
@@ -66,6 +67,10 @@ fun InstalledAppActionsDialog(
     onSetHiddenOnPage: ((Boolean) -> Unit)? = null,
     /** When given, a button pins this app to the side menu (or unpins it). */
     onSetPinned: ((Boolean) -> Unit)? = null,
+    /** When given, a button pins this app to Home's "Pinned Apps" row (or unpins it). */
+    onSetOnHome: ((Boolean) -> Unit)? = null,
+    /** When given (and the app can be removed), an Uninstall button asks Android to uninstall it. */
+    onUninstall: (() -> Unit)? = null,
     onDismiss: () -> Unit,
     /** Home was pressed: close this and whatever opened it. */
     onHome: () -> Unit = onDismiss
@@ -101,6 +106,13 @@ fun InstalledAppActionsDialog(
             verticalArrangement = Arrangement.spacedBy(NuvioTheme.spacing.sm)
         ) {
             LauncherRow(stringResource(R.string.app_action_open), icon = Icons.Default.PlayArrow, onClick = { onDismiss(); onOpen() }, modifier = Modifier.focusRequester(first))
+            if (onSetOnHome != null) {
+                LauncherRow(
+                    stringResource(if (app.onHome) R.string.app_action_unpin_home else R.string.app_action_pin_home),
+                    icon = Icons.Default.PushPin,
+                    onClick = { onDismiss(); onSetOnHome(!app.onHome) }
+                )
+            }
             if (onMove != null) LauncherRow(stringResource(R.string.app_action_move), icon = Icons.Default.OpenWith, enabled = canMove, onClick = { onDismiss(); onMove() })
             LauncherRow(stringResource(R.string.app_action_rename), icon = Icons.Default.Edit, onClick = { renaming = true })
             if (iconChooser != null) {
@@ -128,6 +140,9 @@ fun InstalledAppActionsDialog(
                     onClick = { onDismiss(); onSetPinned(!app.pinned) }
                 )
             }
+            if (onUninstall != null && app.removable) {
+                LauncherRow(stringResource(R.string.app_action_uninstall), icon = Icons.Default.Delete, onClick = { onDismiss(); onUninstall() })
+            }
             LauncherRow(stringResource(R.string.app_action_info), icon = Icons.Default.Info, onClick = { onDismiss(); onAppInfo() })
         }
     }
@@ -142,7 +157,7 @@ internal fun appMenuButtonColors() = ButtonDefaults.colors(
 
 /** Rename: a text box prefilled with the current name; Save keeps it, Reset goes back to the app's own name. */
 @Composable
-private fun RenameDialog(app: InstalledApp, onSave: (String?) -> Unit, onDismiss: () -> Unit) {
+internal fun RenameDialog(app: InstalledApp, onSave: (String?) -> Unit, onDismiss: () -> Unit) {
     var text by remember { mutableStateOf(app.label) }
     val field = remember { FocusRequester() }
     LaunchedEffect(Unit) { runCatching { field.requestFocus() } }

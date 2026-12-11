@@ -32,90 +32,133 @@ import com.nuvio.tv.livetv.model.GuideChannelFilters
 import com.nuvio.tv.livetv.model.GuideChannelLanguages
 import com.nuvio.tv.livetv.model.GuideListings
 import java.util.Locale
-
-private enum class FilterPage { FILTERS, LANGUAGE, LISTINGS }
+import androidx.compose.material.icons.filled.Check
 
 @Composable
-internal fun GuideFiltersPanel(
+internal fun guideGearPageTitle(page: GuideGearPage): String = when (page) {
+    GuideGearPage.MAIN -> "Guide display"
+    GuideGearPage.TABS -> "Category tabs"
+    GuideGearPage.FILTERS -> stringResource(R.string.livetv_guide_filters)
+    GuideGearPage.LANGUAGE -> stringResource(R.string.livetv_guide_filter_language)
+    GuideGearPage.LISTINGS -> stringResource(R.string.livetv_guide_filter_listings)
+}
+
+/**
+ * Channel filters, inside the guide's ⚙ sheet (a page that slides in, not a separate popup):
+ * Language and Listings open their own page the same way; a pick goes back to the filters with
+ * the row that opened it focused. Same grouped rows as the rest of the sheet.
+ */
+@Composable
+internal fun GuideFilterPages(
+    page: GuideGearPage,
     state: GuideFilterSession,
-    onDismiss: () -> Unit
+    from: GuideGearPage?,
+    onOpen: (GuideGearPage) -> Unit,
+    onBack: () -> Unit
 ) {
     val filters by state.selection.collectAsStateWithLifecycle()
     val languages by state.languages.collectAsStateWithLifecycle()
     val coverage by state.coverage.collectAsStateWithLifecycle()
-    var page by remember { mutableStateOf(FilterPage.FILTERS) }
-    val selectedFocus = remember(page) { FocusRequester() }
-    val languageName = guideLanguageLabel(filters.language)
-    val listingsName = guideListingsLabel(filters.listings)
-
-    LiveDialog(onDismiss = { if (page == FilterPage.FILTERS) onDismiss() else page = FilterPage.FILTERS }) {
-        LaunchedEffect(page) {
-            androidx.compose.runtime.withFrameNanos { }
-            runCatching { selectedFocus.requestFocus() }
+    val colors = com.jio.franklin.ui.theme.FranklinTheme.colors
+    val focus = remember { FocusRequester() }
+    val languageRow = remember { FocusRequester() }
+    val listingsRow = remember { FocusRequester() }
+    LaunchedEffect(Unit) {
+        kotlinx.coroutines.delay(60)
+        runCatching {
+            when {
+                page != GuideGearPage.FILTERS -> focus
+                from == GuideGearPage.LISTINGS -> listingsRow
+                else -> languageRow
+            }.requestFocus()
         }
-        val title = when (page) {
-            FilterPage.FILTERS -> R.string.livetv_guide_filters
-            FilterPage.LANGUAGE -> R.string.livetv_guide_filter_language
-            FilterPage.LISTINGS -> R.string.livetv_guide_filter_listings
-        }
-        LiveText(stringResource(title), size = 20.sp, weight = FontWeight.Bold)
+    }
+    @Composable
+    fun note(text: String) = androidx.tv.material3.Text(
+        text,
+        style = com.jio.franklin.ui.theme.FranklinTheme.typography.body,
+        color = colors.onSurfaceVariant,
+        modifier = Modifier.padding(horizontal = 4.dp)
+    )
+    @Composable
+    fun choice(label: String, selected: Boolean, onClick: () -> Unit) =
+        com.nuvio.tv.ui.screens.settings.SettingsActionRow(
+            title = label,
+            trailingIcon = if (selected) androidx.compose.material.icons.Icons.Default.Check else null,
+            onClick = onClick,
+            modifier = if (selected) Modifier.focusRequester(focus) else Modifier
+        )
+    Column(
+        Modifier.fillMaxWidth().verticalScroll(rememberScrollState()),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
         when (page) {
-            FilterPage.FILTERS -> {
-                filterRow(Modifier.focusRequester(selectedFocus), stringResource(R.string.livetv_guide_filter_language), languageName) {
-                    page = FilterPage.LANGUAGE
-                }
-                if (filters.language.isNotEmpty() && filters.language != GuideChannelLanguages.UNKNOWN) {
-                    filterRow(label = stringResource(R.string.livetv_guide_filter_include_unknown), value = stringResource(
-                        if (filters.includeUnknown) R.string.livetv_guide_filter_on else R.string.livetv_guide_filter_off
-                    )) { state.update(filters.copy(includeUnknown = !filters.includeUnknown)) }
-                }
-                filterRow(label = stringResource(R.string.livetv_guide_filter_listings), value = listingsName) {
-                    page = FilterPage.LISTINGS
-                }
-                if (filters.listings != GuideListings.ALL && coverage.listingByKey == null) {
-                    LiveText(guideFilterMessage(filters, coverage), size = 12.sp)
-                }
-                if (filters.active) filterRow(label = stringResource(R.string.livetv_guide_filter_clear)) {
-                    state.update(GuideChannelFilters())
-                    runCatching { selectedFocus.requestFocus() }
-                }
-            }
-            FilterPage.LANGUAGE -> {
-                LiveText(stringResource(R.string.livetv_guide_filter_language_help), size = 12.sp)
+            GuideGearPage.LANGUAGE -> {
+                note(stringResource(R.string.livetv_guide_filter_language_help))
                 val names = (languages + filters.language).filter { it.isNotEmpty() && it != GuideChannelLanguages.UNKNOWN }
-                    .map { it to guideLanguageLabel(it) }.sortedBy { it.second }
+                    .distinct().map { it to guideLanguageLabel(it) }.sortedBy { it.second }
                 val choices = listOf("" to guideLanguageLabel(""), GuideChannelLanguages.UNKNOWN to guideLanguageLabel(GuideChannelLanguages.UNKNOWN)) + names
-                Column(Modifier.heightIn(max = 320.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                com.nuvio.tv.ui.screens.settings.SettingsGroupCard {
                     choices.forEach { (code, name) ->
                         key(code) {
-                            val selected = code == filters.language
-                            filterRow(if (selected) Modifier.focusRequester(selectedFocus) else Modifier, name, if (selected) "✓" else "") {
-                                state.update(filters.copy(language = code))
-                                page = FilterPage.FILTERS
+                            choice(name, code == filters.language) {
+                                state.update(filters.copy(languages = if (code.isEmpty()) emptySet() else setOf(code)))
+                                onBack()
                             }
                         }
                     }
                 }
             }
-            FilterPage.LISTINGS -> {
-                LiveText(stringResource(R.string.livetv_guide_filter_listings_help), size = 12.sp)
-                GuideListings.entries.forEach { choice ->
-                    val selected = choice == filters.listings
-                    filterRow(if (selected) Modifier.focusRequester(selectedFocus) else Modifier, guideListingsLabel(choice), if (selected) "✓" else "") {
-                        state.update(filters.copy(listings = choice))
-                        page = FilterPage.FILTERS
+            GuideGearPage.LISTINGS -> {
+                note(stringResource(R.string.livetv_guide_filter_listings_help))
+                com.nuvio.tv.ui.screens.settings.SettingsGroupCard {
+                    GuideListings.entries.forEach { option ->
+                        choice(guideListingsLabel(option), option == filters.listings) {
+                            state.update(filters.copy(listings = option))
+                            onBack()
+                        }
                     }
                 }
             }
+            else -> {
+                com.nuvio.tv.ui.screens.settings.SettingsGroupCard {
+                    com.nuvio.tv.ui.screens.settings.SettingsActionRow(
+                        title = stringResource(R.string.livetv_guide_filter_language),
+                        value = if (filters.languages.size > 1) "${filters.languages.size} picked" else guideLanguageLabel(filters.language),
+                        onClick = { onOpen(GuideGearPage.LANGUAGE) },
+                        modifier = Modifier.focusRequester(languageRow)
+                    )
+                    if (filters.languages.isNotEmpty() && filters.languages != setOf(GuideChannelLanguages.UNKNOWN)) {
+                        com.nuvio.tv.ui.screens.settings.SettingsToggleRow(
+                            title = stringResource(R.string.livetv_guide_filter_include_unknown),
+                            subtitle = null,
+                            checked = filters.includeUnknown,
+                            onToggle = { state.update(filters.copy(includeUnknown = !filters.includeUnknown)) }
+                        )
+                    }
+                    com.nuvio.tv.ui.screens.settings.SettingsActionRow(
+                        title = stringResource(R.string.livetv_guide_filter_listings),
+                        value = guideListingsLabel(filters.listings),
+                        onClick = { onOpen(GuideGearPage.LISTINGS) },
+                        modifier = Modifier.focusRequester(listingsRow)
+                    )
+                }
+                if (filters.listings != GuideListings.ALL && coverage.listingByKey == null) {
+                    note(guideFilterMessage(filters, coverage))
+                }
+                if (filters.active) com.nuvio.tv.ui.screens.settings.SettingsGroupCard {
+                    com.nuvio.tv.ui.screens.settings.SettingsActionRow(
+                        title = stringResource(R.string.livetv_guide_filter_clear),
+                        trailingIcon = null,
+                        onClick = {
+                            state.update(filters.cleared())
+                            // The row goes away with the filters: keep the focus in the sheet.
+                            runCatching { languageRow.requestFocus() }
+                        }
+                    )
+                }
+            }
         }
-    }
-}
-
-@Composable
-private fun filterRow(modifier: Modifier = Modifier, label: String, value: String = "", onClick: () -> Unit) {
-    LiveFocusRow(modifier.fillMaxWidth(), onClick = onClick) { focused ->
-        LiveText(label, color = focusedTextColor(focused), modifier = Modifier.weight(1f))
-        if (value.isNotEmpty()) LiveText(value, color = focusedTextColor(focused), size = 13.sp)
     }
 }
 

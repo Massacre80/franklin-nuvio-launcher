@@ -339,6 +339,9 @@ fun FilterChip(
  */
 fun Modifier.onMouseActivity(onActivity: () -> Unit): Modifier = this then MouseActivityElement(onActivity)
 
+/** How far (px) the pointer must move to count as the mouse being used. */
+private const val MIN_MOVE_PX = 12f
+
 private class MouseActivityElement(val onActivity: () -> Unit) : ModifierNodeElement<MouseActivityNode>() {
     override fun create() = MouseActivityNode(onActivity)
     override fun update(node: MouseActivityNode) { node.onActivity = onActivity }
@@ -348,6 +351,7 @@ private class MouseActivityElement(val onActivity: () -> Unit) : ModifierNodeEle
 
 private class MouseActivityNode(var onActivity: () -> Unit) : DelegatingNode() {
     private var last = 0L
+    private var lastPos: androidx.compose.ui.geometry.Offset? = null
 
     init {
         delegate(
@@ -358,6 +362,16 @@ private class MouseActivityNode(var onActivity: () -> Unit) : DelegatingNode() {
                         val change = event.changes.firstOrNull() ?: continue
                         if (change.type != PointerType.Mouse) continue
                         if (event.type != PointerEventType.Move && event.type != PointerEventType.Press && event.type != PointerEventType.Scroll) continue
+                        // Compose re-sends a "move" at the same spot whenever what's under a resting
+                        // pointer changes (a clock, a progress bar), and an air mouse left on the
+                        // table drifts by a pixel: only a real movement, a click or a scroll counts.
+                        // Otherwise the banner it brings up keeps itself up forever.
+                        val pos = change.position
+                        if (event.type == PointerEventType.Move) {
+                            val p0 = lastPos
+                            if (p0 != null && (pos - p0).getDistance() < MIN_MOVE_PX) continue
+                        }
+                        lastPos = pos
                         val now = change.uptimeMillis
                         if (now - last < 250) continue
                         last = now

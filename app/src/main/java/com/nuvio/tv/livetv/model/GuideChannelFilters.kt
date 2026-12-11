@@ -4,19 +4,41 @@ import com.nuvio.tv.domain.model.normalizeLanguageCode
 import java.text.Normalizer
 import java.util.Locale
 
-/** A guide-only view. Changing a filter never rewrites the playlist or hidden channels. */
+/**
+ * A guide-only view. Changing a filter never rewrites the playlist or hidden channels.
+ * Every list is "any of these"; an empty list means everything. [category] is the category tab
+ * picked beside All (not a filter you clear: the tabs show it).
+ */
 internal data class GuideChannelFilters(
-    val language: String = "",
+    val languages: Set<String> = emptySet(),
     val includeUnknown: Boolean = true,
-    val listings: GuideListings = GuideListings.ALL
+    val listings: GuideListings = GuideListings.ALL,
+    val countries: Set<String> = emptySet(),
+    val qualities: Set<String> = emptySet(),
+    val groups: Set<String> = emptySet(),
+    val catchupOnly: Boolean = false,
+    val category: String = ""
 ) {
-    val active: Boolean get() = language.isNotEmpty() || listings != GuideListings.ALL
+    /** The single language picked (the English event guide needs exactly English). */
+    val language: String get() = languages.singleOrNull().orEmpty()
+
+    /** How many filters are on (the Filters pill's badge). The category tab isn't counted. */
+    val count: Int get() = listOf(languages.isNotEmpty(), listings != GuideListings.ALL, countries.isNotEmpty(),
+        qualities.isNotEmpty(), groups.isNotEmpty(), catchupOnly).count { it }
+
+    val active: Boolean get() = count > 0
+
+    /** Anything that narrows the channel list, the category tab included. */
+    val narrows: Boolean get() = active || category.isNotEmpty()
+
+    /** Back to everything, keeping the category tab. */
+    fun cleared() = GuideChannelFilters(category = category)
 
     fun matchesLanguage(name: String, group: String, declaredLanguage: String? = null): Boolean {
-        if (language.isEmpty()) return true
-        val languages = GuideChannelLanguages.forFeed(name, group, declaredLanguage)
-        return if (language == GuideChannelLanguages.UNKNOWN) languages.isEmpty()
-        else language in languages || (languages.isEmpty() && includeUnknown)
+        if (languages.isEmpty()) return true
+        val found = GuideChannelLanguages.forFeed(name, group, declaredLanguage)
+        if (found.isEmpty()) return GuideChannelLanguages.UNKNOWN in languages || includeUnknown
+        return found.any { it in languages }
     }
 }
 
@@ -89,4 +111,27 @@ internal object GuideChannelLanguages {
 
     private fun fold(value: String): String =
         Normalizer.normalize(value.lowercase(Locale.ROOT), Normalizer.Form.NFD).replace(marks, "")
+}
+
+/** The other guide filters, saved in one setting: one "key=a,b" line each. */
+internal fun GuideChannelFilters.encodeMore(): String = buildList {
+    fun put(key: String, values: Collection<String>) { if (values.isNotEmpty()) add(key + "=" + values.joinToString(",") { it.replace(",", " ").replace("\n", " ") }) }
+    put("country", countries)
+    put("quality", qualities)
+    put("group", groups)
+    if (catchupOnly) add("catchup=1")
+    if (category.isNotEmpty()) add("category=$category")
+}.joinToString("\n")
+
+internal fun GuideChannelFilters.withMore(raw: String): GuideChannelFilters {
+    if (raw.isBlank()) return this
+    val map = raw.lines().mapNotNull { l -> l.indexOf('=').takeIf { it > 0 }?.let { l.substring(0, it) to l.substring(it + 1) } }.toMap()
+    fun set(key: String) = map[key]?.split(',')?.map { it.trim() }?.filter { it.isNotEmpty() }?.toSet().orEmpty()
+    return copy(
+        countries = set("country"),
+        qualities = set("quality"),
+        groups = set("group"),
+        catchupOnly = map["catchup"] == "1",
+        category = map["category"].orEmpty()
+    )
 }

@@ -102,7 +102,13 @@ data class VodInfo(
 )
 
 /** [silent]: a routine re-import of a catalog that's already there (no bubble on screen for it). */
-data class OnDemandStatus(val loading: Boolean = false, val message: String? = null, val silent: Boolean = false)
+data class OnDemandStatus(
+    val loading: Boolean = false,
+    val message: String? = null,
+    val silent: Boolean = false,
+    val progress: Float? = null,
+    val detail: String? = null,
+)
 
 /**
  * Imports movies and series from Xtream logins that have "Import movies & series" on, keeps them
@@ -630,8 +636,20 @@ class OnDemandRepository @Inject constructor(
         n = 0
         _status.value = OnDemandStatus(true, text(if (kind == VodKind.MOVIE) R.string.iptv_status_importing_movies_by_category else R.string.iptv_status_importing_series_by_category, pl.name), silent = quietImport)
         var failedCategories = 0
+        val totalCategories = categories.size
         val byCategory = sequence {
+            var catIdx = 0
             for ((catId, _) in categories) {
+                if (totalCategories > 1) {
+                    _status.value = OnDemandStatus(
+                        loading = true,
+                        message = text(if (kind == VodKind.MOVIE) R.string.iptv_status_importing_movies_by_category else R.string.iptv_status_importing_series_by_category, pl.name),
+                        silent = quietImport,
+                        progress = if (catIdx > 0) catIdx.toFloat() / totalCategories else null,
+                        detail = "${catIdx + 1} / $totalCategories"
+                    )
+                }
+                catIdx++
                 var problem: Throwable? = null
                 yieldAll(
                     streamItems(

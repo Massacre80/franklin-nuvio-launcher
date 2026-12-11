@@ -83,7 +83,7 @@ internal val MultiviewNeutralTag = Color.White.copy(alpha = 0.14f)
 @Composable
 internal fun Modifier.multiviewBackdrop(backdrop: String): Modifier {
     val style = resolveBackdrop(backdrop)
-    if (style == GuideColors.BLACK_BACKDROP) return this
+    if (style == GuideColors.BLACK_BACKDROP || GuideColors.flatColor(style) != null) return this
     val accent = NuvioTheme.colors.Secondary
     val top = NuvioTheme.colors.BackgroundElevated
     return this.drawBehind { drawThemeGlow(accent, top, size.width, 220.dp.toPx(), style) }

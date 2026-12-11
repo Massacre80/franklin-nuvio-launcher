@@ -55,7 +55,6 @@ import androidx.compose.ui.unit.sp
 import com.nuvio.tv.livetv.multiview.MultiviewNeutralTag
 import com.nuvio.tv.livetv.multiview.multiviewPanel
 import com.nuvio.tv.livetv.ui.ChannelLogo
-import com.nuvio.tv.livetv.ui.LiveText
 import com.nuvio.tv.ui.theme.NuvioTheme
 import kotlinx.coroutines.launch
 

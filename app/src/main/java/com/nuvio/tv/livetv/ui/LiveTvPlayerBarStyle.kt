@@ -169,8 +169,11 @@ internal fun BarButton(
     Row(
         modifier
             .height(LiveBar.ButtonHeight)
-            .then(if (width != null) Modifier.width(width) else Modifier.padding(start = startPadding, end = endPadding))
-            .background(if (focused) LiveBar.Focus else LiveBar.Button, shape),
+            .then(if (width != null) Modifier.width(width) else Modifier)
+            // The fill first, then the label's padding inside it: padded first, the padding sat
+            // outside the pill (labels touching its edges, a see-through gap beside each button).
+            .background(if (focused) LiveBar.Focus else LiveBar.Button, shape)
+            .then(if (width != null) Modifier else Modifier.padding(start = startPadding, end = endPadding)),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(7.dp, Alignment.CenterHorizontally)
     ) { content(fg) }

@@ -42,7 +42,6 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil3.compose.AsyncImage
-import com.nuvio.tv.livetv.ui.LiveText
 import com.nuvio.tv.ui.theme.NuvioTheme
 import kotlinx.coroutines.delay
 
@@ -130,7 +129,7 @@ internal fun TopPlayersPanel(
                 // Whose side is whose.
                 Row(Modifier.fillMaxWidth().padding(horizontal = 6.dp), verticalAlignment = Alignment.CenterVertically) {
                     sides.getOrNull(0)?.let { TeamKey(it, colorOf(it.team.id), Modifier.weight(1f), end = false) } ?: Spacer(Modifier.weight(1f))
-                    LiveText("LEADERS", color = SportsLook.Dim, size = 9.sp, weight = FontWeight.Black)
+                    LiveText("Leaders", color = SportsLook.Dim, size = 9.sp, weight = FontWeight.Black)
                     sides.getOrNull(1)?.let { TeamKey(it, colorOf(it.team.id), Modifier.weight(1f), end = true) } ?: Spacer(Modifier.weight(1f))
                 }
                 cats.forEach { cat ->
@@ -158,7 +157,7 @@ internal fun TopPlayersPanel(
                 }
                 if (standouts.isNotEmpty()) {
                     Spacer(Modifier.height(2.dp))
-                    LiveText("ALSO STOOD OUT", color = SportsLook.Dim, size = 9.sp, weight = FontWeight.Black, modifier = Modifier.padding(start = 6.dp))
+                    LiveText("Also stood out", color = SportsLook.Dim, size = 9.sp, weight = FontWeight.Black, modifier = Modifier.padding(start = 6.dp))
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         standouts.forEach { s ->
                             Tile(Modifier.weight(1f), onClick = { pickStandout(s) }) {
@@ -209,7 +208,7 @@ internal fun TopPlayersPanel(
             )
             if (who.thisGame.isNotBlank()) {
                 Spacer(Modifier.height(10.dp))
-                LiveText("THIS GAME", color = SportsLook.Dim, size = 9.sp, weight = FontWeight.Black)
+                LiveText("This game", color = SportsLook.Dim, size = 9.sp, weight = FontWeight.Black)
                 LiveText(who.thisGame, color = Color.White, size = 14.sp, weight = FontWeight.ExtraBold, maxLines = 2)
             }
             Spacer(Modifier.height(10.dp))

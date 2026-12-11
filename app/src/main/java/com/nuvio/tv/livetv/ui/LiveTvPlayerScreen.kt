@@ -1288,35 +1288,43 @@ fun LiveTvPlayerScreen(
             pictureShape = pictureShape
         )
 
-        // Status in the middle of the screen. "Loading…" only for channels that are actually
-        // slow to start (not the moment every channel change takes).
+        // Status in the middle of the screen. Normal buffering/channel-load shows only a clean
+        // circular spinner (no "Buffering…" card, no duplicate channel name — the bottom bar
+        // already displays the channel). Errors/reconnecting show text beside the spinner/dot.
         val slowLoading = rememberDelayedTrue(playback.isBuffering, 1_200)
         val recStarting by viewModel.playback.recordingStarting.collectAsStateWithLifecycle()
-        val centerMessage = when {
-            current == null -> "Nothing playing"
+        val centerMessage: Pair<String, String?>? = when {
+            current == null -> "Nothing playing" to null
             playback.error != null -> null // shown with its reason below
-            recStarting -> "Starting the recording…"
-            else -> if (slowLoading) "Loading…" else null
+            recStarting -> "Starting the recording…" to null
+            else -> null
         }
         // A problem: what's happening, and why underneath (wrapped, so it isn't cut off).
         playback.error?.let { reason ->
+            val gaveUp = playingRecording || playback.reconnectAttempt > 8
             PlayerStatusMessage(
                 title = if (playingRecording) "Couldn't play this recording · press OK to try again"
                     else if (playback.reconnectAttempt > 8) "Stream unavailable · press OK to retry"
                     else "Reconnecting… (attempt ${playback.reconnectAttempt})",
                 detail = reason,
+                modifier = Modifier.align(Alignment.Center),
+                loading = !gaveUp,
+                problem = gaveUp
+            )
+        }
+        if (playback.error == null && centerMessage == null && slowLoading && current != null) {
+            com.jio.franklin.ui.components.FranklinSpinner(
+                size = 40.dp,
+                strokeWidth = 3.5.dp,
                 modifier = Modifier.align(Alignment.Center)
             )
         }
-        centerMessage?.let {
-            LiveText(
-                it,
-                modifier = Modifier
-                    .align(Alignment.Center)
-                    .clip(RoundedCornerShape(10.dp))
-                    .background(Color.Black.copy(alpha = 0.6f))
-                    .padding(horizontal = 18.dp, vertical = 10.dp),
-                size = 18.sp
+        centerMessage?.let { (title, detail) ->
+            PlayerStatusMessage(
+                title = title,
+                detail = detail,
+                modifier = Modifier.align(Alignment.Center),
+                loading = current != null
             )
         }
 

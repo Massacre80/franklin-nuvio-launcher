@@ -64,11 +64,11 @@ internal fun GuideText(text: String, modifier: Modifier = Modifier, secondary: B
     Text(
         text = text,
         modifier = modifier,
-        color = if (secondary) NuvioTheme.colors.TextSecondary else NuvioTheme.colors.TextPrimary,
+        color = if (secondary) com.jio.franklin.ui.theme.FranklinTheme.colors.onSurfaceVariant else com.jio.franklin.ui.theme.FranklinTheme.colors.onSurface,
         style = when {
-            title -> MaterialTheme.typography.titleLarge
-            secondary -> MaterialTheme.typography.bodyMedium
-            else -> MaterialTheme.typography.bodyLarge
+            title -> com.jio.franklin.ui.theme.FranklinTheme.typography.headline
+            secondary -> com.jio.franklin.ui.theme.FranklinTheme.typography.body
+            else -> com.jio.franklin.ui.theme.FranklinTheme.typography.rowTitle
         }
     )
 }
@@ -77,11 +77,11 @@ internal fun GuideText(text: String, modifier: Modifier = Modifier, secondary: B
 @Composable
 internal fun GuideReadout(label: String, text: String, modifier: Modifier = Modifier, emphasized: Boolean = false) {
     var focused by remember { mutableStateOf(false) }
-    val shape = NuvioTheme.shapes.button
+    val shape = com.jio.franklin.ui.theme.FranklinShapes.groupedRow(com.jio.franklin.ui.theme.FranklinShapes.GroupPosition.Single)
     Column(
         modifier.fillMaxWidth().onFocusChanged { focused = it.isFocused }
-            .background(if (emphasized) NuvioTheme.colors.BackgroundCard else Color.Transparent, shape)
-            .border(if (focused) NuvioTheme.focusRing.border(2.dp) else BorderStroke(2.dp, Color.Transparent), shape)
+            .background(if (emphasized) com.jio.franklin.ui.theme.FranklinTheme.colors.surfaceContainerLow else Color.Transparent, shape)
+            .border(if (focused) BorderStroke(2.dp, com.jio.franklin.ui.theme.FranklinTheme.colors.focusSurface) else BorderStroke(2.dp, Color.Transparent), shape)
             .semantics(mergeDescendants = true) { }.focusable().padding(12.dp),
         verticalArrangement = Arrangement.spacedBy(4.dp)
     ) {
@@ -108,13 +108,18 @@ internal fun GuideRow(
     var focused by remember { mutableStateOf(false) }
     val chosen = selected == true
     val alpha = if (enabled) 1f else 0.4f
-    val contentColor = if (style == GuideRowStyle.PRIMARY && !focused) NuvioTheme.colors.OnSecondary else NuvioTheme.colors.TextPrimary
+    val fc = com.jio.franklin.ui.theme.FranklinTheme.colors
+    val contentColor = when {
+        focused -> fc.onFocusSurface
+        style == GuideRowStyle.PRIMARY -> fc.onPrimaryContainer
+        else -> fc.onSurface
+    }
     val container = when {
-        style == GuideRowStyle.PRIMARY -> NuvioTheme.colors.Secondary
-        chosen -> NuvioTheme.colors.FocusBackground
+        style == GuideRowStyle.PRIMARY -> fc.surfaceContainerHighest
+        chosen -> fc.surfaceContainerHigh
         style == GuideRowStyle.QUIET -> Color.Transparent
-        style == GuideRowStyle.CHOICE -> NuvioTheme.colors.SurfaceVariant.copy(alpha = 0.6f)
-        else -> NuvioTheme.colors.BackgroundCard
+        style == GuideRowStyle.CHOICE -> fc.surfaceContainer
+        else -> fc.surfaceContainerLow
     }
     Card(
         onClick = { if (enabled) onClick() },
@@ -125,37 +130,31 @@ internal fun GuideRow(
             .semantics { selected?.let { this.selected = it }; if (!enabled) disabled() },
         colors = CardDefaults.colors(
             containerColor = container,
-            focusedContainerColor = NuvioTheme.colors.FocusBackground
+            focusedContainerColor = fc.focusSurface
         ),
         shape = CardDefaults.shape(shape),
-        border = CardDefaults.border(
-            border = Border.None,
-            focusedBorder = Border(NuvioTheme.focusRing.border(2.dp), shape = shape)
-        ),
+        border = CardDefaults.border(border = Border.None, focusedBorder = Border.None),
         scale = CardDefaults.scale(focusedScale = 1f, pressedScale = 1f)
     ) {
         Row(
-            Modifier.fillMaxWidth().heightIn(min = if (style == GuideRowStyle.QUIET) 48.dp else 52.dp)
-                .padding(horizontal = 18.dp, vertical = 12.dp),
+            Modifier.fillMaxWidth().heightIn(min = 46.dp)
+                .padding(horizontal = 16.dp, vertical = 8.dp),
             horizontalArrangement = Arrangement.spacedBy(12.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             if (leadingIcon != null) Icon(leadingIcon, contentDescription = null,
-                tint = contentColor.copy(alpha = alpha), modifier = Modifier.size(20.dp))
+                tint = contentColor.copy(alpha = alpha), modifier = Modifier.size(18.dp))
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                 Text(label, color = contentColor.copy(alpha = alpha),
-                    style = MaterialTheme.typography.bodyLarge.let {
-                        if (style == GuideRowStyle.PRIMARY) it.copy(fontWeight = FontWeight.SemiBold) else it
-                    })
+                    style = if (focused || style == GuideRowStyle.PRIMARY) com.jio.franklin.ui.theme.FranklinTheme.typography.rowTitleFocused else com.jio.franklin.ui.theme.FranklinTheme.typography.rowTitle)
                 if (!detail.isNullOrBlank()) Text(detail,
-                    color = (if (style == GuideRowStyle.PRIMARY) contentColor else NuvioTheme.colors.TextSecondary)
-                        .copy(alpha = alpha * if (style == GuideRowStyle.PRIMARY) 0.8f else 1f),
-                    style = MaterialTheme.typography.bodyMedium)
+                    color = (if (focused) fc.onFocusSurface else fc.onSurfaceVariant).copy(alpha = alpha * if (focused) 0.75f else 1f),
+                    style = com.jio.franklin.ui.theme.FranklinTheme.typography.caption)
             }
             if (!value.isNullOrBlank()) GuideText(value, Modifier.widthIn(max = 260.dp), secondary = true)
             val endIcon = if (chosen) Icons.Default.Check else trailingIcon
             if (endIcon != null) Icon(endIcon, contentDescription = null,
-                tint = (if (style == GuideRowStyle.PRIMARY) contentColor else if (chosen) NuvioTheme.colors.Secondary else NuvioTheme.colors.TextSecondary).copy(alpha = alpha),
+                tint = (if (focused || style == GuideRowStyle.PRIMARY) contentColor else if (chosen) fc.onSurface else fc.onSurfaceVariant).copy(alpha = alpha),
                 modifier = Modifier.size(18.dp))
         }
     }
@@ -205,20 +204,20 @@ private fun GuideSheetFrame(
     val maxHeight = (LocalConfiguration.current.screenHeightDp.dp - 64.dp).coerceAtLeast(240.dp)
     Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         Box(
-            Modifier.fillMaxSize().background(NuvioTheme.colors.Overlay).padding(32.dp).onPreviewKeyEvent(onKey),
+            Modifier.fillMaxSize().background(com.jio.franklin.ui.theme.FranklinTheme.colors.scrim).padding(32.dp).onPreviewKeyEvent(onKey),
             contentAlignment = Alignment.Center
         ) {
             Column(
                 Modifier.widthIn(max = width).fillMaxWidth().heightIn(max = maxHeight)
-                    .background(NuvioTheme.colors.BackgroundElevated, NuvioTheme.shapes.dialog)
-                    .border(1.dp, NuvioTheme.colors.BorderMuted, NuvioTheme.shapes.dialog).padding(24.dp),
+                    .background(com.jio.franklin.ui.theme.FranklinTheme.colors.surfaceContainer, com.jio.franklin.ui.theme.FranklinShapes.Dialog)
+                    .border(1.dp, com.jio.franklin.ui.theme.FranklinTheme.colors.outlineStrong, com.jio.franklin.ui.theme.FranklinShapes.Dialog).padding(20.dp),
                 verticalArrangement = Arrangement.spacedBy(16.dp)
             ) {
                 GuideText(title, title = true)
                 content()
                 if (footer != null) {
-                    Box(Modifier.fillMaxWidth().height(1.dp).background(NuvioTheme.colors.BorderMuted))
-                    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp), content = footer)
+                    Box(Modifier.fillMaxWidth().height(1.dp).background(com.jio.franklin.ui.theme.FranklinTheme.colors.outline))
+                    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(2.dp), content = footer)
                 }
             }
         }

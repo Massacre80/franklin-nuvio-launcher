@@ -83,9 +83,10 @@ private data class StorageSummary(
 /**
  * Apps hub:
  * - one header row: connected category tabs with counts on the left, the storage pill right;
- * - a grid of app tiles, the same tile as Home's pinned apps (icon and name on the icon's tint,
- *   filled white when focused), five across so a pinned app lines up with its place here;
- * - long-press opens InstalledAppActionsDialog (open, move, pin, rename, hide, icon, app info).
+ * - a grid of app tiles, the same tile as Home's pinned apps (logo and name on the logo's tint,
+ *   filled white when focused, a small pin when the app is pinned to Home), five across;
+ * - long-press opens the app's menu right beside its tile (open, pin to / unpin from Home, move,
+ *   rename, icon, hide from this page, uninstall, app info).
  */
 @OptIn(ExperimentalTvMaterial3Api::class)
 @Composable
@@ -202,44 +203,46 @@ fun AppsScreen(
                     val visual by produceState<AppTileVisual?>(initialValue = null, app.packageName, app.iconKey) {
                         value = viewModel.tileVisual(app)
                     }
-                    FranklinAppTile(
-                        app = app,
-                        visual = visual,
-                        onClick = {
-                            if (move.carrying != null) move.drop() else viewModel.launch(app)
-                        },
-                        onLongClick = { actionsFor = app },
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .then(if (index == 0) Modifier.focusRequester(first) else Modifier)
-                            .alpha(if (app.hidden && !isCarried) 0.55f else 1f)
-                    )
+                    androidx.compose.foundation.layout.Box {
+                        FranklinAppTile(
+                            app = app,
+                            visual = visual,
+                            onClick = {
+                                if (move.carrying != null) move.drop() else viewModel.launch(app)
+                            },
+                            onLongClick = { if (move.carrying == null) actionsFor = app },
+                            moving = isCarried,
+                            showPin = app.onHome,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .then(if (index == 0) Modifier.focusRequester(first) else Modifier)
+                        )
+                        // The long-press menu opens right beside this tile.
+                        if (actionsFor?.packageName == app.packageName) com.nuvio.tv.ui.components.FranklinAppMenu(
+                            app = app,
+                            canMove = visibleApps.size > 1,
+                            onDismiss = { actionsFor = null },
+                            onOpen = { viewModel.launch(app) },
+                            onMove = {
+                                move.pickUp(app.packageName)
+                                Toast.makeText(context, "Use D-pad to move, OK to drop", Toast.LENGTH_SHORT).show()
+                            },
+                            onSetOnHome = { viewModel.setOnHome(app, it) },
+                            onUninstall = { viewModel.uninstall(app) },
+                            onRename = { viewModel.rename(app, it) },
+                            onSetHiddenOnPage = { hidden ->
+                                viewModel.setHiddenOnPage(app, hidden)
+                                refocus++
+                            },
+                            onAppInfo = { viewModel.openAppInfo(app) },
+                            iconChooser = viewModel.iconChooser(app)
+                        )
+                    }
                 }
             }
         }
     }
 
-    actionsFor?.let { target ->
-        InstalledAppActionsDialog(
-            app = target,
-            canMove = visibleApps.size > 1,
-            onDismiss = { actionsFor = null },
-            onOpen = { viewModel.launch(target) },
-            onMove = {
-                move.pickUp(target.packageName)
-                Toast.makeText(context, "Use D-pad to move, OK to drop", Toast.LENGTH_SHORT).show()
-            },
-            onSetPinned = { viewModel.setPinned(target, it) },
-            onRename = { viewModel.rename(target, it) },
-            onSetHidden = { viewModel.setHidden(target, it) },
-            onSetHiddenOnPage = { hidden ->
-                viewModel.setHiddenOnPage(target, hidden)
-                refocus++
-            },
-            onAppInfo = { viewModel.openAppInfo(target) },
-            iconChooser = viewModel.iconChooser(target)
-        )
-    }
 }
 
 /** Storage pill: "2.0 / 3.9 GB" and a usage bar, the height and shape of the header's pills. */

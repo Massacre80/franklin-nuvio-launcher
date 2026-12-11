@@ -422,7 +422,7 @@ fun LiveTvSearchPreview(results: LiveTvSearchResults, modifier: Modifier = Modif
             PlayerStatusMessage(
                 "Reconnecting…", it,
                 modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 24.dp),
-                compact = true
+                compact = true, loading = true
             )
         }
     }

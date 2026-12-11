@@ -112,7 +112,7 @@ class LiveTvTimeshift(private val context: Context) {
      * stream can't be recorded (encrypted HLS, a link that won't open…).
      */
     @Synchronized internal fun start(
-        url: String,
+        link: String,
         headers: Map<String, String>,
         /** Older parts dropped past this (null: keep it all, for a catch-up replay). */
         keepMinutes: Int?,
@@ -132,6 +132,8 @@ class LiveTvTimeshift(private val context: Context) {
         fastTs: Boolean = false,
         fastTsHandoff: Boolean = false,
     ): Session? {
+        // An Xtream login with backup servers: record from the server it uses now.
+        val url = com.nuvio.tv.livetv.data.XtreamFailover.rewrite(link)
         if (mimeType == StalkerMimeProbe.DASH) return null
         stop()
         val previousProvider = pendingLiveRelease()

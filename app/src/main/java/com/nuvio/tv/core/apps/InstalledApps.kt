@@ -59,7 +59,13 @@ data class InstalledApp(
     /** The user hid this app from the Apps page (this profile). The gear panel's Apps still lists it. */
     val hiddenOnPage: Boolean = false,
     /** Launcher: pinned to the side menu, like a taskbar shortcut (this profile). */
-    val pinned: Boolean = false
+    val pinned: Boolean = false,
+    /** Pinned to Home: shown in Home's "Pinned Apps" row (this profile). */
+    val onHome: Boolean = true,
+    /** Installed by the user (not part of the system image), so it can be uninstalled. */
+    val removable: Boolean = false,
+    /** The app's version name, for the Apps page card. */
+    val version: String? = null
 )
 
 /**
@@ -102,6 +108,17 @@ class InstalledAppsRepository @Inject constructor(
     private val savedHiddenPage = MutableStateFlow(AppHidden.decode(prefs.getString(KEY_HIDDEN_PAGE, null)))
     // Apps pinned to the side menu (package names), in the order they were pinned.
     private val savedPinned = MutableStateFlow(AppOrder.decode(prefs.getString(KEY_PINNED, null)))
+    // Apps pinned to Home (package names). Null until first set up: then the apps the Home row showed
+    // (every app not hidden from it) become the pins, so new installs don't add themselves to Home.
+    private val savedHome = MutableStateFlow(readHome(prefs))
+
+    private fun readHome(p: android.content.SharedPreferences): Set<String>? =
+        if (p.contains(KEY_HOME)) AppHidden.decode(p.getString(KEY_HOME, null)) else null
+
+    private fun saveHome(set: Set<String>) {
+        prefs.edit().putString(KEY_HOME, AppHidden.encode(set)).apply()
+        savedHome.value = set
+    }
 
     init {
         // Switching profile loads that profile's arrangement.
@@ -119,6 +136,7 @@ class InstalledAppsRepository @Inject constructor(
                 savedHidden.value = AppHidden.decode(next.getString(KEY_HIDDEN, null))
                 savedHiddenPage.value = AppHidden.decode(next.getString(KEY_HIDDEN_PAGE, null))
                 savedPinned.value = AppOrder.decode(next.getString(KEY_PINNED, null))
+                savedHome.value = readHome(next)
             }
         }
     }
@@ -126,7 +144,7 @@ class InstalledAppsRepository @Inject constructor(
     val selectedIconPack: StateFlow<String?> = savedPack.asStateFlow()
 
     /** Emits the current list at once, then again whenever the set of apps or their order changes. */
-    val apps: Flow<List<InstalledApp>> = combine(installed(), savedOrder, savedLabels, savedPack, savedIcons, savedHidden, savedHiddenPage, savedPinned) { values ->
+    val apps: Flow<List<InstalledApp>> = combine(installed(), savedOrder, savedLabels, savedPack, savedIcons, savedHidden, savedHiddenPage, savedPinned, savedHome) { values ->
         @Suppress("UNCHECKED_CAST")
         val list = values[0] as List<InstalledApp>
         @Suppress("UNCHECKED_CAST")
@@ -142,17 +160,44 @@ class InstalledAppsRepository @Inject constructor(
         val hiddenPage = values[6] as Set<String>
         @Suppress("UNCHECKED_CAST")
         val pinned = (values[7] as List<String>).toSet()
+        @Suppress("UNCHECKED_CAST")
+        val home = values[8] as Set<String>?
+        if (home == null && list.isNotEmpty()) {
+            // First run of Home pins: keep what the Home row showed.
+            saveHome(list.filterNot { it.packageName in hidden }.map { it.packageName }.toSet())
+        }
         AppOrder.apply(
             list.map { app ->
                 val named = labels[app.packageName]?.let { app.copy(label = it) } ?: app
-                named.copy(iconKey = IconChoice.key(pack, icons[app.packageName]), hidden = app.packageName in hidden, hiddenOnPage = app.packageName in hiddenPage, pinned = app.packageName in pinned)
+                named.copy(
+                    iconKey = IconChoice.key(pack, icons[app.packageName]),
+                    hidden = app.packageName in hidden,
+                    hiddenOnPage = app.packageName in hiddenPage,
+                    pinned = app.packageName in pinned,
+                    onHome = home?.contains(app.packageName) ?: (app.packageName !in hidden)
+                )
             },
             order
         )
     }
 
-    /** The apps the Home row shows: [apps] without the ones the user hid. */
-    val homeApps: Flow<List<InstalledApp>> = apps.map { list -> list.filterNot { it.hidden } }
+    /** The apps Home's "Pinned Apps" row shows, in the shared order. */
+    val homeApps: Flow<List<InstalledApp>> = apps.map { list -> list.filter { it.onHome } }
+
+    /** Pins [app] to Home ([on] true) or unpins it. Nothing is uninstalled. */
+    fun setOnHome(app: InstalledApp, on: Boolean) {
+        val now = savedHome.value ?: emptySet()
+        saveHome(if (on) now + app.packageName else now - app.packageName)
+        if (on && app.hidden) setHidden(app, false)
+    }
+
+    /** Asks Android to uninstall [app] (the system's own confirmation). False when it can't be asked. */
+    fun uninstall(app: InstalledApp): Boolean = runCatching {
+        context.startActivity(
+            Intent(Intent.ACTION_DELETE, Uri.parse("package:${app.packageName}"))
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        )
+    }.isSuccess
 
     /** Hides [app] from the Home row ([hidden] true) or shows it there again. Nothing is uninstalled. */
     fun setHidden(app: InstalledApp, hidden: Boolean) {
@@ -261,7 +306,7 @@ class InstalledAppsRepository @Inject constructor(
      * row) the app swaps places with the next app that is shown there, not with a hidden one in between.
      */
     fun move(shown: List<InstalledApp>, app: InstalledApp, delta: Int, skipHidden: Boolean = false, skipHiddenOnPage: Boolean = false) {
-        val hidden = shown.filter { (skipHidden && it.hidden) || (skipHiddenOnPage && it.hiddenOnPage) }.map { it.packageName }.toSet()
+        val hidden = shown.filter { (skipHidden && !it.onHome) || (skipHiddenOnPage && it.hiddenOnPage) }.map { it.packageName }.toSet()
         val updated = AppOrder.move(shown.map { it.packageName }, app.packageName, delta, hidden) ?: return
         prefs.edit().putString(KEY_ORDER, AppOrder.encode(updated)).apply()
         savedOrder.value = updated
@@ -296,6 +341,7 @@ class InstalledAppsRepository @Inject constructor(
         const val KEY_HIDDEN = "hidden"
         const val KEY_HIDDEN_PAGE = "hidden_page"
         const val KEY_PINNED = "pinned_menu"
+        const val KEY_HOME = "pinned_home"
     }
 
     private fun query(): List<InstalledApp> {
@@ -313,7 +359,9 @@ class InstalledAppsRepository @Inject constructor(
                     packageName = ri.activityInfo.packageName,
                     label = ri.loadLabel(pm).toString(),
                     isTvApp = isTv,
-                    componentName = ComponentName(ri.activityInfo.packageName, ri.activityInfo.name)
+                    componentName = ComponentName(ri.activityInfo.packageName, ri.activityInfo.name),
+                    removable = (ri.activityInfo.applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_SYSTEM) == 0,
+                    version = runCatching { pm.getPackageInfo(ri.activityInfo.packageName, 0).versionName }.getOrNull()
                 )
             }
             .sortedBy { it.label.lowercase() }

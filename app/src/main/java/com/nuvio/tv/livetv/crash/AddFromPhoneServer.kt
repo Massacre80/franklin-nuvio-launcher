@@ -174,7 +174,9 @@ object AddFromPhoneServer {
         val password: String,
         val includeLive: Boolean,
         val includeVod: Boolean,
-        val stalker: com.nuvio.stalker.StalkerConfig? = null
+        val stalker: com.nuvio.stalker.StalkerConfig? = null,
+        /** Xtream: other server addresses for the same login, as pasted (one per line). */
+        val backupServers: List<String> = emptyList()
     )
 
     class Handle(val url: String, private val socket: ServerSocket) {
@@ -337,7 +339,8 @@ object AddFromPhoneServer {
         val entry = Entry(
             kind = kind, name = name, url = url, epgUrl = epg, userAgent = f["ua"].orEmpty().take(300),
             server = server, username = user, password = pass,
-            includeLive = f["live"] != "0", includeVod = f["vod"] != "0"
+            includeLive = f["live"] != "0", includeVod = f["vod"] != "0",
+            backupServers = f["backup"].orEmpty().take(4000).lines().filter { it.isNotBlank() }
         )
         val guideBad = epg.isNotEmpty() && !isWeb(epg)
         return when (kind) {
@@ -432,6 +435,7 @@ form{display:flex;flex-direction:column;gap:16px}
 label{font-size:13px;font-weight:600;color:#C9C9D3}
 label span{font-weight:400;color:#8E8E9B}
 input[type=text],input[type=url],input[type=password]{height:48px;background:#17171D;border:1px solid #2E2E39;border-radius:10px;padding:0 14px;color:#F2F2F5;font-size:16px;font-family:inherit;width:100%}
+textarea{background:#17171D;border:1px solid #2E2E39;border-radius:10px;padding:12px 14px;color:#F2F2F5;font-size:16px;font-family:inherit;width:100%;resize:vertical}
 input:focus{outline:none;border-color:var(--accent)}
 .check{display:flex;align-items:center;gap:10px;font-size:15px;color:#C9C9D3;min-height:44px}
 .check input{width:22px;height:22px;accent-color:var(--accent)}
@@ -461,6 +465,7 @@ details .field{margin-bottom:16px}
 <div class="field" data-for="m3u"><label for="ua">${esc(texts.userAgentLabel)}</label><input id="ua" name="ua" type="text" dir="ltr" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="${esc(texts.userAgentPlaceholder)}"></div>
 <div class="field" data-for="xtream" hidden><label for="server">${esc(texts.serverLabel)}</label><input id="server" name="server" type="url" dir="ltr" inputmode="url" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="${esc(texts.serverPlaceholder)}"></div>
 <div class="field" data-for="xtream" hidden><label for="user">${esc(texts.usernameLabel)}</label><input id="user" name="user" type="text" dir="auto" autocapitalize="off" autocorrect="off" spellcheck="false"></div>
+<div class="field" data-for="xtream" hidden><label for="backup">Backup servers (optional)</label><textarea id="backup" name="backup" rows="4" dir="ltr" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="One per line: other server addresses (DNS) for this login"></textarea></div>
 <div class="field" data-for="xtream" hidden><label for="pass">${esc(texts.passwordLabel)}</label><input id="pass" name="pass" type="password" dir="ltr" autocapitalize="off" autocorrect="off" spellcheck="false"></div>
 <div class="field" data-for="stalker" hidden><label for="portal">${esc(texts.portalLabel)}</label><input id="portal" type="url" dir="ltr" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="https://…/stalker_portal/c/" inputmode="url"></div>
 <div class="field" data-for="stalker" hidden><label for="mac">${esc(texts.macLabel)}</label><input id="mac" type="text" dir="ltr" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="00:00:00:00:00:00"></div>
@@ -503,7 +508,7 @@ fetch(location.pathname.replace(/\/$/,'')+'/epgfile?name='+encodeURIComponent(v(
 .catch(function(){msg(labels.unreachable,'bad')}).finally(function(){fb.disabled=false});return}
 var p=new URLSearchParams();p.set('kind',kind);p.set('name',v('name'));
 if(kind==='m3u'){p.set('url',v('url'));p.set('epg',v('epg'));p.set('ua',v('ua'));p.set('vod',document.getElementById('vod').checked?'1':'0')}
-else if(kind==='xtream'){p.set('server',v('server'));p.set('user',v('user'));p.set('pass',document.getElementById('pass').value);
+else if(kind==='xtream'){p.set('server',v('server'));p.set('user',v('user'));p.set('pass',document.getElementById('pass').value);p.set('backup',document.getElementById('backup').value);
 p.set('live',document.getElementById('live').checked?'1':'0');p.set('vod',document.getElementById('vod').checked?'1':'0');p.set('epg',v('epg'))}
 else if(kind==='stalker'){['portal','mac','suser','serial','devid','devid2','sig','tz','lang'].forEach(function(id){p.set(id,v(id))});p.set('spass',document.getElementById('spass').value);
 p.set('live',document.getElementById('live').checked?'1':'0');p.set('vod',document.getElementById('vod').checked?'1':'0');p.set('epg',v('epg'))}
@@ -511,7 +516,7 @@ else{p.set('url',v('eurl'));p.set('ua',v('eua'))}
 var b=document.getElementById('send');b.disabled=true;msg(labels.sending,'');
 fetch(location.pathname.replace(/\/$/,'')+'/add',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:p.toString()})
 .then(function(r){return r.json()}).then(function(j){
-if(j.ok){msg(j.message,'ok');document.querySelectorAll('input[type=text],input[type=url],input[type=password]').forEach(function(i){i.value=''})}
+if(j.ok){msg(j.message,'ok');document.querySelectorAll('input[type=text],input[type=url],input[type=password],textarea').forEach(function(i){i.value=''})}
 else msg(j.message,'bad')})
 .catch(function(){msg(labels.unreachable,'bad')})
 .finally(function(){b.disabled=false})};

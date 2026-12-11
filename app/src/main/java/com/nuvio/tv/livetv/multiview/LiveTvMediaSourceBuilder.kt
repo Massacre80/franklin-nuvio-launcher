@@ -77,7 +77,9 @@ internal class LiveTvMediaSourceBuilder(
     private fun captionExtractor(factory: DefaultHlsExtractorFactory): HlsExtractorFactory =
         if (observeCaptions) LiveCaptions.Hls(factory) else factory
 
-    fun build(url: String, headers: Map<String, String>, isLive: Boolean): androidx.media3.exoplayer.source.MediaSource {
+    fun build(link: String, headers: Map<String, String>, isLive: Boolean): androidx.media3.exoplayer.source.MediaSource {
+        // An Xtream login with backup servers: play from the server it uses now.
+        val url = com.nuvio.tv.livetv.data.XtreamFailover.rewrite(link)
         // RTSP sources open their own sockets and would bypass the protected HTTP factory.
         require(!requireHttpSources || MultiviewSourcePolicy.allows(url)) {
             "This stream format is unavailable in Multiview"

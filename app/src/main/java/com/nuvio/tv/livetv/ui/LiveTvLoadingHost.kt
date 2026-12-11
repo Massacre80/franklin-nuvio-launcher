@@ -13,7 +13,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.collectAsState
@@ -23,6 +22,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
+import com.jio.franklin.ui.components.FranklinSpinner
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -65,12 +66,13 @@ fun LiveTvLoadingHost(navController: NavController) {
     // Live TV fork: stop Live TV's sound whenever the app leaves the front, from any screen.
     PauseLiveTvInBackground(entry.liveTvPlayback())
     val convertingRecording by com.nuvio.tv.livetv.data.BackgroundWork.recordingConversionActive.collectAsState()
-    if (convertingRecording) {
-        // A separate view contributes its own keep-awake request without clearing the player's flags.
-        androidx.compose.ui.viewinterop.AndroidView(
-            factory = { android.view.View(it).apply { keepScreenOn = true; importantForAccessibility = android.view.View.IMPORTANT_FOR_ACCESSIBILITY_NO } },
-            modifier = Modifier.size(0.dp),
-        )
+    val hostView = LocalView.current
+    DisposableEffect(convertingRecording, hostView) {
+        val prev = hostView.keepScreenOn
+        if (convertingRecording) hostView.keepScreenOn = true
+        onDispose {
+            if (convertingRecording && !prev) hostView.keepScreenOn = false
+        }
     }
     val live by entry.liveTvRepository().status.collectAsState()
     val vod by entry.onDemandRepository().status.collectAsState()
@@ -149,8 +151,17 @@ fun LiveTvLoadingHost(navController: NavController) {
     val elapsed = if (elapsedSec >= 20) "%d:%02d".format(elapsedSec / 60, elapsedSec % 60) else null
     // A step that knows how far it's got (an add-on list's groups): its count and a filling bar.
     val liveStep = live.loading && !live.quiet && !live.silent
-    val stepProgress = if (liveStep) live.progress else null
-    val stepDetail = if (liveStep) live.detail else null
+    val vodStep = !liveStep && vod.loading && !vod.silent
+    val stepProgress = when {
+        liveStep -> live.progress
+        vodStep -> vod.progress
+        else -> null
+    }
+    val stepDetail = when {
+        liveStep -> live.detail
+        vodStep -> vod.detail
+        else -> null
+    }
     // Recording messages (set, started, missed, a clash), for a few seconds, wherever you are.
     val notice by com.nuvio.tv.livetv.record.LiveTvNotice.current.collectAsState()
     androidx.compose.runtime.LaunchedEffect(notice) {
@@ -196,5 +207,5 @@ fun LiveTvLoadingHost(navController: NavController) {
 /** The same spinner, for use next to a status line in settings. */
 @Composable
 internal fun LoadingSpinner(modifier: Modifier = Modifier) {
-    CircularProgressIndicator(modifier = modifier.size(16.dp), color = NuvioTheme.colors.Secondary, strokeWidth = 2.dp)
+    FranklinSpinner(modifier = modifier, size = 16.dp, strokeWidth = 2.dp)
 }

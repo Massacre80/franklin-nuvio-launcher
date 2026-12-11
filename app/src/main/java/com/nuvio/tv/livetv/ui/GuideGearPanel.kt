@@ -29,6 +29,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
@@ -38,6 +39,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
+import androidx.compose.animation.togetherWith
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
@@ -54,161 +57,218 @@ import com.nuvio.tv.livetv.model.LiveTvSettings
 import kotlinx.coroutines.delay
 
 /**
- * The guide's ⚙: the same glass panel as the play bar's, with the switches for how the top of
- * the guide looks. Sits at the top right so you can see the guide change as you flip them.
+ * The guide's ⚙ (Paper `04 · TV Settings`, System · 01 Side Sheet): a solid side sheet over the
+ * whole screen (top bar and preview window included), the guide left visible so it changes as you
+ * flip the switches. The options are the settings pages' own grouped rows and switches.
  */
+/** The ⚙ sheet's pages. A submenu slides in inside the sheet (never a separate popup); Back goes up one. */
+internal enum class GuideGearPage(val depth: Int) {
+    MAIN(0), FILTERS(1), TABS(1), LANGUAGE(2), LISTINGS(2);
+    val parent: GuideGearPage? get() = when (this) { MAIN -> null; FILTERS, TABS -> MAIN; LANGUAGE, LISTINGS -> FILTERS }
+}
+
 @Composable
 internal fun GuideGearPanel(
     settings: LiveTvSettings,
     onChange: ((LiveTvSettings) -> LiveTvSettings) -> Unit,
-    filtersActive: Boolean,
-    onFilters: () -> Unit,
+    filterState: GuideFilterSession,
+    favoritesTab: Boolean,
     onSettings: () -> Unit,
-    onDismiss: () -> Unit
+    onDismiss: () -> Unit,
+    startPage: GuideGearPage = GuideGearPage.MAIN
 ) {
     val first = remember { FocusRequester() }
-    val focusManager = LocalFocusManager.current
-    BackHandler { onDismiss() }
-    LaunchedEffect(Unit) { delay(60); runCatching { first.requestFocus() } }
-
-    @Composable
-    fun toggle(modifier: Modifier, title: String, note: String?, on: Boolean, action: () -> Unit) {
-        GearRow(modifier, onClick = action) { focused ->
-            Column(Modifier.weight(1f)) {
-                LiveText(title, size = 13.sp, weight = if (focused) FontWeight.Bold else FontWeight.Medium, color = gearText(focused))
-                note?.let { LiveText(it, size = 10.sp, color = gearText(focused, dim = true), maxLines = 1) }
-            }
-            Switch(on, focused)
-        }
-    }
-
-    Box(Modifier.fillMaxSize()) {
-        Column(
-            Modifier
-                .align(Alignment.TopEnd)
-                .padding(end = 36.dp, top = 24.dp)
-                .width(470.dp)
-                // The highlight never leaves the panel: an arrow with nowhere to go inside it
-                // stays put, and isn't passed on (Left used to fall through and open Nuvio's menu).
-                .focusProperties { onExit = { cancelFocusChange() } }
-                .focusGroup()
-                .onKeyEvent { e ->
-                    val dir = when (e.key) {
-                        Key.DirectionLeft -> FocusDirection.Left
-                        Key.DirectionRight -> FocusDirection.Right
-                        Key.DirectionUp -> FocusDirection.Up
-                        Key.DirectionDown -> FocusDirection.Down
-                        else -> return@onKeyEvent false
+    val filtersRow = remember { FocusRequester() }
+    val tabsRow = remember { FocusRequester() }
+    var page by remember { androidx.compose.runtime.mutableStateOf(startPage) }
+    // The page Back came from, so the row that opened it gets the focus again.
+    var from by remember { androidx.compose.runtime.mutableStateOf<GuideGearPage?>(null) }
+    fun open(p: GuideGearPage) { from = null; page = p }
+    fun up() { val parent = page.parent ?: return; from = page; page = parent }
+    val channelFilters by filterState.selection.collectAsState()
+    androidx.compose.ui.window.Dialog(
+        onDismissRequest = { if (page == GuideGearPage.MAIN) onDismiss() else up() },
+        properties = androidx.compose.ui.window.DialogProperties(
+            usePlatformDefaultWidth = false,
+            decorFitsSystemWindows = false
+        )
+    ) {
+        // No dimming: the point of the sheet is watching the guide change behind it.
+        val dialogWindow = (androidx.compose.ui.platform.LocalView.current.parent as? androidx.compose.ui.window.DialogWindowProvider)?.window
+        androidx.compose.runtime.SideEffect { dialogWindow?.setDimAmount(0f) }
+        val colors = com.jio.franklin.ui.theme.FranklinTheme.colors
+        val sheetShape = RoundedCornerShape(28.dp)
+        Box(Modifier.fillMaxSize().padding(16.dp), contentAlignment = Alignment.CenterEnd) {
+            Column(
+                Modifier
+                    .width(400.dp)
+                    .fillMaxHeight()
+                    .clip(sheetShape)
+                    .background(colors.surface)
+                    .border(1.dp, colors.outline, sheetShape)
+                    .focusGroup()
+                    .padding(start = 16.dp, end = 16.dp, top = 20.dp, bottom = 16.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                if (page == GuideGearPage.MAIN) {
+                    Column(Modifier.padding(horizontal = 4.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        androidx.tv.material3.Text(
+                            "Guide display",
+                            style = com.jio.franklin.ui.theme.FranklinTheme.typography.headline,
+                            color = colors.onSurface
+                        )
+                        androidx.tv.material3.Text(
+                            "The guide changes as you go",
+                            style = com.jio.franklin.ui.theme.FranklinTheme.typography.body,
+                            color = colors.onSurfaceVariant
+                        )
                     }
-                    // Move the highlight ourselves, then keep the arrow either way.
-                    if (e.type == KeyEventType.KeyDown) focusManager.moveFocus(dir)
-                    true
-                }
-                .glass(glassColor("darker"), RoundedCornerShape(20.dp))
-                .padding(12.dp)
-        ) {
-            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)) {
-                LiveText("Guide display", size = 14.sp, weight = FontWeight.Bold, modifier = Modifier.weight(1f))
-                LiveText("The guide changes as you go", size = 11.sp, color = Color.White.copy(alpha = 0.55f))
-            }
-            Spacer(Modifier.height(6.dp))
-            val hidden = BarPart.parse(settings.guideInfoHidden)
-            fun flip(key: String) = onChange {
-                val cur = BarPart.parse(it.guideInfoHidden)
-                it.copy(guideInfoHidden = BarPart.join(if (key in cur) cur - key else cur + key))
-            }
-            @Composable
-            fun part(modifier: Modifier, key: String, title: String, note: String? = null) =
-                toggle(modifier, title, note, key !in hidden) { flip(key) }
-            @Composable
-            fun heading(text: String) = LiveText(
-                text.uppercase(), size = 10.sp, weight = FontWeight.Bold, color = Color.White.copy(alpha = 0.5f),
-                modifier = Modifier.padding(start = 10.dp, top = 8.dp, bottom = 2.dp)
-            )
-            Column(Modifier.heightIn(max = 360.dp).verticalScroll(rememberScrollState())) {
-                heading("Info panel")
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    toggle(Modifier.weight(1f).focusRequester(first), "Show info panel", "Off hides all of it", settings.showProgramDetails) {
-                        onChange { it.copy(showProgramDetails = !it.showProgramDetails) }
-                    }
-                    toggle(Modifier.weight(1f), "Poster", "Off: channel logo", settings.showPosters) {
-                        onChange { it.copy(showPosters = !it.showPosters) }
-                    }
-                }
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    part(Modifier.weight(1f), GuideInfoPart.CHANNEL, "Channel name & logo")
-                    part(Modifier.weight(1f), GuideInfoPart.TAGS, "Tags", "Live, catch-up")
-                }
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    part(Modifier.weight(1f), GuideInfoPart.TITLE, "Show title")
-                    part(Modifier.weight(1f), GuideInfoPart.TIME, "Start – end time")
-                }
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    part(Modifier.weight(1f), GuideInfoPart.LEFT, "Time left")
-                    toggle(Modifier.weight(1f), "Episode number", null, settings.showEpisodeNumbers) {
-                        onChange { it.copy(showEpisodeNumbers = !it.showEpisodeNumbers) }
-                    }
-                }
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    part(Modifier.weight(1f), GuideInfoPart.CATEGORY, "Category")
-                    toggle(Modifier.weight(1f), "Playlist name", null, settings.showPlaylistInInfo) {
-                        onChange { it.copy(showPlaylistInInfo = !it.showPlaylistInInfo) }
-                    }
-                }
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    part(Modifier.weight(1f), GuideInfoPart.PROGRESS, "Progress bar")
-                    part(Modifier.weight(1f), GuideInfoPart.DESCRIPTION, "Description")
-                }
-                heading("Layout")
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    toggle(Modifier.weight(1f), "Preview window", "Small live video", settings.showPreview) {
-                        onChange { it.copy(showPreview = !it.showPreview) }
-                    }
-                    toggle(Modifier.weight(1f), "Smaller top", "More channels fit", settings.smallHeader) {
-                        onChange { it.copy(smallHeader = !it.smallHeader) }
-                    }
-                }
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    toggle(Modifier.weight(1f), "24-hour clock", null, settings.use24HourClock) {
-                        onChange { it.copy(use24HourClock = !it.use24HourClock) }
-                    }
-                    GearRow(Modifier.weight(1f), onClick = {
-                        onChange { it.copy(guideInfoBackground = when (it.guideInfoBackground) { "standard" -> "darker"; "darker" -> "solid"; else -> "standard" }) }
-                    }) { focused ->
-                        Column(Modifier.weight(1f)) {
-                            LiveText("Guide darkness", size = 13.sp, weight = if (focused) FontWeight.Bold else FontWeight.Medium, color = gearText(focused))
-                        }
-                        LiveText(
-                            when (settings.guideInfoBackground) { "darker" -> androidx.compose.ui.res.stringResource(com.nuvio.tv.R.string.iptv_settings_standard); "solid" -> androidx.compose.ui.res.stringResource(com.nuvio.tv.R.string.iptv_settings_darkest); else -> androidx.compose.ui.res.stringResource(com.nuvio.tv.R.string.iptv_settings_lightest) },
-                            size = 12.sp, color = gearText(focused, dim = true)
+                } else {
+                    // A submenu's title, with the back arrow (Back goes up one page).
+                    Row(Modifier.padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                        androidx.tv.material3.Icon(
+                            androidx.compose.material.icons.Icons.AutoMirrored.Filled.KeyboardArrowLeft,
+                            contentDescription = null,
+                            tint = colors.onSurface,
+                            modifier = Modifier.size(24.dp)
+                        )
+                        Spacer(Modifier.width(4.dp))
+                        androidx.tv.material3.Text(
+                            guideGearPageTitle(page),
+                            style = com.jio.franklin.ui.theme.FranklinTheme.typography.headline,
+                            color = colors.onSurface
                         )
                     }
                 }
-                GearRow(Modifier.fillMaxWidth(), onClick = {
-                    onChange { it.copy(guideBackdrop = GuideBackdrops.next(it.guideBackdrop)) }
-                }) { focused ->
-                    Column(Modifier.weight(1f)) {
-                        LiveText("Background color", size = 13.sp, weight = if (focused) FontWeight.Bold else FontWeight.Medium, color = gearText(focused))
-                        LiveText("Behind the guide and Sports", size = 10.sp, color = gearText(focused, dim = true))
+                androidx.compose.animation.AnimatedContent(
+                    targetState = page,
+                    modifier = Modifier.weight(1f).fillMaxWidth(),
+                    transitionSpec = {
+                        val forward = targetState.depth > initialState.depth
+                        val t = 220
+                        (androidx.compose.animation.slideInHorizontally(androidx.compose.animation.core.tween(t)) { w -> if (forward) w / 3 else -w / 3 } +
+                            androidx.compose.animation.fadeIn(androidx.compose.animation.core.tween(t))) togetherWith
+                            (androidx.compose.animation.slideOutHorizontally(androidx.compose.animation.core.tween(t)) { w -> if (forward) -w / 3 else w / 3 } +
+                                androidx.compose.animation.fadeOut(androidx.compose.animation.core.tween(t / 2)))
+                    },
+                    label = "guideGearPage"
+                ) { shown ->
+                    if (shown == GuideGearPage.TABS) {
+                        val facets by filterState.facets.collectAsState()
+                        GuideCategoryTabsPage(settings, onChange, facets.categories, favoritesTab)
+                        return@AnimatedContent
                     }
-                    LiveText(
-                        GuideBackdrops.label(settings.guideBackdrop),
-                        size = 12.sp, color = gearText(focused, dim = true)
+                    if (shown != GuideGearPage.MAIN) {
+                        GuideFilterPages(shown, filterState, from, onOpen = { open(it) }, onBack = { up() })
+                        return@AnimatedContent
+                    }
+                    Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                        LaunchedEffect(Unit) {
+                            delay(60)
+                            runCatching { (when (from) { GuideGearPage.FILTERS -> filtersRow; GuideGearPage.TABS -> tabsRow; else -> first }).requestFocus() }
+                        }
+                val hidden = BarPart.parse(settings.guideInfoHidden)
+                fun flip(key: String) = onChange {
+                    val cur = BarPart.parse(it.guideInfoHidden)
+                    it.copy(guideInfoHidden = BarPart.join(if (key in cur) cur - key else cur + key))
+                }
+                @Composable
+                fun part(key: String, title: String, note: String? = null) =
+                    com.nuvio.tv.ui.screens.settings.SettingsToggleRow(
+                        title = title, subtitle = note, checked = key !in hidden, onToggle = { flip(key) }
+                    )
+                val darkness = when (settings.guideInfoBackground) {
+                    "darker" -> androidx.compose.ui.res.stringResource(com.nuvio.tv.R.string.iptv_settings_standard)
+                    "solid" -> androidx.compose.ui.res.stringResource(com.nuvio.tv.R.string.iptv_settings_darkest)
+                    else -> androidx.compose.ui.res.stringResource(com.nuvio.tv.R.string.iptv_settings_lightest)
+                }
+                Column(
+                    Modifier
+                        .weight(1f)
+                        .fillMaxWidth()
+                        .verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(14.dp)
+                ) {
+                    com.nuvio.tv.ui.screens.settings.SettingsGroupCard(title = "Info panel") {
+                        com.nuvio.tv.ui.screens.settings.SettingsToggleRow(
+                            title = "Show info panel", subtitle = "Off hides all of it",
+                            checked = settings.showProgramDetails,
+                            onToggle = { onChange { it.copy(showProgramDetails = !it.showProgramDetails) } },
+                            modifier = Modifier.focusRequester(first)
+                        )
+                        com.nuvio.tv.ui.screens.settings.SettingsToggleRow(
+                            title = "Poster", subtitle = "Off: channel logo",
+                            checked = settings.showPosters,
+                            onToggle = { onChange { it.copy(showPosters = !it.showPosters) } }
+                        )
+                        part(GuideInfoPart.CHANNEL, "Channel name & logo")
+                        part(GuideInfoPart.TAGS, "Tags", "Live, catch-up")
+                        part(GuideInfoPart.TITLE, "Show title")
+                        part(GuideInfoPart.TIME, "Start – end time")
+                        part(GuideInfoPart.LEFT, "Time left")
+                        com.nuvio.tv.ui.screens.settings.SettingsToggleRow(
+                            title = "Episode number", subtitle = null,
+                            checked = settings.showEpisodeNumbers,
+                            onToggle = { onChange { it.copy(showEpisodeNumbers = !it.showEpisodeNumbers) } }
+                        )
+                        part(GuideInfoPart.CATEGORY, "Category")
+                        com.nuvio.tv.ui.screens.settings.SettingsToggleRow(
+                            title = "Playlist name", subtitle = null,
+                            checked = settings.showPlaylistInInfo,
+                            onToggle = { onChange { it.copy(showPlaylistInInfo = !it.showPlaylistInInfo) } }
+                        )
+                        part(GuideInfoPart.PROGRESS, "Progress bar")
+                        part(GuideInfoPart.DESCRIPTION, "Description")
+                    }
+                    com.nuvio.tv.ui.screens.settings.SettingsGroupCard(title = "Layout") {
+                        com.nuvio.tv.ui.screens.settings.SettingsToggleRow(
+                            title = "Preview window", subtitle = "Small live video",
+                            checked = settings.showPreview,
+                            onToggle = { onChange { it.copy(showPreview = !it.showPreview) } }
+                        )
+                        com.nuvio.tv.ui.screens.settings.SettingsToggleRow(
+                            title = "Smaller top", subtitle = "More channels fit",
+                            checked = settings.smallHeader,
+                            onToggle = { onChange { it.copy(smallHeader = !it.smallHeader) } }
+                        )
+                        com.nuvio.tv.ui.screens.settings.SettingsToggleRow(
+                            title = "24-hour clock", subtitle = null,
+                            checked = settings.use24HourClock,
+                            onToggle = { onChange { it.copy(use24HourClock = !it.use24HourClock) } }
+                        )
+                        com.nuvio.tv.ui.screens.settings.SettingsActionRow(
+                            title = "Guide darkness", value = darkness, trailingIcon = null,
+                            onClick = {
+                                onChange { it.copy(guideInfoBackground = when (it.guideInfoBackground) { "standard" -> "darker"; "darker" -> "solid"; else -> "standard" }) }
+                            }
+                        )
+                        com.nuvio.tv.ui.screens.settings.SettingsActionRow(
+                            title = "Background color", subtitle = "Behind the guide and Sports",
+                            value = GuideBackdrops.label(settings.guideBackdrop), trailingIcon = null,
+                            onClick = { onChange { it.copy(guideBackdrop = GuideBackdrops.next(it.guideBackdrop)) } }
+                        )
+                    }
+                }
+                com.nuvio.tv.ui.screens.settings.SettingsGroupCard {
+                    com.nuvio.tv.ui.screens.settings.SettingsActionRow(
+                        title = "Category tabs",
+                        subtitle = "What's beside All",
+                        onClick = { open(GuideGearPage.TABS) },
+                        modifier = Modifier.focusRequester(tabsRow)
+                    )
+                    com.nuvio.tv.ui.screens.settings.SettingsActionRow(
+                        title = androidx.compose.ui.res.stringResource(com.nuvio.tv.R.string.livetv_guide_filters),
+                        value = if (channelFilters.active) "On" else null,
+                        onClick = { open(GuideGearPage.FILTERS) },
+                        modifier = Modifier.focusRequester(filtersRow)
+                    )
+                    com.nuvio.tv.ui.screens.settings.SettingsActionRow(
+                        title = "All Live TV settings",
+                        onClick = onSettings
                     )
                 }
-            }
-            Box(Modifier.padding(vertical = 6.dp, horizontal = 4.dp).fillMaxWidth().height(1.dp).background(Color.White.copy(alpha = 0.10f)))
-            GearRow(Modifier.fillMaxWidth(), onClick = onFilters) { focused ->
-                LiveText(
-                    androidx.compose.ui.res.stringResource(com.nuvio.tv.R.string.livetv_guide_filters),
-                    size = 13.sp, weight = if (focused) FontWeight.Bold else FontWeight.Medium, color = gearText(focused), modifier = Modifier.weight(1f)
-                )
-                if (filtersActive) LiveText("✓", size = 15.sp, color = gearText(focused))
-                LiveText("›", size = 15.sp, color = gearText(focused, dim = true))
-            }
-            GearRow(Modifier.fillMaxWidth(), onClick = onSettings) { focused ->
-                LiveText("All Live TV settings", size = 13.sp, weight = FontWeight.Medium, color = gearText(focused), modifier = Modifier.weight(1f))
-                LiveText("›", size = 15.sp, color = gearText(focused, dim = true))
+                    }
+                }
             }
         }
     }

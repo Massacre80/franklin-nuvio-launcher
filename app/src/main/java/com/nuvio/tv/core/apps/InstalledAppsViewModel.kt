@@ -43,6 +43,10 @@ class InstalledAppsViewModel @Inject constructor(
     fun setHidden(app: InstalledApp, hidden: Boolean) = repository.setHidden(app, hidden)
     fun setHiddenOnPage(app: InstalledApp, hidden: Boolean) = repository.setHiddenOnPage(app, hidden)
     fun setPinned(app: InstalledApp, pinned: Boolean) = repository.setPinned(app, pinned)
+    /** Pins [app] to Home's "Pinned Apps" row, or unpins it. */
+    fun setOnHome(app: InstalledApp, on: Boolean) = repository.setOnHome(app, on)
+    /** The system's uninstall confirmation for [app]. */
+    fun uninstall(app: InstalledApp) = repository.uninstall(app)
     fun openAppInfo(app: InstalledApp) = repository.openAppInfo(app)
     fun rename(app: InstalledApp, name: String?) = repository.rename(app, name)
 

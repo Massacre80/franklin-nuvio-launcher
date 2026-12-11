@@ -3,6 +3,8 @@ package com.nuvio.tv.livetv.ui
 import com.nuvio.tv.livetv.data.LiveTvPreferences
 import com.nuvio.tv.livetv.data.LiveTvRepository
 import com.nuvio.tv.livetv.model.GuideChannelFilters
+import com.nuvio.tv.livetv.model.encodeMore
+import com.nuvio.tv.livetv.model.withMore
 import com.nuvio.tv.livetv.model.GuideChannelLanguages
 import com.nuvio.tv.livetv.model.GuideListings
 import com.nuvio.tv.livetv.model.LiveChannel
@@ -48,19 +50,37 @@ internal class GuideFilterSession(repository: LiveTvRepository, private val pref
         scope.launch {
             prefs.updateSettings {
                 it.copy(
-                    guideFilterLanguage = value.language,
+                    guideFilterLanguage = value.languages.sorted().joinToString(","),
                     guideFilterIncludeUnknown = value.includeUnknown,
-                    guideFilterListings = value.listings.name
+                    guideFilterListings = value.listings.name,
+                    guideFilterMore = value.encodeMore()
                 )
             }
         }
     }
 
-    val languages = repository.channels.map { channels ->
-        channels.asSequence().flatMap { channel ->
-            GuideChannelLanguages.forFeed(channel.name, channel.group, channel.guideLanguage).asSequence()
-        }.toSet() + GuideChannelLanguages.codes
-    }.stateIn(scope, SharingStarted.WhileSubscribed(5_000), GuideChannelLanguages.codes)
+    /** What the filters and category tabs offer, from the playlists' own data (see [GuideFacets]). */
+    // The tabs first (from the groups, at once), then every count for the Filters menu.
+    // Kept once worked out: opening the guide again doesn't start over.
+    val facets = repository.channels.transformLatest { list ->
+        emit(GuideFacets.quick(list))
+        emit(GuideFacets.count(list))
+    }.stateIn(scope, SharingStarted.Lazily, GuideFacetCounts())
+
+    /** A word tab's channels by the guide: showing the word now (checked again every few minutes). */
+    val topicAiring = filters.map { it.category }.distinctUntilChanged().transformLatest { category ->
+        if (!category.startsWith(GuideFacets.TOPIC)) { emit(emptySet<String>()); return@transformLatest }
+        val word = category.removePrefix(GuideFacets.TOPIC)
+        while (true) {
+            val keys = repository.channels.value.map { it.key }
+            val now = System.currentTimeMillis()
+            emit(runCatching { repository.searchListings(word, keys, now, now + 60_000L).keys }.getOrDefault(emptySet()))
+            delay(5 * 60_000L)
+        }
+    }.stateIn(scope, SharingStarted.WhileSubscribed(5_000), emptySet())
+
+    val languages = facets.map { f -> f.languages.mapTo(HashSet()) { it.key } + GuideChannelLanguages.codes }
+        .stateIn(scope, SharingStarted.WhileSubscribed(5_000), GuideChannelLanguages.codes)
 
     private class CoverageRequest(
         val enabled: Boolean, val channels: List<LiveChannel>, val loaded: Boolean, val offset: Int
@@ -96,7 +116,7 @@ internal class GuideFilterSession(repository: LiveTvRepository, private val pref
 }
 
 internal fun com.nuvio.tv.livetv.model.LiveTvSettings.guideChannelFilters() = GuideChannelFilters(
-    language = guideFilterLanguage,
+    languages = guideFilterLanguage.split(',').map { it.trim() }.filter { it.isNotEmpty() }.toSet(),
     includeUnknown = guideFilterIncludeUnknown,
     listings = GuideListings.entries.firstOrNull { it.name == guideFilterListings } ?: GuideListings.ALL
-)
+).withMore(guideFilterMore)

@@ -55,6 +55,8 @@ internal val ENTRY_CARD_W = 192.dp
 private val CHIP_GAP = FranklinShapes.NestedMinCorner
 /** A game card's padding, the same on every side so its chips stay concentric with it (16 - 8 = 8). */
 private val MATCH_PAD = 8.dp
+/** Paper game card: 12dp in from the sides. */
+private val MATCH_PAD_H = 12.dp
 /** A game card's rows: the league line (a chip's height), then each team. */
 private val MATCH_TOP_H = 18.dp
 private val TEAM_ROW_H = 22.dp
@@ -160,6 +162,10 @@ internal fun EntryCard(
         MatchCard(e, use24h, st, m, onClick, onLongClick)
         return
     }
+    if (e.kind == CalendarKind.GAME && e.poster == null) {
+        EventCard(e, use24h, st, m, onClick, onLongClick)
+        return
+    }
     FranklinPosterCard(
         title = e.title,
         caption = captionOf(e, use24h),
@@ -167,6 +173,9 @@ internal fun EntryCard(
         onClick = onClick,
         onLongClick = onLongClick,
         modifier = m,
+        // Paper Calendar agenda: one title line over the art, the badge top right.
+        titleMaxLines = 1,
+        badgeAtEnd = true,
         badge = {
             Row(horizontalArrangement = Arrangement.spacedBy(CHIP_GAP)) {
                 if (st != CalendarLiveStatus()) LiveBadges(st, compact = true)
@@ -222,7 +231,7 @@ internal fun MatchCard(
         ),
         scale = ClickableSurfaceDefaults.scale(focusedScale = 1.0f)
     ) {
-        Column(Modifier.fillMaxSize().padding(MATCH_PAD), verticalArrangement = Arrangement.spacedBy(MATCH_ROW_GAP)) {
+        Column(Modifier.fillMaxSize().padding(horizontal = MATCH_PAD_H, vertical = MATCH_PAD), verticalArrangement = Arrangement.spacedBy(MATCH_ROW_GAP)) {
             Row(Modifier.fillMaxWidth().height(MATCH_TOP_H), verticalAlignment = Alignment.CenterVertically) {
                 Text(
                     e.note ?: e.league.orEmpty(), style = type.caption, color = c.onSurfaceVariant,
@@ -242,6 +251,66 @@ internal fun MatchCard(
                 val other = if (i == 0) sb else sa
                 TeamLine(t, dim = isFinal(e) && mine != null && other != null && mine < other)
             }
+            Spacer(Modifier.weight(1f))
+            Text(
+                listOfNotNull(
+                    if (e.live) liveState(e) else if (isFinal(e)) null else clockOf(e, use24h) ?: "All day",
+                    channelOf(e)
+                ).joinToString(" · "),
+                style = type.caption, color = c.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis
+            )
+        }
+    }
+}
+
+/**
+ * A game with no teams and no picture (a tournament day, a race): the game card's layout without
+ * the scoreboard. Competition and Live / Final on top, the name across two lines, then when and
+ * where. Same size, surface and focus as [MatchCard].
+ */
+@Composable
+private fun EventCard(
+    e: CalendarEntry,
+    use24h: Boolean,
+    st: CalendarLiveStatus,
+    modifier: Modifier,
+    onClick: () -> Unit,
+    onLongClick: () -> Unit
+) {
+    val c = FranklinTheme.colors
+    val type = FranklinTheme.typography
+    Surface(
+        onClick = onClick,
+        onLongClick = onLongClick,
+        modifier = modifier.height(ENTRY_CARD_W * 9f / 16f).tvPointerClick(onClick = onClick),
+        shape = ClickableSurfaceDefaults.shape(FranklinShapes.MediaCard),
+        colors = ClickableSurfaceDefaults.colors(
+            containerColor = c.surfaceContainer, contentColor = c.onSurface,
+            focusedContainerColor = c.surfaceContainer, focusedContentColor = c.onSurface
+        ),
+        border = ClickableSurfaceDefaults.border(
+            border = Border(BorderStroke(TILE_OUTLINE, c.outline)),
+            focusedBorder = Border(BorderStroke(TILE_FOCUS, c.primary))
+        ),
+        scale = ClickableSurfaceDefaults.scale(focusedScale = 1.0f)
+    ) {
+        Column(Modifier.fillMaxSize().padding(horizontal = MATCH_PAD_H, vertical = MATCH_PAD), verticalArrangement = Arrangement.spacedBy(MATCH_ROW_GAP)) {
+            Row(Modifier.fillMaxWidth().height(MATCH_TOP_H), verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    e.league ?: e.note.orEmpty(), style = type.caption, color = c.onSurfaceVariant,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f)
+                )
+                if (st.recording || st.series) { LiveBadges(st, compact = true); Spacer(Modifier.width(CHIP_GAP)) }
+                when {
+                    e.live -> FranklinBadge("Live", tone = FranklinBadgeTone.Live)
+                    isFinal(e) -> FranklinBadge("Final")
+                    else -> Unit
+                }
+            }
+            Text(
+                e.title, style = type.body.copy(fontWeight = FontWeight.SemiBold), color = c.onSurface,
+                maxLines = 2, overflow = TextOverflow.Ellipsis
+            )
             Spacer(Modifier.weight(1f))
             Text(
                 listOfNotNull(

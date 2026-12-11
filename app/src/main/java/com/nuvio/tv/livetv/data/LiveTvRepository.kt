@@ -18,6 +18,7 @@ import com.nuvio.tv.livetv.model.LiveTvLoadReport as LIVE_REPORT
 import com.nuvio.tv.livetv.model.CatchupInfo
 import com.nuvio.tv.livetv.model.LiveTvSettings
 import com.nuvio.tv.livetv.model.PlaylistSource
+import com.nuvio.tv.livetv.model.PlaylistServerChanges
 import com.nuvio.tv.livetv.model.PlaylistGroupOrder
 import com.nuvio.tv.livetv.model.PlaylistAccount
 import com.nuvio.vpn.android.VpnHttpClient
@@ -95,6 +96,15 @@ class LiveTvRepository @Inject constructor(
     private val zoneCheckedAt = java.util.concurrent.ConcurrentHashMap<String, Long>()
 
     private val mutex = Mutex()
+
+    init {
+        // Backup servers: playback asks XtreamFailover which server a login uses; keep it in step
+        // with the saved playlists, and save a switch it makes.
+        XtreamFailover.onSwitch = { id, server ->
+            scope.launch { prefs.updatePlaylists { list -> list.map { if (it.id == id) it.withXtreamServer(server) else it } } }
+        }
+        scope.launch { prefs.playlists.collect { XtreamFailover.update(it) } }
+    }
 
     private val playlistClient = ForkHttp.builder()
         .connectTimeout(20, TimeUnit.SECONDS)
@@ -352,7 +362,8 @@ class LiveTvRepository @Inject constructor(
         password: String,
         importVod: Boolean = true,
         importLive: Boolean = true,
-        epgUrl: String = ""
+        epgUrl: String = "",
+        backupServers: List<String> = emptyList()
     ): String {
         val id = UUID.randomUUID().toString()
         // Accept a pasted full link: keep just the server, and take the login from it if needed.
@@ -364,6 +375,7 @@ class LiveTvRepository @Inject constructor(
                 id = id, name = name.ifBlank { "Xtream" }, url = "",
                 xtreamServer = PlaylistSource.cleanXtreamServer(server),
                 xtreamUsername = user, xtreamPassword = pass,
+                xtreamBackupServers = PlaylistSource.cleanBackupServers(backupServers, server),
                 importVod = importVod,
                 importLive = importLive
             )
@@ -387,6 +399,7 @@ class LiveTvRepository @Inject constructor(
             val fromLink = PlaylistSource.credentialsFromLink(input.xtreamServer)
             input.copy(
                 xtreamServer = PlaylistSource.cleanXtreamServer(input.xtreamServer),
+                xtreamBackupServers = PlaylistSource.cleanBackupServers(input.xtreamBackupServers, input.xtreamServer),
                 xtreamUsername = input.xtreamUsername.trim().ifBlank { fromLink?.first.orEmpty() },
                 xtreamPassword = input.xtreamPassword.trim().ifBlank { fromLink?.second.orEmpty() }
             )
@@ -2666,7 +2679,12 @@ class LiveTvRepository @Inject constructor(
                 continue
             }
             read++
-            if (fixedMessage == null) setStatus(loading = true, message = readingChannelsMessage(pl.name, read, toRead))
+            if (fixedMessage == null) setStatus(
+                loading = true,
+                message = readingChannelsMessage(pl.name, read, toRead),
+                progress = if (toRead > 1) read.toFloat() / toRead else null,
+                detail = if (toRead > 1) "$read / $toRead" else null
+            )
             val firstNumber = counter
             val tail = PlaylistChannelTail(out, usedKeys, firstNumber)
             // Classify each link once, before its entry is built. The whole-playlist ratio is
@@ -3051,10 +3069,21 @@ class LiveTvRepository @Inject constructor(
                 val at = System.currentTimeMillis()
                 if (at - shownAt > 750) {
                     shownAt = at
-                    setStatus(loading = true, message = readingGuideMessage(target.name, order + 1, targets.size, (bytes * 100 / fileSize).coerceIn(0, 99)))
+                    val pct = (bytes * 100 / fileSize).coerceIn(0, 99)
+                    setStatus(
+                        loading = true,
+                        message = readingGuideMessage(target.name, order + 1, targets.size, pct),
+                        progress = (bytes.toFloat() / fileSize.toFloat()).coerceIn(0f, 0.99f).takeIf { it > 0f },
+                        detail = if (pct > 0) "$pct%" else null
+                    )
                 }
             }
-            setStatus(loading = true, message = readingGuideMessage(target.name, order + 1, targets.size))
+            setStatus(
+                loading = true,
+                message = readingGuideMessage(target.name, order + 1, targets.size),
+                progress = if (targets.size > 1 && order > 0) order.toFloat() / targets.size else null,
+                detail = if (targets.size > 1) "${order + 1} / ${targets.size}" else null
+            )
             val readStart = System.currentTimeMillis()
             val writer = runCatching { guideDb.startSource(src) }
                 .onFailure { Log.w(TAG, "Couldn't start storing ${target.name}", it) }.getOrNull()
@@ -3150,7 +3179,12 @@ class LiveTvRepository @Inject constructor(
             reads[target.fileId] = read
             val meta = read.meta
             val entries = read.entries
-            setStatus(loading = true, message = matchingGuideMessage(target.name, order + 1, targets.size))
+            setStatus(
+                loading = true,
+                message = matchingGuideMessage(target.name, order + 1, targets.size),
+                progress = if (targets.size > 1) (order + 1).toFloat() / targets.size else null,
+                detail = if (targets.size > 1) "${order + 1} / ${targets.size}" else null
+            )
             // How far ahead this guide's listings actually go (the file's own last show), so a
             // guide that stops early can be told apart from the app cutting it short.
             run {
@@ -3701,7 +3735,20 @@ class LiveTvRepository @Inject constructor(
                                 val now = System.currentTimeMillis()
                                 if (now - shownAt > 750) {
                                     shownAt = now
-                                    setStatus(loading = true, message = downloadProgressMessage(progressLabel, read, total))
+                                    val totalBytes = total ?: 0L
+                                    val frac = if (totalBytes > 0L) (read.toFloat() / totalBytes.toFloat()).coerceIn(0f, 0.99f).takeIf { it > 0f } else null
+                                    val det = when {
+                                        totalBytes > 0L -> "${(read * 100 / totalBytes).coerceIn(0, 99)}%"
+                                        read >= 1024L * 1024L -> "${read / (1024L * 1024L)} MB"
+                                        read >= 1024L -> "${read / 1024L} KB"
+                                        else -> null
+                                    }
+                                    setStatus(
+                                        loading = true,
+                                        message = downloadProgressMessage(progressLabel, read, total),
+                                        progress = frac,
+                                        detail = det
+                                    )
                                 }
                             }
                         }
@@ -4014,7 +4061,37 @@ class LiveTvRepository @Inject constructor(
         } finally { tmp.delete() }
     }
 
-    private suspend fun downloadXtream(pl: PlaylistSource, target: File) = withContext(Dispatchers.IO) {
+    /**
+     * An Xtream login's channels, from its server or, when that fails (down, a Cloudflare error,
+     * a timeout), from its backup servers in turn. A backup that works becomes the server. A login
+     * problem (wrong password, expired) is the same on every server, so it isn't retried.
+     */
+    private suspend fun downloadXtream(pl: PlaylistSource, target: File) {
+        val servers = pl.xtreamServers()
+        if (servers.size <= 1) return downloadXtreamFrom(pl, target)
+        var firstError: Throwable? = null
+        for ((i, server) in servers.withIndex()) {
+            try {
+                downloadXtreamFrom(pl.withXtreamServer(server), target)
+                if (i > 0) {
+                    LIVE_REPORT.add("Playlist \"${pl.name}\": loaded from backup server ${PlaylistServerChanges.addressOf(server)}; it's the server now")
+                    prefs.updatePlaylists { list -> list.map { if (it.id == pl.id) it.withXtreamServer(server) else it } }
+                }
+                return
+            } catch (e: XtreamLoginError) {
+                throw e
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Throwable) {
+                if (firstError == null) firstError = e
+                LIVE_REPORT.add("Playlist \"${pl.name}\": server ${PlaylistServerChanges.addressOf(server)} failed (${e.message}); " +
+                    if (i < servers.lastIndex) "trying the next backup server" else "no backup servers left")
+            }
+        }
+        throw firstError ?: IllegalStateException("No server worked")
+    }
+
+    private suspend fun downloadXtreamFrom(pl: PlaylistSource, target: File) = withContext(Dispatchers.IO) {
         require(pl.xtreamBase().isNotBlank()) { "No server set" }
         require(pl.xtreamUsername.isNotBlank() && pl.xtreamPassword.isNotBlank()) { "Username and password are required" }
         val api = pl.xtreamApiUrl()
@@ -4035,6 +4112,16 @@ class LiveTvRepository @Inject constructor(
                     prefs.updatePlaylists { list -> list.map { if (it.id == pl.id) it.copy(serverTimezone = tz) else it } }
                 }
                 zoneCheckedAt[pl.id] = System.currentTimeMillis()
+            }
+            // The address the provider's own reply gives for its server: a backup this login can
+            // switch to, kept after the ones you added (nothing provider-specific is built in).
+            reportedServer(info.optJSONObject("server_info"))?.let { reported ->
+                val known = pl.xtreamServers().map { it.lowercase() }
+                if (reported.lowercase() !in known) {
+                    prefs.updatePlaylists { list ->
+                        list.map { if (it.id == pl.id) it.copy(xtreamBackupServers = PlaylistSource.cleanBackupServers(it.xtreamBackupServers + reported, it.xtreamServer)) else it }
+                    }
+                }
             }
             info.optJSONObject("user_info")?.let { ui ->
                 accountOf(ui)?.let { saveAccount(pl, it) }
@@ -4156,7 +4243,7 @@ class LiveTvRepository @Inject constructor(
                             progressMessage = if (channels > 0) statusText(R.string.iptv_repository_status_updating_addon_progress, pl.name, channels) else updating
                             if (groups > 1) setStatus(
                                 loading = true, message = progressMessage,
-                                progress = done.toFloat() / groups,
+                                progress = if (done > 0) done.toFloat() / groups else null,
                                 detail = statusText(R.string.iptv_repository_status_groups_progress, done, groups)
                             ) else setStatus(loading = true, message = progressMessage)
                         }, partial = partial)
@@ -4830,4 +4917,15 @@ private fun java.io.InputStream.readNBytesCompat(n: Int): ByteArray {
         total += r
     }
     return buf.copyOf(total)
+}
+
+/** The server address an Xtream reply's "server_info" gives (url, protocol and port), cleaned; null if none. */
+internal fun reportedServer(info: JSONObject?): String? {
+    info ?: return null
+    val host = info.optString("url").trim().removePrefix("http://").removePrefix("https://").substringBefore('/').substringBefore(':')
+    if (host.isEmpty() || host == "null" || !host.contains('.')) return null
+    val https = info.optString("server_protocol").equals("https", ignoreCase = true)
+    val port = (if (https) info.optString("https_port") else info.optString("port")).trim().takeIf { it.toIntOrNull()?.let { p -> p in 1..65535 } == true }
+    val default = if (https) "443" else "80"
+    return PlaylistSource.cleanXtreamServer((if (https) "https://" else "http://") + host + (port?.takeIf { it != default }?.let { ":$it" } ?: ""))
 }

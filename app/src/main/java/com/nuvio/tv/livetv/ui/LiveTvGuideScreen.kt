@@ -69,6 +69,7 @@ import androidx.compose.material.icons.filled.StarBorder
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.material3.Icon
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -376,6 +377,16 @@ private fun LiveTvGuideScreenBody(
     // A channel playing in the preview window: keep the TV awake (no screen saver), like full
     // screen does (full screen keeps it awake too; see KeepScreenAwake).
     val previewPlaying = playback.channelKey != null && (playback.isPlaying || playback.isBuffering) && !playback.userPaused
+    // The picture size a channel really plays at, seen in the preview too (not only full screen):
+    // a channel named "4K" that sends 720p gets its HD badge and Quality filter from this.
+    LaunchedEffect(playback.channelKey, playback.catchupTitle) {
+        val key = playback.channelKey ?: return@LaunchedEffect
+        if (playback.catchupTitle != null) return@LaunchedEffect
+        while (true) {
+            delay(3_000)
+            viewModel.playback.player?.videoFormat?.height?.takeIf { it > 0 }?.let { viewModel.recordQuality(key, it) }
+        }
+    }
     KeepScreenAwake(previewPlaying)
     val now by viewModel.now.collectAsStateWithLifecycle()
     val scope = rememberCoroutineScope()
@@ -524,7 +535,9 @@ private fun LiveTvGuideScreenBody(
     }
     var menuTarget by remember { mutableStateOf<MenuTarget?>(null) }
     var guideGearOpen by remember { mutableStateOf(false) }
-    var guideFiltersOpen by remember { mutableStateOf(false) }
+    // The page the ⚙ sheet opens on (More › Edit tabs opens it on Category tabs).
+    var guideGearStart by remember { mutableStateOf(GuideGearPage.MAIN) }
+    var filtersMenuOpen by remember { mutableStateOf(false) }
     val guideGearFocus = remember { FocusRequester() }
     /** Schedule a Recording (long-press menu): the channel it's for. */
     var manualRecordingFor by remember { mutableStateOf<LiveChannel?>(null) }
@@ -1171,7 +1184,6 @@ private fun LiveTvGuideScreenBody(
     LaunchedEffect(fullscreen) {
         if (fullscreen) {
             guideGearOpen = false
-            guideFiltersOpen = false
         }
     }
     LaunchedEffect(idleMinutes, lastKeyAt, fullscreen, guideHasFocus, windowFocused, playback.channelKey, guideGearOpen) {
@@ -1202,7 +1214,7 @@ private fun LiveTvGuideScreenBody(
         enabled = !fullscreen && !fullscreenComing && gridFocused && groupVisibilityList == null &&
             !visibilityMode && !reorderActive && !groupReorderMode && !favoritesMode && !copyPickMode &&
             !copyTargetPicker && copyPickerFor == null && pinGroup == null && menuTarget == null &&
-            !guideGearOpen && manualRecordingFor == null && infoTarget == null && !groupPickerOpen &&
+            !guideGearOpen && manualRecordingFor == null && infoTarget == null && !groupPickerOpen && !filtersMenuOpen &&
             textPrompt == null && groupMenu == null && !epgListsOpen
     ) { action ->
         lastKeyAt = System.currentTimeMillis()
@@ -1337,11 +1349,68 @@ private fun LiveTvGuideScreenBody(
             // Paper "Live TV v2 · Guide header": main-group chips, the Group dropdown for every
             // other group, then the channel count, search and the guide actions.
             // No channels yet: no chips or search to offer (the empty state's button is the way on).
-            if (!ui.hasSources || guideShell) LiveTvQuickFilterBar(
-                groups = ui.groups,
-                selectedGroupId = ui.selectedGroupId,
-                onSelect = ::selectGuideGroup,
+            val filterSession = viewModel.guideFilterSession
+            val facets by filterSession.facets.collectAsState()
+            val chosenFilters by filterSession.selection.collectAsState()
+            val allGroup = ui.groups.firstOrNull { it.id == ChannelGroup.ALL }
+            val favGroup = ui.groups.firstOrNull { it.id == ChannelGroup.FAVORITES }
+            // Word tabs (Cricket…) come first after Favorites and take tab spots.
+            val topicWords = remember(settings.guideTopicTabs, favGroup != null) {
+                GuideFacets.topicWords(settings.guideTopicTabs).take(GuideCategoryTabs.MAX - (if (favGroup != null) 1 else 0))
+            }
+            val (catTabs, catMore) = remember(settings.guideCategoryTabs, settings.guideCategoryAutoFill, facets.categories, favGroup != null, topicWords.size) {
+                GuideCategoryTabs.split(settings.guideCategoryTabs, settings.guideCategoryAutoFill, facets.categories, favGroup != null, topicWords.size)
+            }
+            val onAll = ui.selectedGroupId == ChannelGroup.ALL
+            /** A category tab or More entry: All's channels in that category. */
+            fun pickCategory(key: String) {
+                if (key != chosenFilters.category) {
+                    filterSession.update(chosenFilters.copy(category = key))
+                    row = 0
+                }
+                if (allGroup != null) selectGuideGroup(allGroup)
+            }
+            fun pickGroup(g: ChannelGroup) {
+                if (chosenFilters.category.isNotEmpty()) filterSession.update(chosenFilters.copy(category = ""))
+                selectGuideGroup(g)
+            }
+            val headerTabs = buildList {
+                if (allGroup != null) add(GuideTab("all", "All", onAll && chosenFilters.category.isEmpty()))
+                if (favGroup != null) add(GuideTab("fav", "Favorites", ui.selectedGroupId == ChannelGroup.FAVORITES, count = favGroup.count.takeIf { settings.showGroupCounts }))
+                topicWords.forEach { w ->
+                    val key = GuideFacets.TOPIC + w.lowercase()
+                    add(GuideTab("cat:" + key, w, onAll && chosenFilters.category == key))
+                }
+                catTabs.forEach { add(GuideTab("cat:" + it.key, it.label, onAll && chosenFilters.category == it.key, count = it.count)) }
+            }
+            // More: any tabs that overflow the dynamic header width, then categories that aren't
+            // tabs, Recently watched, your own groups and locked groups (a PIN first).
+            val moreEntries = buildList {
+                catMore.forEach { add(GuideMoreEntry("cat:" + it.key, it.label, it.count, onAll && chosenFilters.category == it.key)) }
+                ui.groups.filter { g ->
+                    g.id != ChannelGroup.ALL && g.id != ChannelGroup.FAVORITES && g.id != ChannelGroup.SEARCH &&
+                        (g.special || g.locked || g.id.startsWith(ChannelGroup.CUSTOM_PREFIX))
+                }.forEach { g ->
+                    add(GuideMoreEntry("grp:" + g.id, g.title, g.count.takeIf { settings.showGroupCounts && !g.locked }, ui.selectedGroupId == g.id, groupId = g.id))
+                }
+            }
+            if (!ui.hasSources || guideShell) GuideTabsBar(
+                tabs = headerTabs,
+                onSelect = { tab ->
+                    when {
+                        tab.key == "all" -> allGroup?.let { pickGroup(it) }
+                        tab.key == "fav" -> favGroup?.let { pickGroup(it) }
+                        else -> pickCategory(tab.key.removePrefix("cat:"))
+                    }
+                },
                 chipModifier = headerDown,
+                selectedModifier = Modifier.focusRequester(groupPickerFocus),
+                minGap = 24.dp,
+                moreLabel = { overflow ->
+                    overflow.firstOrNull { it.selected }?.label
+                        ?: moreEntries.firstOrNull { it.selected }?.label
+                        ?: "More"
+                },
                 // With no preview header above (no playlists yet) the bar is the first row, so it
                 // sits on the launcher safe line like every other page's header row.
                 modifier = Modifier.padding(
@@ -1350,18 +1419,55 @@ private fun LiveTvGuideScreenBody(
                     top = if (ui.hasSources) 16.dp else 0.dp,
                     bottom = 8.dp
                 ),
-                afterChips = {
-                    val pickerGroups = remember(ui.groups) { liveTvPickerGroups(ui.groups) }
-                    if (pickerGroups.isNotEmpty()) LiveTvGroupPicker(
-                        groups = pickerGroups,
-                        selectedGroupId = ui.selectedGroupId,
-                        showCounts = settings.showGroupCounts,
-                        expanded = groupPickerOpen,
-                        onExpandedChange = { groupPickerOpen = it },
-                        onSelect = ::selectGuideGroup,
-                        onGroupMenu = { groupMenu = it },
-                        modifier = Modifier.focusRequester(groupPickerFocus).then(headerDown)
-                    )
+                groupEnd = if (!ui.hasSources) null else { pos, overflowTabs ->
+                        val combinedMore = buildList {
+                            overflowTabs.forEach { t ->
+                                add(
+                                    GuideMoreEntry(
+                                        key = t.key,
+                                        label = t.label,
+                                        count = t.count,
+                                        selected = t.selected,
+                                        groupId = if (t.key == "fav") ChannelGroup.FAVORITES else null
+                                    )
+                                )
+                            }
+                            addAll(moreEntries)
+                        }
+                        val moreChosen = combinedMore.firstOrNull { it.selected }
+                        GuideMoreMenu(
+                            label = moreChosen?.label ?: "More",
+                            entries = combinedMore,
+                            selected = moreChosen != null,
+                            expanded = groupPickerOpen,
+                            onExpandedChange = { groupPickerOpen = it },
+                            onPick = { e ->
+                                when {
+                                    e.key == "fav" -> favGroup?.let { pickGroup(it) }
+                                    e.groupId != null -> ui.groups.firstOrNull { it.id == e.groupId }?.let { pickGroup(it) }
+                                    else -> pickCategory(e.key.removePrefix("cat:"))
+                                }
+                            },
+                            onEditTabs = { guideGearStart = GuideGearPage.TABS; guideGearOpen = true },
+                            onGroupMenu = { id -> ui.groups.firstOrNull { it.id == id }?.let { groupMenu = it } },
+                            modifier = (if (moreChosen != null) Modifier.focusRequester(groupPickerFocus) else Modifier).then(headerDown),
+                            position = pos
+                        )
+                },
+                afterTabs = {
+                    if (ui.hasSources) {
+                        GuideFiltersMenu(
+                            filters = chosenFilters,
+                            facets = facets,
+                            expanded = filtersMenuOpen,
+                            onExpandedChange = { filtersMenuOpen = it },
+                            onChange = { f -> filterSession.update(f); row = 0 },
+                            onGroupMenu = { id ->
+                                ui.groups.firstOrNull { it.id == id }?.let { filtersMenuOpen = false; groupMenu = it }
+                            },
+                            modifier = headerDown
+                        )
+                    }
                 }
             ) {
                 if (channels.isNotEmpty()) {
@@ -1382,7 +1488,7 @@ private fun LiveTvGuideScreenBody(
                 )
                 GuideMultiviewButton(onOpen = onOpenMultiview, onDown = onGuideActionDown)
                 GuideRecordingsButton(onOpen = onOpenRecordings, onDown = onGuideActionDown)
-                GuideGearButton(Modifier.focusRequester(guideGearFocus), onOpen = { guideGearOpen = true }, onDown = onGuideActionDown)
+                GuideGearButton(Modifier.focusRequester(guideGearFocus), onOpen = { guideGearStart = GuideGearPage.MAIN; guideGearOpen = true }, onDown = onGuideActionDown)
             }
             Row(
                 modifier = Modifier
@@ -1994,7 +2100,7 @@ private fun LiveTvGuideScreenBody(
                     text?.let { LiveText(it, color = NuvioTheme.colors.TextSecondary, size = 14.sp) }
                     // Starting the channel: the design system's rounded loader, not a "Loading…" line.
                     if (text == null && showLoading) com.nuvio.tv.ui.components.LoadingIndicator(Modifier.size(36.dp))
-                    playback.error?.let { PlayerStatusMessage("Reconnecting…", it, compact = true) }
+                    playback.error?.let { PlayerStatusMessage("Reconnecting…", it, compact = true, loading = true) }
                     playback.catchupTitle?.let {
                         LiveText(
                             "ARCHIVE · $it",
@@ -2444,21 +2550,17 @@ private fun LiveTvGuideScreenBody(
                 onFindInNuvio = { p -> menuTarget = null; findInNuvio(p, target.channel) },
                 onSearch = { menuTarget = null; LiveTvSearchBridge.origin.value = LiveTvSearchBridge.GUIDE; onOpenNuvioSearch() },
                 onRefresh = { menuTarget = null; viewModel.refresh() },
-                onGuideDisplay = { menuTarget = null; guideGearOpen = true },
+                onGuideDisplay = { menuTarget = null; guideGearStart = GuideGearPage.MAIN; guideGearOpen = true },
                 onSettings = { menuTarget = null; onOpenSettings() }
             )
         }
-        if (guideGearOpen && guideFiltersOpen) {
-            GuideFiltersPanel(
-                state = viewModel.guideFilterSession,
-                onDismiss = { guideFiltersOpen = false }
-            )
-        } else if (guideGearOpen) {
+        if (guideGearOpen) {
             GuideGearPanel(
                 settings = settings,
                 onChange = { f -> viewModel.updateSettings(f) },
-                filtersActive = channelFilters.active,
-                onFilters = { guideFiltersOpen = true },
+                filterState = viewModel.guideFilterSession,
+                favoritesTab = ui.groups.any { it.id == ChannelGroup.FAVORITES },
+                startPage = guideGearStart,
                 onSettings = { guideGearOpen = false; onOpenSettings() },
                 onDismiss = { guideGearOpen = false; scope.launch { delay(60); runCatching { gridFocus.requestFocus() } } }
             )
@@ -4722,7 +4824,7 @@ private fun ProgramInfoDialog(
             // For a show that hasn't started, streaming it through Nuvio is the main action.
             if (upcoming) {
                 LiveFocusRow(modifier = Modifier.focusRequester(first), onClick = { onFind(p!!) }) { f ->
-                    LiveText("Find & stream in Nuvio", color = focusedTextColor(f))
+                    LiveText("Find & stream", color = focusedTextColor(f))
                 }
             }
             when {
@@ -4732,7 +4834,7 @@ private fun ProgramInfoDialog(
                 else -> LiveFocusRow(modifier = Modifier.focusRequester(first), onClick = onWatch) { f -> LiveText("Watch channel now", color = focusedTextColor(f)) }
             }
             if (schedule == null && p != null && !upcoming) {
-                LiveFocusRow(onClick = { onFind(p) }) { f -> LiveText("Find & stream in Nuvio", color = focusedTextColor(f)) }
+                LiveFocusRow(onClick = { onFind(p) }) { f -> LiveText("Find & stream", color = focusedTextColor(f)) }
             }
             // On now, on a catch-up channel: start it over.
             if (schedule == null && p != null && now >= p.startMs && now < p.stopMs && canRestart) {

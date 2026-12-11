@@ -122,6 +122,7 @@ class NuvioApplication : Application(), SingletonImageLoader.Factory {
         MemoryBudget.init(this)
         com.nuvio.tv.core.player.PlaybackDeviceSupport.init(this)
         super.onCreate()
+        FranklinDisplayFix.apply()
         com.nuvio.tv.settings.sharing.SharingPolicy.bindAccount(
             { sharingAuth.currentUserId.orEmpty() },
             { account -> sharingPrefs.getString(com.nuvio.tv.settings.sharing.SharingPolicy.KEY+"_"+account,null) },
@@ -250,5 +251,40 @@ class NuvioApplication : Application(), SingletonImageLoader.Factory {
             .allowRgb565(imagePerformancePreferences.rgb565Enabled)
             .bitmapFactoryMaxParallelism(2)
             .build()
+    }
+}
+
+
+/**
+ * The Franklin box scales the 1080p UI to the TV's own resolution (e.g. 1440p). When the hardware
+ * composer mixes its own overlay layers with GPU-drawn ones, the two are scaled a pixel apart and
+ * the whole UI shakes slightly whenever anything on screen updates (a ticker, a marquee, a focus
+ * change). Having SurfaceFlinger draw every layer itself (its "disable HW overlays" switch, the
+ * developer option of the same name) stops it; video still plays normally.
+ *
+ * The switch is not kept across restarts of SurfaceFlinger, so it is set each time the launcher
+ * starts (which it does on every boot, as Home). Needs HARDWARE_TEST, which the launcher holds as a
+ * platform-signed system app; anywhere else the call is refused and nothing happens.
+ */
+internal object FranklinDisplayFix {
+    private const val DISABLE_HWC_OVERLAYS = 1008
+
+    fun apply() {
+        if (android.os.Build.DEVICE != "franklin") return
+        Thread({
+            runCatching {
+                val sf = Class.forName("android.os.ServiceManager")
+                    .getMethod("getService", String::class.java)
+                    .invoke(null, "SurfaceFlinger") as? android.os.IBinder ?: return@runCatching
+                val data = android.os.Parcel.obtain()
+                try {
+                    data.writeInterfaceToken("android.ui.ISurfaceComposer")
+                    data.writeInt(1)
+                    sf.transact(DISABLE_HWC_OVERLAYS, data, null, 0)
+                } finally {
+                    data.recycle()
+                }
+            }.onFailure { android.util.Log.w("FranklinDisplayFix", "could not turn off HW overlays", it) }
+        }, "display-fix").start()
     }
 }

@@ -147,6 +147,10 @@ class LiveTvPreferences @Inject internal constructor(
         val guideFilterLanguage = stringPreferencesKey("guide_filter_language")
         val guideFilterIncludeUnknown = booleanPreferencesKey("guide_filter_include_unknown")
         val guideFilterListings = stringPreferencesKey("guide_filter_listings")
+        val guideFilterMore = stringPreferencesKey("guide_filter_more")
+        val guideCategoryTabs = stringPreferencesKey("guide_category_tabs")
+        val guideCategoryAutoFill = booleanPreferencesKey("guide_category_auto_fill")
+        val guideTopicTabs = stringPreferencesKey("guide_topic_tabs")
         val sequentialNumbers = booleanPreferencesKey("sequential_numbers")
         val overlayMode = booleanPreferencesKey("overlay_mode")
         val overlayKeepOpen = booleanPreferencesKey("overlay_keep_open")
@@ -823,6 +827,10 @@ class LiveTvPreferences @Inject internal constructor(
             guideFilterLanguage = p[Keys.guideFilterLanguage] ?: d.guideFilterLanguage,
             guideFilterIncludeUnknown = p[Keys.guideFilterIncludeUnknown] ?: d.guideFilterIncludeUnknown,
             guideFilterListings = p[Keys.guideFilterListings] ?: d.guideFilterListings,
+            guideFilterMore = p[Keys.guideFilterMore] ?: d.guideFilterMore,
+            guideCategoryTabs = p[Keys.guideCategoryTabs] ?: d.guideCategoryTabs,
+            guideCategoryAutoFill = p[Keys.guideCategoryAutoFill] ?: d.guideCategoryAutoFill,
+            guideTopicTabs = p[Keys.guideTopicTabs] ?: d.guideTopicTabs,
             sequentialNumbers = p[Keys.sequentialNumbers] ?: d.sequentialNumbers,
             overlayMode = p[Keys.overlayMode] ?: d.overlayMode,
             overlayKeepOpen = p[Keys.overlayKeepOpen] ?: d.overlayKeepOpen,
@@ -1216,6 +1224,10 @@ class LiveTvPreferences @Inject internal constructor(
         p[Keys.guideFilterLanguage] = s.guideFilterLanguage
         p[Keys.guideFilterIncludeUnknown] = s.guideFilterIncludeUnknown
         p[Keys.guideFilterListings] = s.guideFilterListings
+        p[Keys.guideFilterMore] = s.guideFilterMore
+        p[Keys.guideCategoryTabs] = s.guideCategoryTabs
+        p[Keys.guideCategoryAutoFill] = s.guideCategoryAutoFill
+        p[Keys.guideTopicTabs] = s.guideTopicTabs
         p[Keys.sequentialNumbers] = s.sequentialNumbers
         p[Keys.overlayMode] = s.overlayMode
         p[Keys.overlayKeepOpen] = s.overlayKeepOpen
@@ -2599,7 +2611,7 @@ class LiveTvPreferences @Inject internal constructor(
                             v = encodePlaylists(decodePlaylists(v).map { r ->
                                 localPlaylists[r.id]?.let { l ->
                                     if (l.url != r.url || l.xtreamServer != r.xtreamServer || l.xtreamUsername != r.xtreamUsername ||
-                                        l.xtreamPassword != r.xtreamPassword || l.sourceType != r.sourceType || l.stalkerConfig != r.stalkerConfig || l.userAgent != r.userAgent || l.streamFormat != r.streamFormat
+                                        l.xtreamPassword != r.xtreamPassword || l.xtreamBackupServers != r.xtreamBackupServers || l.sourceType != r.sourceType || l.stalkerConfig != r.stalkerConfig || l.userAgent != r.userAgent || l.streamFormat != r.streamFormat
                                     ) changed += r.id
                                     r.copy(
                                         lastUpdatedMs = l.lastUpdatedMs, lastError = l.lastError, channelCount = l.channelCount,
@@ -2656,6 +2668,7 @@ class LiveTvPreferences @Inject internal constructor(
                     xtreamServer = o.optString("xtreamServer"),
                     xtreamUsername = o.optString("xtreamUsername"),
                     xtreamPassword = o.optString("xtreamPassword"),
+                    xtreamBackupServers = o.optJSONArray("xtreamBackups")?.let { a -> (0 until a.length()).map { a.optString(it) }.filter { it.isNotBlank() } }.orEmpty(),
                     lastUpdatedMs = o.optLong("lastUpdatedMs"),
                     lastError = o.optString("lastError").ifBlank { null },
                     channelCount = o.optInt("channelCount"),
@@ -2700,6 +2713,7 @@ class LiveTvPreferences @Inject internal constructor(
                     .put("useEmbeddedEpg", s.useEmbeddedEpg)
                     .put("xtreamServer", s.xtreamServer).put("xtreamUsername", s.xtreamUsername)
                     .put("xtreamPassword", s.xtreamPassword)
+                    .put("xtreamBackups", JSONArray(s.xtreamBackupServers))
                     .put("linkServer", s.linkServer).put("linkUsername", s.linkUsername)
                     .put("linkPassword", s.linkPassword).put("vodInPlaylist", s.vodInPlaylist).put("vodSwitchSet", s.vodSwitchSet)
                     .put("lastUpdatedMs", s.lastUpdatedMs).put("lastError", s.lastError ?: "")

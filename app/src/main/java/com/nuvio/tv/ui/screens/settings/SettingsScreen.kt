@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
@@ -325,17 +326,19 @@ fun SettingsScreen(
                 onClick = onExit
             )
             Spacer(modifier = Modifier.width(FranklinLayout.TileGap))
-            FranklinNavPill(
-                items = tabs.map { settingsTabItem(it) },
-                selectedIndex = tabs.indexOf(selectedTab),
-                onSelect = { index -> tabs.getOrNull(index)?.let(openTab) },
-                selectedItemFocusRequester = categoryFocusRequester,
-                modifier = Modifier
-                    .weight(1f, fill = false)
-                    .onFocusChanged { if (it.hasFocus) contentAutofocus = false }
-                    .then(stepIntoContent)
-            )
-            Spacer(modifier = Modifier.weight(1f))
+            // The tabs get all the room between "‹ Settings" and the profile chip (a weighted
+            // spacer beside them used to take half of it, so the pill scrolled and cut tabs off).
+            Box(Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
+                FranklinNavPill(
+                    items = tabs.map { settingsTabItem(it) },
+                    selectedIndex = tabs.indexOf(selectedTab),
+                    onSelect = { index -> tabs.getOrNull(index)?.let(openTab) },
+                    selectedItemFocusRequester = categoryFocusRequester,
+                    modifier = Modifier
+                        .onFocusChanged { if (it.hasFocus) contentAutofocus = false }
+                        .then(stepIntoContent)
+                )
+            }
             activeProfile?.let { profile ->
                 Spacer(modifier = Modifier.width(FranklinLayout.TileGap))
                 SettingsProfileScope(profile)
@@ -494,7 +497,9 @@ private fun SettingsProfileScope(profile: UserProfile) {
             text = stringResource(R.string.settings_scope_profile, profile.name),
             style = FranklinTheme.typography.caption,
             color = colors.onSurfaceVariant,
-            maxLines = 1
+            maxLines = 1,
+            overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+            modifier = Modifier.widthIn(max = 120.dp)
         )
     }
 }

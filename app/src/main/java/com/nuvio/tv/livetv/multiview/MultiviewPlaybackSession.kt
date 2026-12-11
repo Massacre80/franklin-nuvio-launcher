@@ -453,6 +453,8 @@ private class AndroidMultiviewPanePlayer(
             player.stop()
             player.clearMediaItems()
             if (tryOtherFormat(error)) return
+            // An Xtream login with backup servers: the reconnect goes to the next server.
+            if (MultiviewPlaybackErrors.isRetryable(error)) diagnosticUrl?.let { com.nuvio.tv.livetv.data.XtreamFailover.failed(it) }
             if (MultiviewPlaybackErrors.isRetryable(error) && scheduleReconnect(error.errorCodeName)) return
             fail(message, error.errorCodeName)
         }

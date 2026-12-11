@@ -281,14 +281,20 @@ class LiveTvViewModel @Inject constructor(
         if (english) guidePresentation.map { it.hiddenEventKeys }.distinctUntilChanged() else flowOf(emptySet())
     }
 
+    private val hiddenCategories = settings.map { GuideCategoryTabs.hidden(it.guideCategoryTabs) }.distinctUntilChanged()
+
     private val guideFilteredChannels = combine(
-        displayChannels, repository.channels, guideFilters, guideFilterCoverage, hiddenEventKeys
-    ) { shown, original, filter, coverage, hiddenEvents ->
-        if (!filter.active) shown else {
+        displayChannels, repository.channels,
+        combine(guideFilters, hiddenCategories, guideFilterSession.topicAiring) { f, h, a -> Triple(f, h, a) },
+        guideFilterCoverage, hiddenEventKeys
+    ) { shown, original, (filter, hiddenCats, airing), coverage, hiddenEvents ->
+        if (!filter.narrows && hiddenCats.isEmpty()) shown else {
+            val parts = HashMap<String, GuideFacets.GroupParts>()
             val allowed = original.asSequence().filter { channel ->
                 (filter.language != "en" || channel.key !in hiddenEvents) &&
                     filter.matchesLanguage(channel.name, channel.group, channel.guideLanguage) &&
-                    coverage.includes(channel.key, filter.listings)
+                    coverage.includes(channel.key, filter.listings) &&
+                    GuideFacets.matches(channel, filter, hiddenCats, parts, airing)
             }.mapTo(HashSet()) { it.key }
             shown.filter { it.key in allowed }
         }
@@ -331,6 +337,13 @@ class LiveTvViewModel @Inject constructor(
             val absolute = s.program.startMs + pos
             val at = programs.value[s.channel.key].orEmpty().firstOrNull { absolute >= it.startMs && absolute < it.stopMs } ?: s.program
             playCatchup(s.channel, at, absolute - at.startMs)
+        }
+    }
+
+    init {
+        // Measured picture quality for the guide's Quality filter (a "4K" name that plays 720p is HD).
+        viewModelScope.launch {
+            userState.map { it.channelQuality }.distinctUntilChanged().collect { GuideFacets.measured = it }
         }
     }
 
@@ -2026,15 +2039,20 @@ private val BACKUP_NOISE = backupNoise("1080[pi]?|720p?|2160p?")
 /** The quality written in a channel's name ("4K", "FHD", "HD", "SD"), or null. */
 internal fun backupQuality(name: String): String? {
     val n = name.lowercase()
-    fun has(re: String) = Regex(re).containsMatchIn(n)
     return when {
-        has("""\b(4k|uhd|2160p?)\b""") -> "4K"
-        has("""\b(fhd|1080[pi]?)\b""") -> "FHD"
-        has("""\b(hd|720p?)\b""") || n.contains("ᴴᴰ") -> "HD"
-        has("""\bsd\b""") -> "SD"
+        QUALITY_4K.containsMatchIn(n) -> "4K"
+        QUALITY_FHD.containsMatchIn(n) -> "FHD"
+        QUALITY_HD.containsMatchIn(n) || n.contains("ᴴᴰ") -> "HD"
+        QUALITY_SD.containsMatchIn(n) -> "SD"
         else -> null
     }
 }
+
+// Built once: backupQuality runs for every channel when the guide's filters are counted.
+private val QUALITY_4K = Regex("""\b(4k|uhd|2160p?)\b""")
+private val QUALITY_FHD = Regex("""\b(fhd|1080[pi]?)\b""")
+private val QUALITY_HD = Regex("""\b(hd|720p?)\b""")
+private val QUALITY_SD = Regex("""\bsd\b""")
 
 internal fun backupName(name: String): String = normalizedChannelName(name, BACKUP_NOISE)
 

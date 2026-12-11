@@ -220,6 +220,12 @@ private fun padLabel(context: Context, minutes: Int): String = if (minutes <= 0)
 
 private fun clockSizes(context: Context) = listOf("small" to context.getString(R.string.iptv_settings_small), "medium" to context.getString(R.string.iptv_settings_medium), "large" to context.getString(R.string.iptv_settings_large))
 
+/** A full page inside Live TV settings (a playlist's own page, Add a playlist); Back closes it. */
+private sealed interface LiveSubPage {
+    data class Playlist(val id: String) : LiveSubPage
+    data object Add : LiveSubPage
+}
+
 private sealed interface LiveDialog {
     data object AddM3u : LiveDialog
     data object AddXtream : LiveDialog
@@ -398,6 +404,7 @@ internal fun LiveTvSettingsContent(
     val profiles by viewModel.profiles.collectAsStateWithLifecycle()
     val hiddenPlaylistsByProfile by viewModel.hiddenPlaylistsByProfile.collectAsStateWithLifecycle()
     var dialog by remember { mutableStateOf<LiveDialog?>(null) }
+    var subPage by remember { mutableStateOf<LiveSubPage?>(null) }
     /** The backup file section's last result ("Saved to …", "Restored"), shown as its summary. */
     var backupMessage by remember { mutableStateOf<String?>(null) }
     var dnsChoice by remember { mutableStateOf(com.nuvio.tv.livetv.data.ForkDns.choice) }
@@ -442,6 +449,92 @@ internal fun LiveTvSettingsContent(
         if (com.nuvio.tv.livetv.parental.ParentalControls.loginsLocked(s)) { pinWrong = false; dialog = LiveDialog.LoginPin(go) } else go()
     }
 
+
+    /** The account, as the provider last reported it (a line under the playlist's name). */
+    fun playlistAccountLine(source: PlaylistSource): String? {
+        val d = LiveDialog.PlaylistActions(source)
+        return accounts[d.source.id]?.let { a ->
+                val parts = listOfNotNull(
+                    a.status.takeIf { it.isNotBlank() },
+                    expiryLabel(context, a)?.let { context.getString(R.string.iptv_settings_expires_1_s_2, it) } ?: context.getString(R.string.iptv_settings_no_expiry_date),
+                    a.maxConnections.takeIf { it > 0 }?.let { context.getString(R.string.iptv_settings_1_s_of_2_s_connections_in_use, a.activeConnections, it) }
+                )
+                context.getString(R.string.iptv_settings_account_details, parts.joinToString(" · "))
+            }
+    }
+    /** What can be done with a playlist: its page's rows (and its menu's). */
+    fun playlistActions(source: PlaylistSource): List<Pair<String, () -> Unit>> {
+        val d = LiveDialog.PlaylistActions(source)
+        val close = { dialog = null }
+        return listOfNotNull(
+                context.getString(R.string.iptv_settings_edit) to { withLogins { dialog = LiveDialog.EditPlaylist(d.source) } },
+                context.getString(R.string.iptv_settings_update_now) to { viewModel.updatePlaylistNow(d.source); close() },
+                (if (d.source.enabled) context.getString(R.string.iptv_settings_disable) else context.getString(R.string.iptv_settings_enable)) to { viewModel.setPlaylistEnabled(d.source.id, !d.source.enabled); close() },
+                context.getString(R.string.iptv_settings_delete_playlist) to { dialog = LiveDialog.ConfirmDeletePlaylist(d.source) },
+                // Add-on lists: their channels get listings by channel name; off when the matches are wrong.
+                if (d.source.isAddon) context.getString(if (d.source.guideNameMatch) R.string.iptv_addon_guide_matching_on else R.string.iptv_addon_guide_matching_off) to {
+                    viewModel.setGuideNameMatch(d.source.id, !d.source.guideNameMatch)
+                    close()
+                } else null,
+                // Whose channel logos to show: the playlist's own or the guide's (each falls back
+                // to the other when it has none).
+                (if (d.source.logoSource == "epg") context.getString(R.string.iptv_settings_logos_prefer_logos_from_epg) else context.getString(R.string.iptv_settings_logos_prefer_logos_from_playlist)) to {
+                    viewModel.setPlaylistLogoSource(d.source.id, if (d.source.logoSource == "epg") "playlist" else "epg")
+                    close()
+                },
+                // Which stream format to ask for. Xtream: Auto follows what the account allows.
+                // M3U links: Auto keeps the playlist's own links; TS / HLS switch links that can
+                // be switched (Xtream-style links, Dispatcharr).
+                if (!d.source.isStalker && !d.source.isAddon) (context.getString(R.string.iptv_settings_stream_format) + when (d.source.streamFormat) {
+                    "ts" -> "TS"; "m3u8" -> "HLS (m3u8)"; else -> if (d.source.isXtream) context.getString(R.string.iptv_settings_auto) else context.getString(R.string.iptv_settings_as_in_playlist)
+                }) to {
+                    val next = when (d.source.streamFormat) { "auto" -> "ts"; "ts" -> "m3u8"; else -> "auto" }
+                    viewModel.savePlaylist(d.source.copy(streamFormat = next))
+                    close()
+                } else null,
+                // Which clock replay links are written in. Automatic: the one the provider's
+                // server reports (or that the app worked out); pick one when that's wrong.
+                if (!d.source.isStalker && !d.source.isAddon) (context.getString(R.string.iptv_settings_catchup_zone_value, catchupZoneLabel(context, d.source))) to { dialog = LiveDialog.CatchupZone(d.source) } else null,
+                // Which kind of replay link to ask for: Automatic (the app works it out), or HLS / TS
+                // always, for when the app gets it wrong. Picking one starts it fresh.
+                if (!d.source.isStalker && !d.source.isAddon) context.getString(
+                    R.string.iptv_settings_catchup_format_value,
+                    when (d.source.catchupFormat) {
+                        "hls" -> context.getString(R.string.iptv_settings_catchup_format_always, "HLS")
+                        "ts" -> context.getString(R.string.iptv_settings_catchup_format_always, "TS")
+                        else -> context.getString(R.string.iptv_settings_automatic)
+                    }
+                ) to {
+                    viewModel.setPlaylistCatchupFormat(d.source.id, when (d.source.catchupFormat) { "" -> "hls"; "hls" -> "ts"; else -> "" })
+                    close()
+                } else null,
+                // Time shifts for this playlist: its built-in guide, and its catch-up.
+                // Which guides this playlist's channels get their listings from.
+                guidesValue(context, d.source, playlists, epgs, viewModel.playlistsWithOwnGuide(playlists))?.let {
+                    context.getString(R.string.iptv_settings_guides_value, it) to { dialog = LiveDialog.PlaylistGuides(d.source.id) }
+                },
+                (context.getString(R.string.iptv_settings_guide_shift_value, offsetLabel(context, d.source.guideShiftMinutes))).takeIf { d.source.liveEnabled }?.let {
+                    it to { dialog = LiveDialog.PlaylistGuideShift(d.source) }
+                },
+                (context.getString(R.string.iptv_settings_catchup_shift_value, offsetLabel(context, d.source.catchupShiftMinutes))).takeIf { d.source.liveEnabled && !d.source.isStalker && !d.source.isAddon }?.let {
+                    it to { dialog = LiveDialog.PlaylistCatchupShift(d.source) }
+                },
+                // Which Nuvio profiles see this playlist (with more than one profile, or when it's
+                // still hidden on a profile, e.g. set when there were more or from sync, so it can
+                // be shown again).
+                if (profiles.size > 1 || profiles.any { d.source.id in hiddenPlaylistsByProfile[it.id].orEmpty() }) {
+                    val shownOn = profiles.count { d.source.id !in hiddenPlaylistsByProfile[it.id].orEmpty() }
+                    context.getString(
+                        R.string.iptv_settings_show_on_profiles_value,
+                        if (shownOn == profiles.size) context.getString(R.string.iptv_settings_show_on_profiles_all)
+                        else context.getString(R.string.iptv_settings_show_on_profiles_count, shownOn, profiles.size)
+                    ) to { dialog = LiveDialog.PlaylistProfiles(d.source.id) }
+                } else null,
+                context.getString(R.string.iptv_settings_move_up) to { viewModel.movePlaylist(d.source.id, -1); close() },
+                context.getString(R.string.iptv_settings_move_down) to { viewModel.movePlaylist(d.source.id, 1); close() }
+)
+    }
+
     Column(
         modifier = Modifier.fillMaxSize(),
         // Tabs to their page: the same gap as the Settings section tabs to theirs.
@@ -466,8 +559,39 @@ internal fun LiveTvSettingsContent(
                 )
             }
         }
-        if (hub) LiveTabRow(selected = tab, first = initialFocusRequester, onSelect = { tab = it })
-        androidx.compose.runtime.key(page) {
+        if (hub && subPage == null) LiveTabRow(selected = tab, first = initialFocusRequester, onSelect = { tab = it })
+        val shownSub = subPage
+        if (shownSub != null) {
+            androidx.activity.compose.BackHandler { subPage = null }
+            androidx.compose.foundation.layout.Box(Modifier.fillMaxWidth().weight(1f)) {
+                when (shownSub) {
+                    is LiveSubPage.Playlist -> {
+                        val src = playlists.firstOrNull { it.id == shownSub.id }
+                        if (src == null) LaunchedEffect(Unit) { subPage = null }
+                        else LivePlaylistPage(
+                            source = src,
+                            accountLine = playlistAccountLine(src),
+                            actions = playlistActions(src),
+                            onSave = { viewModel.savePlaylist(it) }
+                        )
+                    }
+                    LiveSubPage.Add -> LiveAddPlaylistPage(
+                        onAddXtream = { name, server, user, pass, vod, backups ->
+                            viewModel.addXtream(name, server, user, pass, importVod = vod, importLive = true, backupServers = backups)
+                            subPage = null
+                        },
+                        onAddM3u = { name, url, epgUrl, vod ->
+                            viewModel.addPlaylist(name, url, "", epgUrl = epgUrl, importVod = vod)
+                            subPage = null
+                        },
+                        onStalker = { dialog = LiveDialog.AddStalker },
+                        onAddon = { dialog = LiveDialog.AddFromAddon },
+                        onPhone = { dialog = LiveDialog.AddFromPhone },
+                        onCancel = { subPage = null }
+                    )
+                }
+            }
+        } else androidx.compose.runtime.key(page) {
         androidx.compose.runtime.CompositionLocalProvider(LocalLiveFlat provides flat) {
         val listState = androidx.compose.foundation.lazy.rememberLazyListState()
         val settleScope = androidx.compose.runtime.rememberCoroutineScope()
@@ -635,32 +759,14 @@ internal fun LiveTvSettingsContent(
                             },
                             valueColor = if (expiring) NuvioTheme.colors.Error else NuvioTheme.colors.TextSecondary,
                             leadingIcon = Icons.Default.LiveTv,
-                            onClick = { dialog = LiveDialog.PlaylistActions(pl) }
+                            onClick = { subPage = LiveSubPage.Playlist(pl.id) }
                         )
                     }
                     SettingsActionRow(
-                        title = context.getString(R.string.iptv_settings_add_m3u_playlist),
-                        subtitle = context.getString(R.string.iptv_settings_a_channel_list_from_the_m3u_link_your),
+                        title = "Add a playlist",
+                        subtitle = "Xtream login, M3U link, Stalker portal or an add-on",
                         leadingIcon = Icons.Default.Add,
-                        onClick = { dialog = LiveDialog.AddM3u }
-                    )
-                    SettingsActionRow(
-                        title = context.getString(R.string.iptv_settings_add_xtream_codes_login),
-                        subtitle = context.getString(R.string.iptv_settings_sign_in_with_the_server_username_and_password),
-                        leadingIcon = Icons.Default.Add,
-                        onClick = { dialog = LiveDialog.AddXtream }
-                    )
-                    SettingsActionRow(
-                        title = context.getString(R.string.iptv_settings_add_stalker_ministra_portal),
-                        subtitle = context.getString(R.string.iptv_settings_use_the_portal_url_and_mac_address_supplied),
-                        leadingIcon = Icons.Default.Add,
-                        onClick = { dialog = LiveDialog.AddStalker }
-                    )
-                    SettingsActionRow(
-                        title = context.getString(R.string.iptv_addon_add_title),
-                        subtitle = context.getString(R.string.iptv_addon_add_subtitle),
-                        leadingIcon = Icons.Default.Add,
-                        onClick = { dialog = LiveDialog.AddFromAddon }
+                        onClick = { subPage = LiveSubPage.Add }
                     )
                     SettingsSectionLabel(context.getString(R.string.iptv_settings_tv_guides_epg))
                     epgs.forEach { e ->
@@ -2210,8 +2316,9 @@ internal fun LiveTvSettingsContent(
             toggle2 = context.getString(R.string.iptv_settings_include_movies_series_on_demand) to true,
             onSaveBoth = { v, _, vod -> if (v[1].isNotBlank()) viewModel.addPlaylist(v[0], v[1], v[3], epgUrl = v[2], importVod = vod); close() }
         )
-        LiveDialog.AddXtream -> SourceFormDialog(
+        LiveDialog.AddXtream -> { val backups = remember { androidx.compose.runtime.mutableStateListOf<String>() }; SourceFormDialog(
             title = context.getString(R.string.iptv_settings_add_xtream_codes_login_2),
+            backups = backups,
             fields = listOf(
                 FormField(context.getString(R.string.iptv_settings_name), context.getString(R.string.iptv_settings_my_provider)),
                 FormField(context.getString(R.string.iptv_settings_server), "host:port", defaultHttp = true),
@@ -2220,14 +2327,14 @@ internal fun LiveTvSettingsContent(
                 FormField(context.getString(R.string.iptv_settings_guide_link_optional), "http://…/epg.xml.gz")
             ),
             onDismiss = close,
-            onSave = { v, _ -> if (v[1].isNotBlank()) viewModel.addXtream(v[0], v[1], v[2], v[3], epgUrl = v[4]); close() },
+            onSave = { v, _ -> if (v[1].isNotBlank()) viewModel.addXtream(v[0], v[1], v[2], v[3], epgUrl = v[4], backupServers = backups.toList()); close() },
             toggleLive = context.getString(R.string.iptv_settings_include_tv_channels) to true,
             toggle2 = context.getString(R.string.iptv_settings_include_movies_series_on_demand) to true,
             onSaveAll = { v, _, vod, live ->
-                if (v[1].isNotBlank()) viewModel.addXtream(v[0], v[1], v[2], v[3], importVod = vod, importLive = live, epgUrl = v[4])
+                if (v[1].isNotBlank()) viewModel.addXtream(v[0], v[1], v[2], v[3], importVod = vod, importLive = live, epgUrl = v[4], backupServers = backups.toList())
                 close()
             }
-        )
+        ) }
         LiveDialog.AddStalker -> StalkerSourceDialog(
             onDismiss = close,
             onSave = { name, config, guide, vod, live, epgUrl ->
@@ -2249,83 +2356,8 @@ internal fun LiveTvSettingsContent(
         )
         is LiveDialog.PlaylistActions -> ActionListDialog(
             title = d.source.name,
-            // The account, as the provider last reported it: a line under the name (it can wrap),
-            // not a button, since there's nothing to do with it.
-            subtitle = accounts[d.source.id]?.let { a ->
-                val parts = listOfNotNull(
-                    a.status.takeIf { it.isNotBlank() },
-                    expiryLabel(context, a)?.let { context.getString(R.string.iptv_settings_expires_1_s_2, it) } ?: context.getString(R.string.iptv_settings_no_expiry_date),
-                    a.maxConnections.takeIf { it > 0 }?.let { context.getString(R.string.iptv_settings_1_s_of_2_s_connections_in_use, a.activeConnections, it) }
-                )
-                context.getString(R.string.iptv_settings_account_details, parts.joinToString(" · "))
-            },
-            actions = listOfNotNull(
-                context.getString(R.string.iptv_settings_edit) to { withLogins { dialog = LiveDialog.EditPlaylist(d.source) } },
-                context.getString(R.string.iptv_settings_update_now) to { viewModel.updatePlaylistNow(d.source); close() },
-                (if (d.source.enabled) context.getString(R.string.iptv_settings_disable) else context.getString(R.string.iptv_settings_enable)) to { viewModel.setPlaylistEnabled(d.source.id, !d.source.enabled); close() },
-                context.getString(R.string.iptv_settings_delete_playlist) to { dialog = LiveDialog.ConfirmDeletePlaylist(d.source) },
-                // Add-on lists: their channels get listings by channel name; off when the matches are wrong.
-                if (d.source.isAddon) context.getString(if (d.source.guideNameMatch) R.string.iptv_addon_guide_matching_on else R.string.iptv_addon_guide_matching_off) to {
-                    viewModel.setGuideNameMatch(d.source.id, !d.source.guideNameMatch)
-                    close()
-                } else null,
-                // Whose channel logos to show: the playlist's own or the guide's (each falls back
-                // to the other when it has none).
-                (if (d.source.logoSource == "epg") context.getString(R.string.iptv_settings_logos_prefer_logos_from_epg) else context.getString(R.string.iptv_settings_logos_prefer_logos_from_playlist)) to {
-                    viewModel.setPlaylistLogoSource(d.source.id, if (d.source.logoSource == "epg") "playlist" else "epg")
-                    close()
-                },
-                // Which stream format to ask for. Xtream: Auto follows what the account allows.
-                // M3U links: Auto keeps the playlist's own links; TS / HLS switch links that can
-                // be switched (Xtream-style links, Dispatcharr).
-                if (!d.source.isStalker && !d.source.isAddon) (context.getString(R.string.iptv_settings_stream_format) + when (d.source.streamFormat) {
-                    "ts" -> "TS"; "m3u8" -> "HLS (m3u8)"; else -> if (d.source.isXtream) context.getString(R.string.iptv_settings_auto) else context.getString(R.string.iptv_settings_as_in_playlist)
-                }) to {
-                    val next = when (d.source.streamFormat) { "auto" -> "ts"; "ts" -> "m3u8"; else -> "auto" }
-                    viewModel.savePlaylist(d.source.copy(streamFormat = next))
-                    close()
-                } else null,
-                // Which clock replay links are written in. Automatic: the one the provider's
-                // server reports (or that the app worked out); pick one when that's wrong.
-                if (!d.source.isStalker && !d.source.isAddon) (context.getString(R.string.iptv_settings_catchup_zone_value, catchupZoneLabel(context, d.source))) to { dialog = LiveDialog.CatchupZone(d.source) } else null,
-                // Which kind of replay link to ask for: Automatic (the app works it out), or HLS / TS
-                // always, for when the app gets it wrong. Picking one starts it fresh.
-                if (!d.source.isStalker && !d.source.isAddon) context.getString(
-                    R.string.iptv_settings_catchup_format_value,
-                    when (d.source.catchupFormat) {
-                        "hls" -> context.getString(R.string.iptv_settings_catchup_format_always, "HLS")
-                        "ts" -> context.getString(R.string.iptv_settings_catchup_format_always, "TS")
-                        else -> context.getString(R.string.iptv_settings_automatic)
-                    }
-                ) to {
-                    viewModel.setPlaylistCatchupFormat(d.source.id, when (d.source.catchupFormat) { "" -> "hls"; "hls" -> "ts"; else -> "" })
-                    close()
-                } else null,
-                // Time shifts for this playlist: its built-in guide, and its catch-up.
-                // Which guides this playlist's channels get their listings from.
-                guidesValue(context, d.source, playlists, epgs, viewModel.playlistsWithOwnGuide(playlists))?.let {
-                    context.getString(R.string.iptv_settings_guides_value, it) to { dialog = LiveDialog.PlaylistGuides(d.source.id) }
-                },
-                (context.getString(R.string.iptv_settings_guide_shift_value, offsetLabel(context, d.source.guideShiftMinutes))).takeIf { d.source.liveEnabled }?.let {
-                    it to { dialog = LiveDialog.PlaylistGuideShift(d.source) }
-                },
-                (context.getString(R.string.iptv_settings_catchup_shift_value, offsetLabel(context, d.source.catchupShiftMinutes))).takeIf { d.source.liveEnabled && !d.source.isStalker && !d.source.isAddon }?.let {
-                    it to { dialog = LiveDialog.PlaylistCatchupShift(d.source) }
-                },
-                // Which Nuvio profiles see this playlist (with more than one profile, or when it's
-                // still hidden on a profile, e.g. set when there were more or from sync, so it can
-                // be shown again).
-                if (profiles.size > 1 || profiles.any { d.source.id in hiddenPlaylistsByProfile[it.id].orEmpty() }) {
-                    val shownOn = profiles.count { d.source.id !in hiddenPlaylistsByProfile[it.id].orEmpty() }
-                    context.getString(
-                        R.string.iptv_settings_show_on_profiles_value,
-                        if (shownOn == profiles.size) context.getString(R.string.iptv_settings_show_on_profiles_all)
-                        else context.getString(R.string.iptv_settings_show_on_profiles_count, shownOn, profiles.size)
-                    ) to { dialog = LiveDialog.PlaylistProfiles(d.source.id) }
-                } else null,
-                context.getString(R.string.iptv_settings_move_up) to { viewModel.movePlaylist(d.source.id, -1); close() },
-                context.getString(R.string.iptv_settings_move_down) to { viewModel.movePlaylist(d.source.id, 1); close() }
-            ),
+            subtitle = playlistAccountLine(d.source),
+            actions = playlistActions(d.source),
             onDismiss = close
         )
         is LiveDialog.CatchupZone -> SettingsSingleChoiceDialog(
@@ -2362,8 +2394,10 @@ internal fun LiveTvSettingsContent(
                     close()
                 })
             } else if (src.isXtream) {
+                val backups = remember(src.id) { androidx.compose.runtime.mutableStateListOf(*src.xtreamBackupServers.toTypedArray()) }
                 SourceFormDialog(
                     title = context.getString(R.string.iptv_settings_edit_xtream_login),
+                    backups = backups,
                     fields = listOf(
                         FormField(context.getString(R.string.iptv_settings_name), "", src.name),
                         FormField(context.getString(R.string.iptv_settings_server), "", src.xtreamServer, defaultHttp = true),
@@ -2376,14 +2410,15 @@ internal fun LiveTvSettingsContent(
                     toggle2 = context.getString(R.string.iptv_settings_include_movies_series_on_demand) to src.importVod,
                     onDismiss = close,
                     onSave = { v, t ->
-                        viewModel.savePlaylist(src.copy(name = v[0], xtreamServer = v[1], xtreamUsername = v[2], xtreamPassword = v[3], userAgent = v[4], useEmbeddedEpg = t))
+                        viewModel.savePlaylist(src.copy(name = v[0], xtreamServer = v[1], xtreamUsername = v[2], xtreamPassword = v[3], userAgent = v[4], useEmbeddedEpg = t, xtreamBackupServers = backups.toList()))
                         close()
                     },
                     onSaveAll = { v, t, vod, live ->
                         viewModel.savePlaylist(
                             src.copy(
                                 name = v[0], xtreamServer = v[1], xtreamUsername = v[2], xtreamPassword = v[3],
-                                userAgent = v[4], useEmbeddedEpg = t, importVod = vod, importLive = live
+                                userAgent = v[4], useEmbeddedEpg = t, importVod = vod, importLive = live,
+                                xtreamBackupServers = backups.toList()
                             )
                         )
                         close()
@@ -3277,7 +3312,7 @@ private fun AddFromPhoneDialog(viewModel: LiveTvSettingsViewModel, onDismiss: ()
             val line = when (e.kind) {
                 "xtream" -> {
                     val name = e.name.ifBlank { "Xtream" }
-                    viewModel.addXtream(name, e.server, e.username, e.password, importVod = e.includeVod, importLive = e.includeLive, epgUrl = e.epgUrl)
+                    viewModel.addXtream(name, e.server, e.username, e.password, importVod = e.includeVod, importLive = e.includeLive, epgUrl = e.epgUrl, backupServers = e.backupServers)
                     receipt(R.string.iptv_settings_xtream_login_1_s, name).let {
                         if (e.epgUrl.isNotBlank()) receipt(R.string.iptv_settings_1_s_and_its_guide, it) else it
                     }
@@ -3573,6 +3608,64 @@ private data class FormField(
     val secret: Boolean = false
 )
 
+/**
+ * An Xtream login's backup servers: one box per server (Remove next to it) and "Add backup
+ * server", which adds an empty box and puts you in it. Used in order when the server fails.
+ */
+@Composable
+internal fun BackupServersEditor(backups: androidx.compose.runtime.snapshots.SnapshotStateList<String>) {
+    val context = LocalContext.current
+    val requesters = remember { mutableListOf<FocusRequester>() }
+    while (requesters.size < backups.size) requesters += FocusRequester()
+    var focusNew by remember { mutableStateOf(-1) }
+    LaunchedEffect(focusNew) {
+        if (focusNew < 0) return@LaunchedEffect
+        delay(60)
+        runCatching { requesters[focusNew].requestFocus() }
+        focusNew = -1
+    }
+    Column(verticalArrangement = Arrangement.spacedBy(NuvioTheme.spacing.xs)) {
+        Text(
+            text = context.getString(R.string.iptv_backup_servers) + if (backups.isNotEmpty()) "  ·  ${backups.size}" else "",
+            style = MaterialTheme.typography.bodySmall,
+            color = NuvioTheme.colors.TextSecondary
+        )
+        Text(
+            text = context.getString(R.string.iptv_backup_servers_hint),
+            style = MaterialTheme.typography.bodySmall,
+            color = NuvioTheme.colors.TextTertiary
+        )
+        backups.forEachIndexed { i, value ->
+            androidx.compose.foundation.layout.Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(NuvioTheme.spacing.sm)) {
+                NuvioTextField(
+                    value = value,
+                    onValueChange = { backups[i] = it },
+                    modifier = Modifier.weight(1f),
+                    placeholder = "host:port",
+                    prefixText = playlistAddressPrefix(value),
+                    focusRequester = requesters[i]
+                )
+                SettingsDialogActionButton(
+                    text = context.getString(R.string.iptv_backup_remove),
+                    onClick = {
+                        backups.removeAt(i)
+                        requesters.removeAt(i)
+                    }
+                )
+            }
+        }
+        SettingsActionRow(
+            title = context.getString(R.string.iptv_backup_add),
+            leadingIcon = Icons.Default.Add,
+            trailingIcon = null,
+            onClick = {
+                backups.add("")
+                focusNew = backups.lastIndex
+            }
+        )
+    }
+}
+
 @Composable
 private fun SourceFormDialog(
     title: String,
@@ -3588,7 +3681,10 @@ private fun SourceFormDialog(
     onSaveAll: ((values: List<String>, guide: Boolean, vod: Boolean, live: Boolean) -> Unit)? = null,
     advancedFrom: Int? = null,
     validate: ((List<String>) -> String?)? = null,
-    preserveWhitespaceAt: Set<Int> = emptySet()
+    preserveWhitespaceAt: Set<Int> = emptySet(),
+    /** Xtream: the login's backup servers, edited in place (shown under field [backupsAfter]). Null: none. */
+    backups: androidx.compose.runtime.snapshots.SnapshotStateList<String>? = null,
+    backupsAfter: Int = 1
 ) {
     val context = LocalContext.current
     val values = remember { fields.map { mutableStateOf(it.initial) } }
@@ -3632,6 +3728,7 @@ private fun SourceFormDialog(
                     secret = field.secret
                 )
             }
+            if (backups != null && i == backupsAfter) BackupServersEditor(backups)
         }
         if (toggleLive != null) {
             SettingsToggleRow(

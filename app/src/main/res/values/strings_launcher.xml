@@ -11,13 +11,20 @@
     
 <string name="app_action_hide_from_page">Hide from Apps page</string>
 <string name="app_action_pin_to_menu">Pin to side menu</string>
+<string name="app_action_pin_home">Pin to Home</string>
+<string name="app_action_unpin_home">Unpin from Home</string>
+<string name="app_action_uninstall">Uninstall</string>
+<string name="iptv_backup_servers">Backup servers</string>
+<string name="iptv_backup_servers_hint">Other server addresses (DNS) for this login. When the server above stops working, the next one is used automatically.</string>
+<string name="iptv_backup_add">Add backup server</string>
+<string name="iptv_backup_remove">Remove</string>
 <string name="app_action_unpin_from_menu">Unpin from side menu</string>
 <string name="now_playing_play">Play</string>
 <string name="now_playing_pause">Pause</string>
 <string name="now_playing_next">Next</string>
 <string name="launcher_app_open_failed">That app can\'t be opened</string>
     
-<string name="app_action_info">App info (uninstall)</string>
+<string name="app_action_info">App info</string>
     
 <string name="app_action_move">Move</string>
     

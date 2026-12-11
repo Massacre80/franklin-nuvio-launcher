@@ -25,6 +25,11 @@ data class PlaylistSource(
     val xtreamServer: String = "",
     val xtreamUsername: String = "",
     val xtreamPassword: String = "",
+    /**
+     * Xtream: other servers (DNS) for the same login, in order. When [xtreamServer] fails (down,
+     * a Cloudflare error, a timeout) the next one is used and becomes the server: see XtreamFailover.
+     */
+    val xtreamBackupServers: List<String> = emptyList(),
     val lastUpdatedMs: Long = 0L,
     val lastError: String? = null,
     val channelCount: Int = 0,
@@ -205,9 +210,40 @@ data class PlaylistSource(
     /** Just scheme://host:port, even if a full link (get.php?..., player_api.php, /c/) was pasted. */
     fun xtreamBase(): String = cleanXtreamServer(xtreamServer)
 
+    /** Xtream: the server in use, then the backups, cleaned, without repeats. */
+    fun xtreamServers(): List<String> =
+        (listOf(xtreamServer) + xtreamBackupServers)
+            .map { cleanXtreamServer(it) }.filter { it.isNotBlank() }.distinctBy { it.lowercase() }
+
+    /**
+     * This login switched to [server] (one of [xtreamServers]): it becomes the server, the ones after it
+     * follow, then the ones before it (so the one that failed is tried last next time).
+     */
+    fun withXtreamServer(server: String): PlaylistSource {
+        val all = xtreamServers()
+        val i = all.indexOfFirst { it.equals(cleanXtreamServer(server), ignoreCase = true) }
+        if (i <= 0) return this
+        return copy(xtreamServer = all[i], xtreamBackupServers = all.drop(i + 1) + all.take(i))
+    }
+
     private fun enc(s: String) = java.net.URLEncoder.encode(s.trim(), "UTF-8")
 
     companion object {
+        /**
+         * Backup servers as typed: one or more per entry (pasted lists split on spaces, commas
+         * and new lines), "http://" added when missing, cleaned to scheme://host:port, without
+         * repeats or [primary].
+         */
+        fun cleanBackupServers(entries: List<String>, primary: String): List<String> {
+            val main = cleanXtreamServer(primary).lowercase()
+            return entries.flatMap { it.split(Regex("[\\s,;]+")) }
+                .map { it.trim() }.filter { it.isNotEmpty() }
+                .map { if ("://" in it) it else "http://$it" }
+                .map { cleanXtreamServer(it) }
+                .filter { it.isNotBlank() && it.lowercase() != main }
+                .distinctBy { it.lowercase() }
+        }
+
         /** [sourceType] of an add-on channel list. */
         const val ADDON_TYPE = "addon"
 
@@ -573,6 +609,14 @@ data class LiveTvSettings(
     val guideFilterLanguage: String = "",
     val guideFilterIncludeUnknown: Boolean = true,
     val guideFilterListings: String = "ALL",
+    /** The other guide filters (category, country, quality, source, switches), see GuideChannelFilters.encodeMore. */
+    val guideFilterMore: String = "",
+    /** Category tabs beside All: one "key|t/m/h" line each (tab, in More, hidden), see GuideCategoryTabs. */
+    val guideCategoryTabs: String = "",
+    /** Empty tab spots get the biggest categories. */
+    val guideCategoryAutoFill: Boolean = true,
+    /** Word tabs the user added (one per line): channels named with the word, or showing it now. None to start. */
+    val guideTopicTabs: String = "",
     /** Number channels 1, 2, 3… in the order they appear in each group (TiviMate's override). */
     val sequentialNumbers: Boolean = false,
     /** Left while watching opens overlay mode; off: Left returns to the guide's group list. */
@@ -1281,3 +1325,4 @@ val LiveTvSettings.effectiveGuideSize: String
 
 /** Match Frame Rate is on (either way). */
 val LiveTvSettings.matchFrameRate: Boolean get() = frameRateMode != "OFF"
+
