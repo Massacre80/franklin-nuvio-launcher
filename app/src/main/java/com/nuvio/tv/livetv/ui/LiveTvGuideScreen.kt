@@ -207,7 +207,9 @@ fun LiveTvGuideScreen(
     /** Full screen, the Channel Row's Games list: the game you're watching, on the Sports page. */
     onOpenSportsGame: (String) -> Unit = {},
     /** Asked when this screen goes away: false when it's only a Live TV screen on top (full screen, settings…) that Back returns from. */
-    leftLiveTv: () -> Boolean = { true }
+    leftLiveTv: () -> Boolean = { true },
+    /** False once the NavController has moved to another route (guards auto-preview and detaches SurfaceView). */
+    isCurrentDestination: Boolean = true
 ) {
     // Left Live TV for somewhere else: Recently Watched shows its real order when you come back.
     val leftCheck = androidx.compose.runtime.rememberUpdatedState(leftLiveTv)
@@ -233,7 +235,8 @@ fun LiveTvGuideScreen(
         onReturnToSports = onReturnToSports,
         onReturnTo = onReturnTo,
         onOpenSportsGame = onOpenSportsGame,
-        viewModel = viewModel
+        viewModel = viewModel,
+        isCurrentDestination = isCurrentDestination
     )
 }
 
@@ -252,7 +255,8 @@ private fun LiveTvGuideScreenBody(
     onReturnToSports: () -> Unit = {},
     onReturnTo: (String) -> Unit = {},
     onOpenSportsGame: (String) -> Unit = {},
-    viewModel: LiveTvViewModel = hiltViewModel()
+    viewModel: LiveTvViewModel = hiltViewModel(),
+    isCurrentDestination: Boolean = true
 ) {
     // Full screen happens right here, TiviMate style: the same video view grows from the
     // preview window to the whole screen and back. The picture never moves to a different
@@ -821,11 +825,13 @@ private fun LiveTvGuideScreenBody(
             viewModel.channelByKey(c.channelKey)?.let { ch -> viewModel.playCatchup(ch, c.program) }
         }
     }
+    val isCurrentNow = androidx.compose.runtime.rememberUpdatedState(isCurrentDestination)
     // Opening Live TV (or coming back from full screen):
     //  1. "Auto-play last channel" (once per app launch) goes straight to full screen.
     //  2. Otherwise, if something is already playing, highlight it.
     //  3. Otherwise "Resume last channel in preview" starts the last channel in the preview.
     LaunchedEffect(Unit) {
+        if (!isCurrentNow.value) return@LaunchedEffect
         if (sportsHandoffOnOpen || com.nuvio.tv.livetv.sports.SportsWatchLaunch.singleHandoff.value != null) return@LaunchedEffect
         // Sports: "Watch from the start" on a game (a replay through the channel's catch-up).
         com.nuvio.tv.livetv.sports.SportsLaunch.takeCatchup()?.let { c ->
@@ -836,12 +842,16 @@ private fun LiveTvGuideScreenBody(
             }
         }
         if (viewModel.playbackState.value.channelKey == null) viewModel.autoPlayCandidate()?.let { ch ->
+            if (!isCurrentNow.value) return@LaunchedEffect
             viewModel.preview(ch)
             goFullscreen()
             return@LaunchedEffect
         }
         val target = viewModel.channelByKey(viewModel.playbackState.value.channelKey)
-            ?: viewModel.resumeCandidate()?.also { viewModel.preview(it) }
+            ?: viewModel.resumeCandidate()?.also {
+                if (!isCurrentNow.value) return@LaunchedEffect
+                viewModel.preview(it)
+            }
             ?: return@LaunchedEffect
         // Only change group when coming back from full screen, or when "Open on" is Last group.
         // Then it's the group you watched in (a custom group stays a custom group), not the
@@ -2017,7 +2027,7 @@ private fun LiveTvGuideScreenBody(
         val shapes by viewModel.pictureShapes.collectAsStateWithLifecycle()
         val pictureShapeNow = viewModel.pictureShapeOf(playback.channelKey)
         LivePlayerSurface(
-            player = viewModel.playback.player,
+            player = if (isCurrentDestination) viewModel.playback.player else null,
             subtitleAppearance = settings.subtitleAppearance,
             useSurfaceView = true,
             modifier = videoModifier,

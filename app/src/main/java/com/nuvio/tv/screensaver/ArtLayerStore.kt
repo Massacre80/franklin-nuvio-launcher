@@ -38,8 +38,11 @@ internal class ArtLayerStore(private val context: Context, http: OkHttpClient) {
             // Prepared before its logo was known: the layouts that use the title's logo need it.
             // (Tried once per logo link, so a broken link doesn't re-prepare the art every time.)
             (item.logoUrl != null && it.optString("logoUrl") != item.logoUrl && !File(dir, "${item.key}_logo.png").exists()) ||
-            // The digit checks were made for the other clock (12 h vs 24 h).
-            it.optJSONObject("fits")?.let { f -> f.optBoolean("h24") != DateFormat.is24HourFormat(context) } == true
+            // The digit checks were made for the other clock (12 h vs 24 h) or an older planner version.
+            it.optJSONObject("fits")?.let { f ->
+                f.optBoolean("h24") != DateFormat.is24HourFormat(context) ||
+                    f.optInt("v", 0) < ArtPlanner.VERSION
+            } == true
     } == true
 
     private fun meta(key: String): JSONObject? {
@@ -52,7 +55,11 @@ internal class ArtLayerStore(private val context: Context, http: OkHttpClient) {
      * Downloads [item]'s high-res background, makes the 1920x1080 frame and (with [cutter]) the
      * subject layer. Runs on the screensaver's background thread only. Returns false on failure.
      */
-    suspend fun ingest(item: ArtItem, cutter: SubjectCutter?): Boolean {
+    suspend fun ingest(
+        item: ArtItem,
+        cutter: SubjectCutter?,
+        protectedKeys: Set<String> = emptySet(),
+    ): Boolean {
         val url = item.imageUrl ?: return false
         val bgFile = File(dir, "${item.key}_bg.webp")
         val frame: Bitmap = if (bgFile.exists()) {
@@ -60,7 +67,9 @@ internal class ArtLayerStore(private val context: Context, http: OkHttpClient) {
         } else {
             val bytes = download(url) ?: return false
             val decoded = decodeFrame(bytes) ?: return false
-            bgFile.outputStream().use { decoded.compress(Bitmap.CompressFormat.WEBP_LOSSY, 95, it) }
+            writeFileAtomically(bgFile) { tmp ->
+                tmp.outputStream().use { decoded.compress(Bitmap.CompressFormat.WEBP_LOSSY, 95, it) }
+            }
             decoded
         }
         try {
@@ -79,11 +88,11 @@ internal class ArtLayerStore(private val context: Context, http: OkHttpClient) {
                     logo?.recycle()
                 }
             }
-            File(dir, "${item.key}.json").writeText(json.toString())
+            writeTextAtomically(File(dir, "${item.key}.json"), json.toString())
         } finally {
             frame.recycle()
         }
-        prune()
+        prune(protectedKeys + item.key)
         return true
     }
 
@@ -132,7 +141,9 @@ internal class ArtLayerStore(private val context: Context, http: OkHttpClient) {
             val k = minOf(1f, LOGO_MAX_W.toFloat() / trimmed.width)
             val out = if (k < 1f) Bitmap.createScaledBitmap(trimmed, (trimmed.width * k).toInt().coerceAtLeast(1), (trimmed.height * k).toInt().coerceAtLeast(1), true) else trimmed
             if (out !== trimmed) trimmed.recycle()
-            f.outputStream().use { out.compress(Bitmap.CompressFormat.PNG, 100, it) }
+            writeFileAtomically(f) { tmp ->
+                tmp.outputStream().use { out.compress(Bitmap.CompressFormat.PNG, 100, it) }
+            }
             return out
         }
         BitmapFactory.decodeFile(f.path)
@@ -238,7 +249,9 @@ internal class ArtLayerStore(private val context: Context, http: OkHttpClient) {
         val cut = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
         cut.setHasAlpha(true)
         cut.setPixels(px, 0, w, 0, 0, w, h)
-        File(dir, "${key}_fg.webp").outputStream().use { cut.compress(Bitmap.CompressFormat.WEBP_LOSSY, 95, it) }
+        writeFileAtomically(File(dir, "${key}_fg.webp")) { tmp ->
+            tmp.outputStream().use { cut.compress(Bitmap.CompressFormat.WEBP_LOSSY, 95, it) }
+        }
         cut.recycle()
         json.put("fg", true).put("x", left).put("y", top)
     }
@@ -287,7 +300,7 @@ internal class ArtLayerStore(private val context: Context, http: OkHttpClient) {
         }) ?: return null
         return try {
             ArtAnalyzer.analyze(small).also { ana ->
-                runCatching { File(dir, "$key.json").writeText(meta.put("ana", ana).toString()) }
+                runCatching { writeTextAtomically(File(dir, "$key.json"), meta.put("ana", ana).toString()) }
             }
         } catch (t: Throwable) {
             Log.w(TAG, "analysis failed $key", t)
@@ -353,13 +366,18 @@ internal class ArtLayerStore(private val context: Context, http: OkHttpClient) {
             } finally { small.recycle() }
         }
 
-    /** Keeps the cache under [CAP_BYTES]: the least recently shown artwork goes first. */
-    private fun prune() {
-        val files = dir.listFiles() ?: return
-        var size = files.sumOf { it.length() }
+    /** Keeps the cache under [CAP_BYTES]: drops stale temp files and evicts oldest non-protected art first. */
+    private fun prune(protectedKeys: Set<String> = emptySet()) {
+        val all = dir.listFiles() ?: return
+        all.filter { it.name.endsWith(".tmp") }.forEach { it.delete() }
+        val artFiles = all.filter { !it.name.endsWith(".tmp") && it.name !in RESERVED_FILES }
+        var size = artFiles.sumOf { it.length() }
         if (size <= CAP_BYTES) return
-        val groups = files.groupBy { it.name.substringBefore('_').substringBefore('.') }
-            .entries.sortedBy { (k, _) -> File(dir, "$k.json").lastModified() }
+        val groups = artFiles.groupBy { it.name.substringBefore('_').substringBefore('.') }
+            .entries.sortedWith(
+                compareBy<Map.Entry<String, List<File>>> { (k, _) -> if (k in protectedKeys) 1 else 0 }
+                    .thenBy { (k, _) -> File(dir, "$k.json").lastModified() },
+            )
         for ((_, group) in groups) {
             if (size <= CAP_BYTES * 3 / 4) break
             group.forEach { size -= it.length(); it.delete() }
@@ -377,6 +395,29 @@ internal class ArtLayerStore(private val context: Context, http: OkHttpClient) {
         private const val MAX_DOWNLOAD = 12L * 1024 * 1024
         private const val CAP_BYTES = 40L * 1024 * 1024
         private const val LOGO_MAX_W = 800
+        private val RESERVED_FILES = setOf("popular.json", "watched_meta.json", "state.json")
+
+        internal fun writeTextAtomically(target: File, text: String) {
+            writeFileAtomically(target) { tmp -> tmp.writeText(text) }
+        }
+
+        internal fun writeFileAtomically(target: File, write: (File) -> Unit) {
+            target.parentFile?.mkdirs()
+            val tmp = File(target.parentFile, "${target.name}.${Thread.currentThread().id}.tmp")
+            try {
+                write(tmp)
+                if (!tmp.renameTo(target)) {
+                    target.delete()
+                    if (!tmp.renameTo(target)) {
+                        tmp.copyTo(target, overwrite = true)
+                        tmp.delete()
+                    }
+                }
+            } catch (t: Throwable) {
+                tmp.delete()
+                throw t
+            }
+        }
 
         fun keyFor(url: String): String {
             val d = MessageDigest.getInstance("SHA-1").digest(url.toByteArray())

@@ -71,10 +71,13 @@ import com.jio.franklin.ui.theme.JetBrainsMonoFontFamily
 import com.nuvio.tv.livetv.ui.formatClock
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
-import java.text.SimpleDateFormat
-import java.util.Calendar
-import java.util.Date
+import java.time.Instant
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+import java.time.temporal.ChronoUnit
 import java.util.Locale
+
+private val DAY_WORD_FORMATTER: DateTimeFormatter = DateTimeFormatter.ofPattern("EEE d MMM")
 
 /*
  * My Sports as a standard Jetpack Compose for TV screen (matching Home):
@@ -85,15 +88,14 @@ import java.util.Locale
 
 /** "Today", "Tomorrow", "Yesterday", or "Sat 24 Oct". */
 internal fun dayWord(ms: Long, now: Long): String {
-    fun day(t: Long) = Calendar.getInstance().apply {
-        timeInMillis = t; set(Calendar.HOUR_OF_DAY, 0); set(Calendar.MINUTE, 0); set(Calendar.SECOND, 0); set(Calendar.MILLISECOND, 0)
-    }.timeInMillis
-    val diff = Math.round((day(ms) - day(now)) / 86_400_000.0).toInt()
-    return when (diff) {
-        0 -> "Today"
-        1 -> "Tomorrow"
-        -1 -> "Yesterday"
-        else -> SimpleDateFormat("EEE d MMM", Locale.getDefault()).format(Date(ms))
+    val zone = ZoneId.systemDefault()
+    val targetDay = Instant.ofEpochMilli(ms).atZone(zone).toLocalDate()
+    val today = Instant.ofEpochMilli(now).atZone(zone).toLocalDate()
+    return when (ChronoUnit.DAYS.between(today, targetDay)) {
+        0L -> "Today"
+        1L -> "Tomorrow"
+        -1L -> "Yesterday"
+        else -> DAY_WORD_FORMATTER.format(targetDay)
     }
 }
 
@@ -159,9 +161,10 @@ internal fun MyTeamsRows(
     onPick: () -> Unit,
 ) {
     val scope = rememberCoroutineScope()
-    val playingId = playingKey?.let { key ->
-        val games = remember(page) { page.heroes + page.rows.flatMap { it.events } }
-        playingEventId(key, games, matches, now)
+    val allGames = remember(page) { page.heroes + page.rows.flatMap { it.events } }
+    val remindedIds = remember(follows.reminders) { follows.reminders.mapTo(HashSet()) { it.eventId } }
+    val playingId = remember(playingKey, allGames, matches, now) {
+        playingKey?.let { key -> playingEventId(key, allGames, matches, now) }
     }
     fun playing(ev: SportsEvent) = ev.id == playingId
     fun channelOf(ev: SportsEvent) = matches[ev.id]?.firstOrNull()?.channel?.name ?: ev.broadcasts.firstOrNull()
@@ -175,13 +178,13 @@ internal fun MyTeamsRows(
 
     // Only show the preview video window when the active stream actually matches a LIVE sports game here,
     // never for an unrelated Live TV channel playing in the background.
-    val showVideo = videoOn && windowInUse && playingId != null &&
-        (page.heroes + page.rows.flatMap { it.events }).any { it.id == playingId && it.state == GameState.LIVE }
-    val activeVideoEv = remember(page, playingId, hero) {
+    val activeVideoEv = remember(allGames, playingId, hero) {
         playingId?.let { id ->
-            (page.heroes + page.rows.flatMap { it.events }).firstOrNull { it.id == id && it.state == GameState.LIVE }
-        } ?: hero
+            allGames.firstOrNull { it.id == id && it.state == GameState.LIVE }
+        }
     }
+    val showVideo = videoOn && windowInUse && activeVideoEv != null
+    val resolvedVideoEv = activeVideoEv ?: hero
     val hasTopHero = loading || showVideo || hero != null || (follows.isEmpty && page.rows.isEmpty())
 
     val firstRowReq: () -> FocusRequester? = {
@@ -260,7 +263,7 @@ internal fun MyTeamsRows(
                                 horizontalArrangement = Arrangement.spacedBy(SportsLiveHeroDefaults.ColumnGap),
                             ) {
                                 videoSlot(Modifier.fillMaxHeight().aspectRatio(16f / 9f))
-                                activeVideoEv?.let { ev ->
+                                resolvedVideoEv?.let { ev ->
                                     Column(Modifier.weight(1f).fillMaxHeight()) {
                                         FText(
                                             text = listOfNotNull(
@@ -307,13 +310,9 @@ internal fun MyTeamsRows(
                                 heroModifier = Modifier
                                     .focusRequester(heroReq)
                                     .onFocusChanged { state ->
-                                        val entering = !heroFocused && state.isFocused
                                         heroFocused = state.isFocused
                                         if (state.isFocused) {
                                             onFocusKey("hero")
-                                            if (entering && (columnState.firstVisibleItemIndex > 0 || columnState.firstVisibleItemScrollOffset > 0)) {
-                                                scope.launch { columnState.animateScrollToItem(0, 0) }
-                                            }
                                         }
                                     },
                                 onStep = { d -> heroIndex = Math.floorMod(heroAt + d, liveHeroes.size) },
@@ -373,17 +372,11 @@ internal fun MyTeamsRows(
                     } else {
                         val state = rowState(row.key, row.startIndex)
                         val keyAt: (Int) -> String = { i -> "${row.key}|${row.events[i].id}" }
-                        val lastOnRow = remember(row.key) { arrayOfNulls<String>(1) }
                         LazyRow(
                             state = state,
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .focusRestorer {
-                                    val visible = state.layoutInfo.visibleItemsInfo.map { it.index }
-                                    val back = lastOnRow[0]?.let { id -> row.events.indexOfFirst { it.id == id } }?.takeIf { it >= 0 && it in visible }
-                                    val idx = back ?: row.startIndex.takeIf { it in visible } ?: visible.firstOrNull()
-                                    idx?.let { requesterFor(keyAt(it)) } ?: FocusRequester.Default
-                                }
+                                .focusRestorer()
                                 .focusGroup(),
                             horizontalArrangement = Arrangement.spacedBy(14.dp),
                             contentPadding = PaddingValues(horizontal = SPORTS_MARGIN, vertical = 2.dp),
@@ -402,13 +395,12 @@ internal fun MyTeamsRows(
                                     hideScores = settings.hideScores,
                                     channel = channelOf(ev),
                                     extraChannels = (evMatches.size - 1).coerceAtLeast(0),
-                                    reminded = follows.reminders.any { it.eventId == ev.id },
+                                    reminded = ev.id in remindedIds,
                                     playing = playing(ev),
                                     modifier = Modifier
                                         .focusRequester(requesterFor(key))
                                         .onFocusChanged {
                                             if (it.isFocused) {
-                                                lastOnRow[0] = ev.id
                                                 onFocusKey(key)
                                             }
                                             GameFocus.changed(focusOwner, ev, it.isFocused)

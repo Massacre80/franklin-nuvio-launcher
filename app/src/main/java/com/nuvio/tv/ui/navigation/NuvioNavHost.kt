@@ -33,6 +33,7 @@ import kotlinx.coroutines.flow.map
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.collectAsState
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.compose.currentStateAsState
 import androidx.lifecycle.viewmodel.compose.LocalViewModelStoreOwner
 import androidx.navigation.NavHostController
 import androidx.navigation.NavType
@@ -109,6 +110,40 @@ fun NuvioNavHost(
     com.nuvio.tv.livetv.sports.SportsHost(navController)
     // Live TV fork: pinned game scoreboards in the corner while something plays.
     com.nuvio.tv.livetv.sports.SportsPinsHost(navController)
+    // Single source of truth: stop Live TV playback immediately whenever the active route leaves
+    // Live TV (except intentional fullscreen <-> Sports game window handoffs).
+    LiveTvRoutePlaybackGuard(navController)
+}
+
+@Composable
+private fun LiveTvRoutePlaybackGuard(navController: NavHostController) {
+    val context = LocalContext.current
+    val playback = androidx.compose.runtime.remember {
+        runCatching {
+            dagger.hilt.android.EntryPointAccessors.fromApplication(
+                context.applicationContext,
+                com.nuvio.tv.livetv.ui.LoadingEntryPoint::class.java
+            ).liveTvPlayback()
+        }.getOrNull()
+    } ?: return
+    androidx.compose.runtime.DisposableEffect(navController, playback) {
+        var lastRoute: String? = navController.currentDestination?.route
+        val keepAliveRoutes = setOf(Screen.LiveTv.route, Screen.LiveTvPlayer.route)
+        val listener = androidx.navigation.NavController.OnDestinationChangedListener { _, destination, _ ->
+            val nextRoute = destination.route
+            val intentionalSportsHandoff = nextRoute == Screen.Sports.route &&
+                com.nuvio.tv.livetv.sports.SportsLaunch.isPendingFullscreenHandoff
+            if (nextRoute != null && nextRoute !in keepAliveRoutes && !intentionalSportsHandoff) {
+                if (nextRoute != Screen.Sports.route || lastRoute != Screen.Sports.route) {
+                    playback.stop()
+                    com.nuvio.tv.livetv.ui.LiveTvFullscreen.active.value = false
+                }
+            }
+            lastRoute = nextRoute
+        }
+        navController.addOnDestinationChangedListener(listener)
+        onDispose { navController.removeOnDestinationChangedListener(listener) }
+    }
 }
 
 /**
@@ -1640,8 +1675,11 @@ private fun PlaybackNavHost(
             com.nuvio.tv.ui.screens.apps.AppsScreen()
         }
 
-        composable(Screen.LiveTv.route) {
+        composable(Screen.LiveTv.route) { liveEntry ->
+            val lifecycleState by liveEntry.lifecycle.currentStateAsState()
+            val isResumed = lifecycleState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED)
             com.nuvio.tv.livetv.ui.LiveTvGuideScreen(
+                isCurrentDestination = isResumed,
                 // Only these sit on top of the guide and come back to it; anywhere else counts as leaving Live TV.
                 leftLiveTv = {
                     navController.currentDestination?.route !in setOf(

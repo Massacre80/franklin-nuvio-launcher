@@ -1633,11 +1633,21 @@ class LiveTvPlaybackController @Inject constructor(
         savedRecordingPlaylist = null
         clearStarting()
         reconnectJob?.cancel()
+        stallJob?.cancel()
+        stallJob = null
+        motionJob?.cancel()
+        motionJob = null
+        backgroundJob?.cancel()
+        backgroundJob = null
+        pausedForBackground = false
+        resumeAfterBackground = null
+        pausedWhileHidden = null
         stopReplayCache()
         // A pause buffer lets go of its provider connection too (a recording you're watching
         // from carries on; only watching it stops).
         if (_shiftStartedAt.value != null || timeshift.session != null) stopShift()
         if (_recordingPlayback.value != null) { _recordingPlayback.value = null; shiftJob?.cancel() }
+        _player?.playWhenReady = false
         _player?.stop()
         _player?.clearMediaItems()
         currentChannel = null

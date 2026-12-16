@@ -117,8 +117,6 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
-import com.nuvio.tv.ui.screens.ambient.AmbientIdleController
-import com.nuvio.tv.ui.screens.ambient.LocalAmbientIdleController
 import com.nuvio.tv.ui.components.LocalStartupLoadingState
 import com.nuvio.tv.ui.components.LocalStartupSplashEnabled
 import com.nuvio.tv.ui.components.StartupLoadingState
@@ -812,7 +810,6 @@ open class MainActivity : ComponentActivity(), com.nuvio.tv.remote.RemoteInputOw
                     LocalLandscapePosterMode provides mainUiPrefs.landscapePosterMode,
                     LocalAlwaysBackdropWithLogo provides mainUiPrefs.alwaysBackdropWithLogo,
                     LocalMemberAccess provides mainUiPrefs.memberAccess,
-                    LocalAmbientIdleController provides ambientIdleController,
                     com.nuvio.tv.core.player.LocalTrailerPlayerPool provides trailerPlayerPool,
                     com.nuvio.tv.core.player.LocalBackgroundTrailerController provides backgroundTrailerController,
                     LocalSplashBackground provides splashBackground,
@@ -995,7 +992,6 @@ open class MainActivity : ComponentActivity(), com.nuvio.tv.remote.RemoteInputOw
 
                     LaunchedEffect(actualRoute) {
                         optimisticRoute = null
-                        ambientIdleController.onInteraction()
                     }
 
                     // The player and home are routes inside this activity, so leaving the
@@ -1518,7 +1514,6 @@ open class MainActivity : ComponentActivity(), com.nuvio.tv.remote.RemoteInputOw
 
     override fun onResume() {
         super.onResume()
-        ambientIdleController.dismiss()
         if (::jankStats.isInitialized) jankStats.isTrackingEnabled = true
         memberAccessRepository.refreshIfStale()
         lifecycleScope.launch {
@@ -1585,19 +1580,11 @@ open class MainActivity : ComponentActivity(), com.nuvio.tv.remote.RemoteInputOw
     // can always be dismissed. Compose back-dispatch ordering kept putting the destination screen's
     // handler above the loader's, so Back never reached it.
 
-    private val ambientIdleController = AmbientIdleController()
-
-    override fun onUserInteraction() {
-        super.onUserInteraction()
-        ambientIdleController.onInteraction()
-    }
-
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
         com.nuvio.tv.ui.input.CursorAutoHide.onKey(event)
         // Live TV fork: remember when the remote was last used (the home screen's Live TV row
         // only claims the first highlight while nobody has pressed anything yet).
         if (event.action == KeyEvent.ACTION_DOWN) com.nuvio.tv.livetv.home.LiveTvHomeFocus.lastKeyAt = android.os.SystemClock.uptimeMillis()
-        if (ambientIdleController.consumeKeyEvent(event)) return true
         // Esc (keyboards, some remotes' "return" key) is Back everywhere in the launcher: on
         // release it goes to the same back callbacks (BackHandlers) as the remote's Back.
         if (event.keyCode == KeyEvent.KEYCODE_ESCAPE) {

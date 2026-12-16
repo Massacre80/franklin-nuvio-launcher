@@ -3,7 +3,16 @@ package com.nuvio.tv.screensaver
 import android.graphics.Bitmap
 
 /** Where a piece of art comes from; decides its caption and its place in the rotation. */
-enum class ArtSource { CALENDAR, CONTINUE_WATCHING, POPULAR, PACK }
+enum class ArtSource {
+    CONTINUE_WATCHING,
+    WATCHED,
+    CALENDAR,
+    POPULAR,
+    PACK;
+
+    val isPersonal: Boolean
+        get() = this == CONTINUE_WATCHING || this == WATCHED || this == CALENDAR
+}
 
 /**
  * One artwork the screensaver can show. [imageUrl] is the high-res background (metahub "large",

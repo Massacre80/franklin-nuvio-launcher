@@ -41,7 +41,6 @@ import androidx.tv.material3.Text
 import com.nuvio.tv.R
 import com.nuvio.tv.data.simkl.RewatchQuestion
 import com.nuvio.tv.data.simkl.SimklRewatchConsentRepository
-import com.nuvio.tv.ui.screens.ambient.AmbientDialogEffect
 import com.nuvio.tv.ui.screens.detail.requestFocusAfterFrames
 import com.nuvio.tv.ui.theme.NuvioTheme
 
@@ -109,7 +108,6 @@ private fun RewatchQuestion(
         onDismissRequest = onLeave,
         properties = DialogProperties(usePlatformDefaultWidth = false)
     ) {
-        AmbientDialogEffect(onLeave)
         Box(
             modifier = modifier
                 .clip(RoundedCornerShape(NuvioTheme.radii.xl))

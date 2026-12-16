@@ -8,41 +8,60 @@ import java.io.FileInputStream
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.nio.channels.FileChannel
+import java.util.concurrent.locks.ReentrantLock
+import kotlin.concurrent.withLock
 
 /**
  * Finds the subject of an artwork (people, and the main object when there are none) with
  * U²-Net-p salient-object segmentation (https://github.com/xuebinqin/U-2-Net, Apache-2.0), run on
  * LiteRT from the model bundled in the APK. It works without Google Play services: ML Kit's
  * subject segmentation needs Play services to deliver its model, which the TV edition never does.
- * Runs one image at a time on the screensaver's ingest thread, only while the TV is dreaming.
+ *
+ * Thread safety: [confidence] and [close] share [lock], and [cancel] sets [closed] without
+ * blocking. Callers can call [cancel] on the main thread and enqueue [close] on the ingest
+ * executor so native `tflite::Interpreter` teardown never races with an in-flight inference.
  */
-internal class SubjectCutter(private val context: Context) {
+internal class SubjectCutter(
+    private val context: Context,
+    private val threads: Int = DEFAULT_THREADS,
+) {
+    private val lock = ReentrantLock()
     private var interpreter: Interpreter? = null
     private var failed = false
+    @Volatile private var closed = false
 
-    private fun model(): Interpreter? {
+    private fun modelLocked(): Interpreter? {
+        if (closed || failed) return null
         interpreter?.let { return it }
-        if (failed) return null
         return runCatching {
             val buffer = context.assets.openFd(MODEL).use { fd ->
                 FileInputStream(fd.fileDescriptor).channel.use {
                     it.map(FileChannel.MapMode.READ_ONLY, fd.startOffset, fd.declaredLength)
                 }
             }
-            Interpreter(buffer, Interpreter.Options().setNumThreads(THREADS))
+            Interpreter(buffer, Interpreter.Options().setNumThreads(threads))
         }.onFailure {
             failed = true
             Log.w(TAG, "model unavailable", it)
         }.getOrNull().also { interpreter = it }
     }
 
-    /** Subject confidence (0..1) for each pixel of [small], row by row; null if it can't. */
+    /** Non-blocking cancellation signal: prevents any new inference from starting. */
+    fun cancel() {
+        closed = true
+    }
+
+    /** Subject confidence (0..1) for each pixel of [small], row by row; null if cancelled or unavailable. */
     @Suppress("RedundantSuspendModifier")
     suspend fun confidence(small: Bitmap): FloatArray? {
-        val model = model() ?: return null
-        return runCatching { run(model, small) }
-            .onFailure { Log.w(TAG, "segmentation failed", it) }
-            .getOrNull()
+        if (closed) return null
+        return lock.withLock {
+            if (closed) return@withLock null
+            val model = modelLocked() ?: return@withLock null
+            runCatching { run(model, small) }
+                .onFailure { Log.w(TAG, "segmentation failed", it) }
+                .getOrNull()
+        }
     }
 
     private fun run(model: Interpreter, small: Bitmap): FloatArray {
@@ -107,15 +126,23 @@ internal class SubjectCutter(private val context: Context) {
         return out
     }
 
+    /**
+     * Releases native TFLite resources safely after any in-flight inference finishes.
+     * Prefer invoking this from the ingest thread after calling [cancel].
+     */
     fun close() {
-        runCatching { interpreter?.close() }
-        interpreter = null
+        closed = true
+        lock.withLock {
+            runCatching { interpreter?.close() }
+            interpreter = null
+        }
     }
 
     private companion object {
         const val TAG = "ScreensaverCutter"
         const val MODEL = "screensaver/u2netp_320.tflite"
-        const val THREADS = 4
+        // Two threads keep segmentation responsive while leaving cores free for 60fps TV UI / playback.
+        const val DEFAULT_THREADS = 2
         val MEAN = floatArrayOf(0.485f, 0.456f, 0.406f)
         val STD = floatArrayOf(0.229f, 0.224f, 0.225f)
     }

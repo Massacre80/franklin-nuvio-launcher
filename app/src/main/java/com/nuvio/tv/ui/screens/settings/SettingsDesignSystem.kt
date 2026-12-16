@@ -80,7 +80,6 @@ import com.jio.franklin.ui.theme.FranklinLayout
 import com.jio.franklin.ui.theme.FranklinShapes
 import com.jio.franklin.ui.theme.FranklinTheme
 import com.nuvio.tv.R
-import com.nuvio.tv.ui.screens.ambient.AmbientDialogEffect
 import com.nuvio.tv.ui.screens.detail.requestFocusAfterFrames
 import com.nuvio.tv.ui.util.rememberRawSvgPainter
 
@@ -576,7 +575,6 @@ internal fun <T> SettingsSingleChoiceDialog(
         contentInset = 0.dp,
         suppressFirstKeyUp = false
     ) {
-        AmbientDialogEffect(onDismiss)
         LazyColumn(
             state = listState,
             modifier = Modifier
@@ -638,7 +636,6 @@ internal fun <T> SettingsMultiChoiceDialog(
         contentInset = 0.dp,
         suppressFirstKeyUp = false
     ) {
-        AmbientDialogEffect(onDismiss)
         LazyColumn(
             state = listState,
             modifier = Modifier

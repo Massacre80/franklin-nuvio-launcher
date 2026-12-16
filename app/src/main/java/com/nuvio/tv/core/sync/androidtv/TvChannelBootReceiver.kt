@@ -11,6 +11,7 @@ class TvChannelBootReceiver : BroadcastReceiver() {
             Intent.ACTION_BOOT_COMPLETED,
             TvContractCompat.ACTION_INITIALIZE_PROGRAMS -> {
                 TvChannelRefreshJobService.scheduleImmediate(context)
+                com.nuvio.tv.screensaver.ScreensaverRefreshJobService.ensurePeriodicScheduled(context)
             }
         }
     }

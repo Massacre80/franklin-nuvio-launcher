@@ -177,6 +177,8 @@ object SportsLaunch {
     fun takeReturnToSports(): Boolean = (returnTo != null).also { returnTo = null }
     val isWatchingFromSports: Boolean get() = returnTo != null
     val watchingEventId: String? get() = returnTo?.eventId
+    /** True when navigating from Live TV fullscreen back to a Sports game window (intentional video handoff). */
+    val isPendingFullscreenHandoff: Boolean get() = isWatchingFromSports || openFrom?.route == LIVE_FULLSCREEN
     fun clearReturn() { returnTo = null; focusEvent = null }
     /** Live TV closed some other way: Back there no longer goes to Sports. */
     fun dropReturn() {

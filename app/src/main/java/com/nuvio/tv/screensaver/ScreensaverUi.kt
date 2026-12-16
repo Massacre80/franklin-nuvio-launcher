@@ -24,12 +24,12 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
@@ -44,10 +44,12 @@ import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.drawscope.scale
+import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.ColorMatrix
 import androidx.compose.ui.graphics.toArgb
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -139,14 +141,19 @@ internal fun ScreensaverScreen(c: ScreensaverController) {
 }
 
 @Composable
-private fun <T> StateFlow<T>.collectAsStateNoLifecycle() = collectAsState()
+private fun <T> StateFlow<T>.collectAsStateNoLifecycle() = collectAsStateWithLifecycle()
 
-/** Black dip between two pieces of art; draws nothing when clear. */
+/** Black dip between two pieces of art; draws nothing when clear (read deferred to Draw phase). */
 @Composable
 private fun Veil(veil: StateFlow<Boolean>) {
-    val on by veil.collectAsStateNoLifecycle()
-    val alpha by animateFloatAsState(if (on) 1f else 0f, tween(ScreensaverController.FADE_MS), label = "veil")
-    Box(Modifier.fillMaxSize().drawBehind { if (alpha > 0.004f) drawRect(Color.Black.copy(alpha = alpha)) })
+    val on by veil.collectAsStateWithLifecycle()
+    val alpha = animateFloatAsState(if (on) 1f else 0f, tween(ScreensaverController.FADE_MS), label = "veil")
+    Box(
+        Modifier.fillMaxSize().drawBehind {
+            val a = alpha.value
+            if (a > 0.004f) drawRect(Color.Black.copy(alpha = a))
+        },
+    )
 }
 
 /** Night (22:00-06:00): art dimmed to 60% with a colour filter, no extra layer (design 09). */
@@ -162,20 +169,29 @@ private fun DrawScope.drawFrame(bg: ImageBitmap, filter: ColorFilter?) {
     )
 }
 
+private val formatterCache = java.util.concurrent.ConcurrentHashMap<String, DateTimeFormatter>()
+
+private fun cachedFormatter(pattern: String, locale: Locale = Locale.getDefault()): DateTimeFormatter =
+    formatterCache.getOrPut("$pattern|${locale.toLanguageTag()}") { DateTimeFormatter.ofPattern(pattern, locale) }
+
 @Composable
 private fun clockText(now: Long): String {
     val ctx = LocalContext.current
-    val pattern = if (DateFormat.is24HourFormat(ctx)) "HH:mm" else "h:mm"
-    return Instant.ofEpochMilli(now).atZone(ZoneId.systemDefault()).format(DateTimeFormatter.ofPattern(pattern))
+    val is24h = DateFormat.is24HourFormat(ctx)
+    val minuteBucket = now / 60_000L
+    return remember(minuteBucket, is24h) {
+        val pattern = if (is24h) "HH:mm" else "h:mm"
+        Instant.ofEpochMilli(now).atZone(ZoneId.systemDefault()).format(cachedFormatter(pattern, Locale.US))
+    }
 }
 
 private fun dateText(now: Long, pattern: String): String =
-    Instant.ofEpochMilli(now).atZone(ZoneId.systemDefault()).format(DateTimeFormatter.ofPattern(pattern, Locale.getDefault()))
+    Instant.ofEpochMilli(now).atZone(ZoneId.systemDefault()).format(cachedFormatter(pattern))
 
 /** Burn-in drift: the step is read in the layout phase only, so a step moves, never recomposes. */
 @Composable
 private fun Modifier.drift(c: ScreensaverController): Modifier {
-    val step = c.drift.collectAsState()
+    val step = c.drift.collectAsStateWithLifecycle()
     return offset {
         val (x, y) = ScreensaverController.driftOffset(step.value)
         IntOffset(x.dp.roundToPx(), y.dp.roundToPx())
@@ -342,7 +358,7 @@ private fun ClipLayout(c: ScreensaverController, layers: ArtLayers, onLeft: Bool
     val filter = remember(now / 3_600_000) { nightFilter(now) }
     val dim = remember(now / 3_600_000) { dimFilter(now) }
     val ctx by c.ctx.collectAsStateNoLifecycle()
-    val drift = c.drift.collectAsState()
+    val drift = c.drift.collectAsStateWithLifecycle()
     val density = LocalDensity.current
     val measurer = rememberTextMeasurer()
     val clock = clockText(now).replace(':', '\n')
@@ -356,14 +372,19 @@ private fun ClipLayout(c: ScreensaverController, layers: ArtLayers, onLeft: Bool
     }
     val clockH = with(density) { layout.size.height.toDp() }
     Box(Modifier.fillMaxSize()) {
-        Canvas(Modifier.fillMaxSize()) {
-            drawFrame(bg, dim)
-            // The text column opposite the clock gets its own shade.
-            drawRect(
-                if (onLeft) Brush.horizontalGradient(0.45f to Color.Transparent, 1f to Color(0x8C000000))
-                else Brush.horizontalGradient(0f to Color(0x8C000000), 0.55f to Color.Transparent),
-            )
-        }
+        Box(
+            Modifier.fillMaxSize().drawWithCache {
+                val shade = if (onLeft) {
+                    Brush.horizontalGradient(0.45f to Color.Transparent, 1f to Color(0x8C000000))
+                } else {
+                    Brush.horizontalGradient(0f to Color(0x8C000000), 0.55f to Color.Transparent)
+                }
+                onDrawBehind {
+                    drawFrame(bg, dim)
+                    drawRect(shade)
+                }
+            },
+        )
         Canvas(Modifier.fillMaxSize().graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }) {
             val (dx, dy) = ScreensaverController.driftOffset(drift.value)
             val margin = 58.dp.toPx()
@@ -427,13 +448,12 @@ private fun ScoreboardLayout(c: ScreensaverController) {
     val game = ctx.live ?: return ClockOnly(c)
     val now by c.now.collectAsStateNoLifecycle()
     Box(
-        Modifier.fillMaxSize().background(ScoreInk).drawBehind {
-            drawRect(
-                Brush.radialGradient(
-                    0f to Color(0x6B1E4ABE), 0.5f to Color(0x1F1E4ABE), 1f to Color(0x001E4ABE),
-                    center = Offset.Zero, radius = size.width * 0.8f,
-                ),
+        Modifier.fillMaxSize().background(ScoreInk).drawWithCache {
+            val glow = Brush.radialGradient(
+                0f to Color(0x6B1E4ABE), 0.5f to Color(0x1F1E4ABE), 1f to Color(0x001E4ABE),
+                center = Offset.Zero, radius = size.width * 0.8f,
             )
+            onDrawBehind { drawRect(glow) }
         },
     ) {
         Box(Modifier.fillMaxSize().drift(c)) {
@@ -523,7 +543,7 @@ private fun ProgressDots(progress: Float) {
  */
 @Composable
 private fun DotMatrix(text: String, maxWidthDp: Float, maxHeightDp: Float) {
-    val glyphs = text.mapNotNull { DOT_FONT[it] }
+    val glyphs = remember(text) { text.mapNotNull { DOT_FONT[it] } }
     if (glyphs.isEmpty()) return
     val cols = glyphs.sumOf { it[0].length + 1 } - 1
     val pitch = minOf(maxWidthDp / cols, maxHeightDp / 7f)
@@ -635,7 +655,7 @@ private fun AnalogLayout(c: ScreensaverController, layers: ArtLayers) {
     val now by c.now.collectAsStateNoLifecycle()
     val filter = remember(now / 3_600_000) { nightFilter(now) }
     val ctx by c.ctx.collectAsStateNoLifecycle()
-    val drift = c.drift.collectAsState()
+    val drift = c.drift.collectAsStateWithLifecycle()
     val h = layers.hue()
     val k = layers.chroma()
     val ground = tone(h, 0.24f, 0.09f, k)
@@ -645,52 +665,64 @@ private fun AnalogLayout(c: ScreensaverController, layers: ArtLayers) {
     val focusX = layers.ana?.optDouble("focusX", 0.5)?.toFloat() ?: 0.5f
     val time = Instant.ofEpochMilli(now).atZone(ZoneId.systemDefault())
     Box(Modifier.fillMaxSize().background(ground)) {
-        Canvas(Modifier.fillMaxSize()) {
-            // The card: 540x492 at 24,24, radius 36, cropped around the faces / busiest part.
-            val (dx, dy) = ScreensaverController.driftOffset(drift.value)
-            val cardTl = Offset(24.dp.toPx(), 24.dp.toPx())
-            val cardSize = androidx.compose.ui.geometry.Size(540.dp.toPx(), 492.dp.toPx())
-            val srcH = bg.height
-            val srcW = (srcH * cardSize.width / cardSize.height).toInt().coerceAtMost(bg.width)
-            val srcX = (focusX * bg.width - srcW / 2f).toInt().coerceIn(0, bg.width - srcW)
-            val clip = androidx.compose.ui.graphics.Path().apply {
-                addRoundRect(androidx.compose.ui.geometry.RoundRect(cardTl.x, cardTl.y, cardTl.x + cardSize.width, cardTl.y + cardSize.height, androidx.compose.ui.geometry.CornerRadius(36.dp.toPx())))
-            }
-            clipPath(clip) {
-                drawImage(
-                    bg, srcOffset = IntOffset(srcX, 0), srcSize = IntSize(srcW, srcH),
-                    dstOffset = IntOffset(cardTl.x.toInt(), cardTl.y.toInt()), dstSize = IntSize(cardSize.width.toInt(), cardSize.height.toInt()),
-                    // Scaled (not 1:1 like the full-screen frame): the high-quality filter keeps it sharp.
-                    filterQuality = FilterQuality.High, colorFilter = filter,
-                )
-            }
-            // The clock: 320 dp face at 601,56 (drifts a little, like every clock here).
-            val s = 320.dp.toPx() / 360f
-            val center = Offset(601.dp.toPx() + 180 * s + dx.dp.toPx(), 56.dp.toPx() + 180 * s + dy.dp.toPx())
-            drawPath(cookie(center, 180 * s), face)
-            for (i in 0 until 12) {
-                val a = i * Math.PI / 6
-                val major = i % 3 == 0
-                drawCircle(
-                    ink.copy(alpha = if (major) 0.75f else 0.28f), radius = (if (major) 5f else 3.5f) * s,
-                    center = Offset(center.x + 138 * s * kotlin.math.sin(a).toFloat(), center.y - 138 * s * kotlin.math.cos(a).toFloat()),
-                )
-            }
-            val hourDeg = (time.hour % 12 + time.minute / 60f) * 30f
-            val minDeg = time.minute * 6f
-            fun hand(deg: Float, w: Float, up: Float, down: Float, color: Color) {
-                rotate(deg, pivot = center) {
-                    drawRoundRect(
-                        color, topLeft = Offset(center.x - w * s / 2, center.y - up * s),
-                        size = androidx.compose.ui.geometry.Size(w * s, (up + down) * s),
-                        cornerRadius = androidx.compose.ui.geometry.CornerRadius(w * s / 2),
+        Box(
+            Modifier.fillMaxSize().drawWithCache {
+                val cardTl = Offset(24.dp.toPx(), 24.dp.toPx())
+                val cardSize = androidx.compose.ui.geometry.Size(540.dp.toPx(), 492.dp.toPx())
+                val clip = androidx.compose.ui.graphics.Path().apply {
+                    addRoundRect(
+                        androidx.compose.ui.geometry.RoundRect(
+                            cardTl.x, cardTl.y, cardTl.x + cardSize.width, cardTl.y + cardSize.height,
+                            androidx.compose.ui.geometry.CornerRadius(36.dp.toPx()),
+                        ),
                     )
                 }
-            }
-            hand(hourDeg, 26f, 88f, 13f, ink)
-            hand(minDeg, 16f, 136f, 8f, minute)
-            drawCircle(face, radius = 6 * s, center = center)
-        }
+                val s = 320.dp.toPx() / 360f
+                // Precompute scalloped face once at origin; translate per draw for burn-in drift.
+                val cookieOrigin = cookie(Offset.Zero, 180 * s)
+                val baseCx = 601.dp.toPx() + 180 * s
+                val baseCy = 56.dp.toPx() + 180 * s
+                onDrawBehind {
+                    val (dx, dy) = ScreensaverController.driftOffset(drift.value)
+                    val srcH = bg.height
+                    val srcW = (srcH * cardSize.width / cardSize.height).toInt().coerceAtMost(bg.width)
+                    val srcX = (focusX * bg.width - srcW / 2f).toInt().coerceIn(0, bg.width - srcW)
+                    clipPath(clip) {
+                        drawImage(
+                            bg, srcOffset = IntOffset(srcX, 0), srcSize = IntSize(srcW, srcH),
+                            dstOffset = IntOffset(cardTl.x.toInt(), cardTl.y.toInt()), dstSize = IntSize(cardSize.width.toInt(), cardSize.height.toInt()),
+                            filterQuality = FilterQuality.High, colorFilter = filter,
+                        )
+                    }
+                    val center = Offset(baseCx + dx.dp.toPx(), baseCy + dy.dp.toPx())
+                    translate(center.x, center.y) {
+                        drawPath(cookieOrigin, face)
+                    }
+                    for (i in 0 until 12) {
+                        val a = i * Math.PI / 6
+                        val major = i % 3 == 0
+                        drawCircle(
+                            ink.copy(alpha = if (major) 0.75f else 0.28f), radius = (if (major) 5f else 3.5f) * s,
+                            center = Offset(center.x + 138 * s * kotlin.math.sin(a).toFloat(), center.y - 138 * s * kotlin.math.cos(a).toFloat()),
+                        )
+                    }
+                    val hourDeg = (time.hour % 12 + time.minute / 60f) * 30f
+                    val minDeg = time.minute * 6f
+                    fun hand(deg: Float, w: Float, up: Float, down: Float, color: Color) {
+                        rotate(deg, pivot = center) {
+                            drawRoundRect(
+                                color, topLeft = Offset(center.x - w * s / 2, center.y - up * s),
+                                size = androidx.compose.ui.geometry.Size(w * s, (up + down) * s),
+                                cornerRadius = androidx.compose.ui.geometry.CornerRadius(w * s / 2),
+                            )
+                        }
+                    }
+                    hand(hourDeg, 26f, 88f, 13f, ink)
+                    hand(minDeg, 16f, 136f, 8f, minute)
+                    drawCircle(face, radius = 6 * s, center = center)
+                }
+            },
+        )
         Column(
             Modifier.padding(start = 592.dp, top = 400.dp).width(338.dp).drift(c),
             horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(14.dp),
@@ -735,6 +767,23 @@ private fun DrawScope.drawType(
     drawIntoCanvas { tp.type.draw(it.nativeCanvas, text, leftDp * k, baseDp * k, k, p) }
 }
 
+/**
+ * Reusable UI-thread Paint cache keyed by `(typeface identity, axes)` so `fontVariationSettings`
+ * is parsed once instead of on every draw call.
+ */
+private val labelPaintCache = HashMap<String, android.graphics.Paint>()
+
+private fun reusableLabelPaint(face: android.graphics.Typeface?, axes: String): android.graphics.Paint {
+    val key = "${System.identityHashCode(face)}|$axes"
+    return labelPaintCache.getOrPut(key) {
+        android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+            typeface = face
+            fontVariationSettings = axes
+            fontFeatureSettings = "'tnum'"
+        }
+    }
+}
+
 /** A line of text at layout dp: [y] is its top (or its baseline when [atBaseline]). Returns its width in dp. */
 private fun DrawScope.label(
     text: String, x: Float, y: Float, sizeDp: Float, color: Int, face: android.graphics.Typeface?, axes: String,
@@ -742,10 +791,11 @@ private fun DrawScope.label(
 ): Float {
     if (text.isBlank()) return 0f
     val k = u()
-    val p = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
-        typeface = face; textSize = sizeDp * k; fontVariationSettings = axes; letterSpacing = trackEm
-        textAlign = align; this.color = color; fontFeatureSettings = "'tnum'"
-    }
+    val p = reusableLabelPaint(face, axes)
+    p.textSize = sizeDp * k
+    p.letterSpacing = trackEm
+    p.textAlign = align
+    p.color = color
     val base = if (atBaseline) y * k else y * k - p.ascent()
     drawIntoCanvas { it.nativeCanvas.drawText(text, x * k, base, p) }
     return p.measureText(text) / k
@@ -753,9 +803,9 @@ private fun DrawScope.label(
 
 private fun labelWidth(text: String, sizeDp: Float, face: android.graphics.Typeface?, axes: String, trackEm: Float = 0f): Float {
     // Measured the way label() draws it: tabular figures, at screen size (small sizes round widths).
-    val p = android.graphics.Paint().apply {
-        typeface = face; textSize = sizeDp * 4f; fontVariationSettings = axes; letterSpacing = trackEm; fontFeatureSettings = "'tnum'"
-    }
+    val p = reusableLabelPaint(face, axes)
+    p.textSize = sizeDp * 4f
+    p.letterSpacing = trackEm
     return p.measureText(text) / 4f
 }
 
@@ -835,13 +885,13 @@ private fun DepthLayout(c: ScreensaverController, l: ArtLayers) {
     val logo = remember(l) { l.logo?.asImageBitmap() }
     val tp = remember { TypePaint(fonts.depth) }
     val now by c.now.collectAsStateNoLifecycle()
-    val drift by c.drift.collectAsState()
+    val driftState = c.drift.collectAsStateWithLifecycle()
     val filter = remember(now / 3_600_000) { nightFilter(now) }
     val time = clockText(now)
     val date = dateText(now, "EEEE, d MMMM")
     val colon = l.plan.fit.optInt("colon", 480).toFloat()
     Canvas(Modifier.fillMaxSize()) {
-        val (dx, dy) = ScreensaverController.driftOffset(drift)
+        val (dx, dy) = ScreensaverController.driftOffset(driftState.value)
         drawFrame(bg, filter)
         shadeTop(180f, 0.28f)
         val t = fonts.depth
@@ -873,14 +923,14 @@ private fun DepthWideLayout(c: ScreensaverController, l: ArtLayers) {
     val type = remember(l) { fonts.wide(f.optInt("size", 156), f.optDouble("track", 0.2).toFloat(), if (bold) 680 else 300) }
     val tp = remember(type) { TypePaint(type) }
     val now by c.now.collectAsStateNoLifecycle()
-    val drift by c.drift.collectAsState()
+    val driftState = c.drift.collectAsStateWithLifecycle()
     val filter = remember(now / 3_600_000) { nightFilter(now) }
     val time = clockText(now)
     val date = dateText(now, "EEEE, d MMMM")
     val colon = f.optInt("colon", 480).toFloat()
     val ink = if (f.optString("ink") == "deep") tone(l.hue(), 0.8f, 0.14f) else Color.White
     Canvas(Modifier.fillMaxSize()) {
-        val (dx, dy) = ScreensaverController.driftOffset(drift)
+        val (dx, dy) = ScreensaverController.driftOffset(driftState.value)
         drawFrame(bg, filter)
         drawType(tp, time, type.colonLeft(time, colon) + dx, 70f + type.cap + dy, ink.copy(alpha = 0.94f).toArgb())
         drawSubject(fg, l, filter)
@@ -901,7 +951,7 @@ private fun GlassLayout(c: ScreensaverController, l: ArtLayers) {
     val tp = remember { TypePaint(fonts.glass) }
     val edge = remember { TypePaint(fonts.glass) }
     val now by c.now.collectAsStateNoLifecycle()
-    val drift by c.drift.collectAsState()
+    val driftState = c.drift.collectAsStateWithLifecycle()
     val filter = remember(now / 3_600_000) { nightFilter(now) }
     val glass = remember(now / 3_600_000) { fillFilter(0.26f, 189f, now) }
     val time = clockText(now)
@@ -913,12 +963,12 @@ private fun GlassLayout(c: ScreensaverController, l: ArtLayers) {
     Box(Modifier.fillMaxSize()) {
         Canvas(Modifier.fillMaxSize()) { drawFrame(bg, filter) }
         Canvas(Modifier.fillMaxSize().graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }) {
-            val (dx, dy) = ScreensaverController.driftOffset(drift)
+            val (dx, dy) = ScreensaverController.driftOffset(driftState.value)
             drawType(tp, time, x0 + dx, 371f + dy, android.graphics.Color.WHITE)
             drawPicture(bg, glass, BlendMode.SrcIn)
         }
         Canvas(Modifier.fillMaxSize()) {
-            val (dx, dy) = ScreensaverController.driftOffset(drift)
+            val (dx, dy) = ScreensaverController.driftOffset(driftState.value)
             drawType(edge, time, x0 + dx, 371f + dy, 0x99FFFFFF.toInt(), strokeDp = 1f)
             if (fg != null) drawSubject(fg, l, filter)
             shadeBottom(150f, 0.7f)
@@ -956,22 +1006,23 @@ private fun StackedLayout(c: ScreensaverController, l: ArtLayers) {
     val tp = remember(type) { TypePaint(type) }
     val rim = remember(type) { TypePaint(type) }
     val now by c.now.collectAsStateNoLifecycle()
-    val drift by c.drift.collectAsState()
+    val driftState = c.drift.collectAsStateWithLifecycle()
     val filter = remember(now / 3_600_000) { nightFilter(now) }
     val f = l.plan.fit
     val lift = f.optDouble("lift", 1.0).toFloat()
     val ground = remember(now / 3_600_000) { groundFilter(0.34f, now, Color(4, 7, 8)) }
     val fill = remember(now / 3_600_000, lift) { fillFilter(lift, 18f * lift, now) }
     val parts = clockText(now).split(':')
+    val hoursText = parts.getOrElse(0) { "" }
+    val minsText = parts.getOrElse(1) { "" }
     val x0 = f.optDouble("x0", 64.0).toFloat()
     val left = f.optBoolean("left")
     val w2 = type.width("00")
     val ink = tone(l.hue(), 0.3f, 0.93f).toArgb()
     fun DrawScope.digits(p: TypePaint, color: Int, stroke: Float) {
-        val (dx, dy) = ScreensaverController.driftOffset(drift)
-        for ((t, base) in listOf(parts[0] to 236f, parts.getOrElse(1) { "" } to 456f)) {
-            drawType(p, t, x0 + (w2 - type.width(t)) + dx, base + dy, color, strokeDp = stroke)
-        }
+        val (dx, dy) = ScreensaverController.driftOffset(driftState.value)
+        drawType(p, hoursText, x0 + (w2 - type.width(hoursText)) + dx, 236f + dy, color, strokeDp = stroke)
+        drawType(p, minsText, x0 + (w2 - type.width(minsText)) + dx, 456f + dy, color, strokeDp = stroke)
     }
     Box(Modifier.fillMaxSize()) {
         Canvas(Modifier.fillMaxSize()) {
@@ -984,7 +1035,7 @@ private fun StackedLayout(c: ScreensaverController, l: ArtLayers) {
             drawPicture(bg, fill, BlendMode.SrcIn)
         }
         Canvas(Modifier.fillMaxSize()) {
-            val (dx, dy) = ScreensaverController.driftOffset(drift)
+            val (dx, dy) = ScreensaverController.driftOffset(driftState.value)
             drawSubject(fg, l, filter)
             val date = dateText(now, "EEE, MMM d")
             if (logo != null) {
@@ -1016,7 +1067,7 @@ private fun WindowLayout(c: ScreensaverController, l: ArtLayers) {
     val type = if (l.voice() == Voice.PLAYFUL) fonts.windowPlayful else fonts.window
     val tp = remember(type) { TypePaint(type) }
     val now by c.now.collectAsStateNoLifecycle()
-    val drift by c.drift.collectAsState()
+    val driftState = c.drift.collectAsStateWithLifecycle()
     val dim = remember(now / 3_600_000) { groundFilter(0.36f, now) }
     val fill = remember(now / 3_600_000) { fillFilter(1f, 18f, now) }
     val front = remember(now / 3_600_000) { groundFilter(0.92f, now) }
@@ -1025,12 +1076,12 @@ private fun WindowLayout(c: ScreensaverController, l: ArtLayers) {
     Box(Modifier.fillMaxSize()) {
         Canvas(Modifier.fillMaxSize()) { drawPicture(bg, dim) }
         Canvas(Modifier.fillMaxSize().graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }) {
-            val (dx, dy) = ScreensaverController.driftOffset(drift)
+            val (dx, dy) = ScreensaverController.driftOffset(driftState.value)
             drawType(tp, time, (960f - type.width(time)) / 2 + dx, 228f + type.cap / 2 + dy, android.graphics.Color.WHITE)
             drawPicture(bg, fill, BlendMode.SrcIn)
         }
         Canvas(Modifier.fillMaxSize()) {
-            val (dx, dy) = ScreensaverController.driftOffset(drift)
+            val (dx, dy) = ScreensaverController.driftOffset(driftState.value)
             if (fg != null) drawSubject(fg, l, front)
             label(date, 480f + dx, 393f + dy, 18f, android.graphics.Color.WHITE, fonts.inter, INTER_500, ALIGN_C)
             if (logo != null) drawLogo(logo, l.fits, 220f, 52f, cx = 480f + dx, bottom = 28f - dy)
@@ -1051,7 +1102,7 @@ private fun CoverLayout(c: ScreensaverController, l: ArtLayers) {
     val fg = remember(l) { l.foreground?.takeIf { kind == "logo" || kind == "type" }?.asImageBitmap() }
     val logo = remember(l) { l.logo?.asImageBitmap() }
     val now by c.now.collectAsStateNoLifecycle()
-    val drift by c.drift.collectAsState()
+    val driftState = c.drift.collectAsStateWithLifecycle()
     val filter = remember(now / 3_600_000) { nightFilter(now) }
     val hue = l.hue()
     val sat = l.ana?.optDouble("sat", 0.4)?.toFloat() ?: 0.4f
@@ -1063,7 +1114,7 @@ private fun CoverLayout(c: ScreensaverController, l: ArtLayers) {
         val clockInk = if (kind == "emblem" || sat < 0.12f) Color(0xF2F5F5F5) else tone(hue, 0.9f, 0.9f).copy(alpha = 0.95f)
         val date = dateText(now, "EEEE, d MMMM")
         Canvas(Modifier.fillMaxSize()) {
-            val (dx, dy) = ScreensaverController.driftOffset(drift)
+            val (dx, dy) = ScreensaverController.driftOffset(driftState.value)
             drawFrame(bg, filter)
             if (kind == "logo" && logo != null) {
                 val box = ArtPlanner.logoBox(l.logo!!, f.optDouble("lc", 0.5).toFloat())
@@ -1107,7 +1158,7 @@ private fun CoverLayout(c: ScreensaverController, l: ArtLayers) {
     Box(Modifier.fillMaxSize()) {
         Canvas(Modifier.fillMaxSize()) { drawPicture(bg, if (fg != null) filter else dim) }
         Canvas(Modifier.fillMaxSize().then(if (fg == null) Modifier.graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen } else Modifier)) {
-            val (dx, dy) = ScreensaverController.driftOffset(drift)
+            val (dx, dy) = ScreensaverController.driftOffset(driftState.value)
             if (fg != null) {
                 drawType(tp, text, left + dx, 58f + mast.cap + dy, tint.toArgb())
                 drawSubject(fg, l, filter)
@@ -1117,7 +1168,7 @@ private fun CoverLayout(c: ScreensaverController, l: ArtLayers) {
             }
         }
         Canvas(Modifier.fillMaxSize()) {
-            val (dx, dy) = ScreensaverController.driftOffset(drift)
+            val (dx, dy) = ScreensaverController.driftOffset(driftState.value)
             shadeBottom(220f, 0.88f)
             val warm = tone(hue, 1f, 0.94f, k = if (sat < 0.12f) 0.2f else 1f).toArgb()
             subtitle?.let { label(it.uppercase().toList().joinToString(" "), 58f + dx, 475f + dy, 13f, warm, fonts.gsf, "'wght' 520, 'wdth' 151, 'opsz' 144") }
@@ -1139,7 +1190,7 @@ private fun ExpressiveLayout(c: ScreensaverController, l: ArtLayers) {
     val logo = remember(l) { l.logo?.asImageBitmap() }
     val tp = remember { TypePaint(fonts.expressive) }
     val now by c.now.collectAsStateNoLifecycle()
-    val drift by c.drift.collectAsState()
+    val driftState = c.drift.collectAsStateWithLifecycle()
     val ctx by c.ctx.collectAsStateNoLifecycle()
     val filter = remember(now / 3_600_000) { nightFilter(now) }
     val f = l.plan.fit
@@ -1165,8 +1216,10 @@ private fun ExpressiveLayout(c: ScreensaverController, l: ArtLayers) {
     val note = ctx.left ?: ContextNote(l.year().orEmpty(), l.item.title)
     val pill = pillText(note)
     val date = dateText(now, "EEE, MMM d")
+    val pw = remember(pill) { labelWidth(pill, 15f, fonts.gsf, GSF_500) + 40f }
+    val dw = remember(date) { labelWidth(date, 24f, fonts.gsf, GSF_600) }
     Canvas(Modifier.fillMaxSize()) {
-        val (dx, dy) = ScreensaverController.driftOffset(drift)
+        val (dx, dy) = ScreensaverController.driftOffset(driftState.value)
         val k = u()
         drawFrame(bg, filter)
         if (pos == 'C') shadeBottom(260f, 0.55f)
@@ -1194,8 +1247,6 @@ private fun ExpressiveLayout(c: ScreensaverController, l: ArtLayers) {
             drawLogo(logo, l.fits, lw, lh, x = lx, top = ly, filter = filter)
         }
         // The date and the pill: over the clock (centre and gaze spots) or along the top edge.
-        val pw = labelWidth(pill, 15f, fonts.gsf, GSF_500) + 40f
-        val dw = labelWidth(date, 24f, fonts.gsf, GSF_600)
         val tot = dw + 14f + pw
         val right: Float
         val py: Float
@@ -1222,28 +1273,35 @@ private fun PosterLayout(c: ScreensaverController, l: ArtLayers) {
     val bg = remember(l) { l.background.asImageBitmap() }
     val tp = remember { TypePaint(fonts.poster) }
     val now by c.now.collectAsStateNoLifecycle()
-    val drift by c.drift.collectAsState()
+    val driftState = c.drift.collectAsStateWithLifecycle()
     val filter = remember(now / 3_600_000) { nightFilter(now) }
     val tr = l.plan.pos == 'R'
     val parts = clockText(now).split(':')
+    val hoursText = parts.getOrElse(0) { "" }
+    val minsText = parts.getOrElse(1) { "" }
     val date = dateText(now, "EEE, d MMMM")
-    Canvas(Modifier.fillMaxSize()) {
-        val (dx, dy) = ScreensaverController.driftOffset(drift)
-        val k = u()
-        drawFrame(bg, filter)
-        val corner = Offset(if (tr) size.width else 0f, 0f)
-        scale(1f, (0.55f * 540f) / (0.45f * 960f), pivot = corner) {
-            drawCircle(
-                Brush.radialGradient(0f to Color.Black.copy(alpha = 0.45f), 1f to Color.Transparent, center = corner, radius = 432f * k),
-                radius = 432f * k, center = corner,
+    Box(
+        Modifier.fillMaxSize().drawWithCache {
+            val k = size.width / 960f
+            val corner = Offset(if (tr) size.width else 0f, 0f)
+            val cornerShade = Brush.radialGradient(
+                0f to Color.Black.copy(alpha = 0.45f), 1f to Color.Transparent,
+                center = corner, radius = 432f * k,
             )
-        }
-        val t = fonts.poster
-        for ((text, base, a) in listOf(Triple(parts[0], 94f, 0.92f), Triple(parts.getOrElse(1) { "" }, 160f, 0.55f))) {
-            val x = if (tr) 960f - 58f - t.width(text) else 58f
-            drawType(tp, text, x + dx, base + dy, Color(0xFFF5F6FA).copy(alpha = a).toArgb())
-        }
-        label(date, (if (tr) 902f else 58f) + dx, 180f + dy, 13f, 0xFFE6E6E6.toInt(), fonts.inter, INTER_500, if (tr) ALIGN_R else android.graphics.Paint.Align.LEFT)
-        label(l.metaUpper(), 902f + dx, 510f + dy, 11f, 0xFFE6E6E6.toInt(), fonts.inter, INTER_500, ALIGN_R, 0.1f, atBaseline = true)
-    }
+            onDrawBehind {
+                val (dx, dy) = ScreensaverController.driftOffset(driftState.value)
+                drawFrame(bg, filter)
+                scale(1f, (0.55f * 540f) / (0.45f * 960f), pivot = corner) {
+                    drawCircle(cornerShade, radius = 432f * k, center = corner)
+                }
+                val t = fonts.poster
+                val hx = if (tr) 960f - 58f - t.width(hoursText) else 58f
+                val mx = if (tr) 960f - 58f - t.width(minsText) else 58f
+                drawType(tp, hoursText, hx + dx, 94f + dy, Color(0xFFF5F6FA).copy(alpha = 0.92f).toArgb())
+                drawType(tp, minsText, mx + dx, 160f + dy, Color(0xFFF5F6FA).copy(alpha = 0.55f).toArgb())
+                label(date, (if (tr) 902f else 58f) + dx, 180f + dy, 13f, 0xFFE6E6E6.toInt(), fonts.inter, INTER_500, if (tr) ALIGN_R else android.graphics.Paint.Align.LEFT)
+                label(l.metaUpper(), 902f + dx, 510f + dy, 11f, 0xFFE6E6E6.toInt(), fonts.inter, INTER_500, ALIGN_R, 0.1f, atBaseline = true)
+            }
+        },
+    )
 }
