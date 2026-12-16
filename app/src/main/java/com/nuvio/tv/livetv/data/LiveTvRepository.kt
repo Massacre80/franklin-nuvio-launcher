@@ -1363,15 +1363,21 @@ class LiveTvRepository @Inject constructor(
     private val guideNowNext = GuideNowNext()
     @Volatile private var mappedGuideCache: Pair<Long, Set<String>>? = null
 
-    /** The shown channels' keys that have a guide; kept until the channels or the guide change. */
-    @Volatile private var liveGuideKeysCache: Triple<List<LiveChannel>, Set<String>, Set<String>>? = null
+    /**
+     * The shown channels' keys that have a guide; kept until the channels or the guide change.
+     * The channel list is only compared by identity, so it is held weakly: a strong reference kept
+     * the whole previous channel list (every channel and its strings) alive after an update replaced
+     * it, doubling Live TV's memory while the next list was built (heap dump, 2026-12-17: the old
+     * 57,432-channel list's only referrer was this cache).
+     */
+    @Volatile private var liveGuideKeysCache: Triple<java.lang.ref.WeakReference<List<LiveChannel>>, Set<String>, Set<String>>? = null
 
     private fun liveGuideKeys(): Set<String> {
         val chans = _channels.value
         val mapped = mappedGuideKeys()
-        liveGuideKeysCache?.let { (c, m, live) -> if (c === chans && m === mapped) return live }
+        liveGuideKeysCache?.let { (c, m, live) -> if (c.get() === chans && m === mapped) return live }
         val live = mapped.intersect(chans.mapTo(HashSet(chans.size * 2)) { it.key })
-        liveGuideKeysCache = Triple(chans, mapped, live)
+        liveGuideKeysCache = Triple(java.lang.ref.WeakReference(chans), mapped, live)
         return live
     }
 
