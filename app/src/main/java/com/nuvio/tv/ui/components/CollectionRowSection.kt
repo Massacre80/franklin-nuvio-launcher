@@ -154,12 +154,13 @@ fun CollectionRowSection(
         val defaultBringIntoViewSpec = LocalBringIntoViewSpec.current
         val layoutDirection = LocalLayoutDirection.current
         val isRtl = layoutDirection == LayoutDirection.Rtl
-        val horizontalBringIntoViewSpec = remember(density, defaultBringIntoViewSpec, isRtl) {
+        val shelfSpec = com.jio.franklin.ui.motion.rememberFranklinHorizontalShelfSpec(NuvioTheme.spacing.xxxl)
+        val horizontalBringIntoViewSpec = remember(density, defaultBringIntoViewSpec, shelfSpec, isRtl) {
             val startPx = with(density) { NuvioTheme.spacing.xxxl.roundToPx() }
             @Suppress("DEPRECATION", "OVERRIDE_DEPRECATION")
             object : BringIntoViewSpec {
-                override val scrollAnimationSpec: AnimationSpec<Float> =
-                    defaultBringIntoViewSpec.scrollAnimationSpec
+                // The same glide as every other poster shelf (core-ui FranklinScroll).
+                override val scrollAnimationSpec: AnimationSpec<Float> = shelfSpec.scrollAnimationSpec
                 override fun calculateScrollDistance(offset: Float, size: Float, containerSize: Float): Float {
                     val childSize = kotlin.math.abs(size)
                     if (isRtl) {
@@ -182,9 +183,14 @@ fun CollectionRowSection(
             }
         }
 
+        // Folders half a screen either side stay composed: a step along the row composes nothing.
+        val rowCacheWindow = remember {
+            androidx.compose.foundation.lazy.layout.LazyLayoutCacheWindow(aheadFraction = 0.5f, behindFraction = 0.5f)
+        }
         CompositionLocalProvider(LocalBringIntoViewSpec provides horizontalBringIntoViewSpec) {
             LazyRow(
                 state = listState,
+                cacheWindow = rowCacheWindow,
                 modifier = Modifier
                     .fillMaxWidth()
                     .focusRequester(rowFocusRequester)

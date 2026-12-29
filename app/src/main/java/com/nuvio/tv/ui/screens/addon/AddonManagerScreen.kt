@@ -42,8 +42,6 @@ import androidx.compose.material.icons.filled.PhoneAndroid
 import androidx.compose.material.icons.filled.QrCode2
 import androidx.compose.material.icons.filled.Reorder
 import androidx.compose.material.icons.filled.Refresh
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.runtime.Composable
@@ -533,10 +531,10 @@ fun AddonManagerScreen(
             )
 
             if (viewModel.isReadOnly) {
-                    Card(
-                        modifier = Modifier.fillMaxWidth(),
-                        colors = CardDefaults.cardColors(containerColor = Color(0xFF1A3A5C)),
-                        shape = RoundedCornerShape(NuvioTheme.radii.md)
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .background(Color(0xFF1A3A5C), RoundedCornerShape(NuvioTheme.radii.md))
                     ) {
                         Text(
                             text = stringResource(R.string.addon_readonly_notice),
@@ -548,12 +546,11 @@ fun AddonManagerScreen(
             }
 
             if (!viewModel.isReadOnly) {
-                    Card(
+                    Box(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .animateContentSize(),
-                        colors = CardDefaults.cardColors(containerColor = NuvioTheme.colors.BackgroundCard),
-                        shape = RoundedCornerShape(NuvioTheme.radii.md)
+                            .animateContentSize()
+                            .background(NuvioTheme.colors.BackgroundCard, RoundedCornerShape(NuvioTheme.radii.md))
                     ) {
                         Column(modifier = Modifier.padding(20.dp)) {
                             Text(
@@ -1733,16 +1730,16 @@ private fun AddonCard(
             null
         }
 
-        Card(
+        val cardShape = RoundedCornerShape(NuvioTheme.radii.md)
+        Box(
             modifier = modifier
                 .fillMaxWidth()
                 .animateContentSize()
                 .focusProperties {
                     enter = { effectiveToggleFocusRequester }
-                },
-            colors = CardDefaults.cardColors(containerColor = cardColor),
-            shape = RoundedCornerShape(NuvioTheme.radii.md),
-            border = cardBorder
+                }
+                .background(cardColor, cardShape)
+                .then(if (cardBorder != null) Modifier.border(cardBorder, cardShape) else Modifier)
         ) {
             AddonCardContent(
                 addon = addon,
@@ -1984,14 +1981,14 @@ private fun BuiltInUsenetCard(
     val cardBorder = if (isMoving) BorderStroke(NuvioTheme.spacing.xxs, NuvioTheme.colors.FocusRing) else null
     val internalToggleFocusRequester = remember { FocusRequester() }
     val effectiveToggleFocusRequester = toggleFocusRequester ?: internalToggleFocusRequester
-    Card(
+    val cardShape = RoundedCornerShape(NuvioTheme.radii.md)
+    Box(
         modifier = modifier
             .fillMaxWidth()
             .animateContentSize()
-            .then(if (isReadOnly) Modifier else Modifier.focusProperties { enter = { effectiveToggleFocusRequester } }),
-        colors = CardDefaults.cardColors(containerColor = cardColor),
-        shape = RoundedCornerShape(NuvioTheme.radii.md),
-        border = cardBorder
+            .then(if (isReadOnly) Modifier else Modifier.focusProperties { enter = { effectiveToggleFocusRequester } })
+            .background(cardColor, cardShape)
+            .then(if (cardBorder != null) Modifier.border(cardBorder, cardShape) else Modifier)
     ) {
         Column(modifier = Modifier.padding(20.dp)) {
             Row(

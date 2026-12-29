@@ -17,6 +17,9 @@ import kotlin.concurrent.withLock
  * LiteRT from the model bundled in the APK. It works without Google Play services: ML Kit's
  * subject segmentation needs Play services to deliver its model, which the TV edition never does.
  *
+ * The model is loaded for one picture and closed again right after it: it takes over 200 MB of native
+ * memory on a 2 GB box, loading takes a fraction of a second, and callers wait minutes in between.
+ *
  * Thread safety: [confidence] and [close] share [lock], and [cancel] sets [closed] without
  * blocking. Callers can call [cancel] on the main thread and enqueue [close] on the ingest
  * executor so native `tflite::Interpreter` teardown never races with an in-flight inference.
@@ -26,13 +29,11 @@ internal class SubjectCutter(
     private val threads: Int = DEFAULT_THREADS,
 ) {
     private val lock = ReentrantLock()
-    private var interpreter: Interpreter? = null
     private var failed = false
     @Volatile private var closed = false
 
-    private fun modelLocked(): Interpreter? {
+    private fun loadLocked(): Interpreter? {
         if (closed || failed) return null
-        interpreter?.let { return it }
         return runCatching {
             val buffer = context.assets.openFd(MODEL).use { fd ->
                 FileInputStream(fd.fileDescriptor).channel.use {
@@ -43,7 +44,7 @@ internal class SubjectCutter(
         }.onFailure {
             failed = true
             Log.w(TAG, "model unavailable", it)
-        }.getOrNull().also { interpreter = it }
+        }.getOrNull()
     }
 
     /** Non-blocking cancellation signal: prevents any new inference from starting. */
@@ -57,10 +58,14 @@ internal class SubjectCutter(
         if (closed) return null
         return lock.withLock {
             if (closed) return@withLock null
-            val model = modelLocked() ?: return@withLock null
-            runCatching { run(model, small) }
-                .onFailure { Log.w(TAG, "segmentation failed", it) }
-                .getOrNull()
+            val model = loadLocked() ?: return@withLock null
+            try {
+                runCatching { run(model, small) }
+                    .onFailure { Log.w(TAG, "segmentation failed", it) }
+                    .getOrNull()
+            } finally {
+                runCatching { model.close() }
+            }
         }
     }
 
@@ -127,15 +132,12 @@ internal class SubjectCutter(
     }
 
     /**
-     * Releases native TFLite resources safely after any in-flight inference finishes.
+     * Returns once any in-flight inference has finished and closed its model.
      * Prefer invoking this from the ingest thread after calling [cancel].
      */
     fun close() {
         closed = true
-        lock.withLock {
-            runCatching { interpreter?.close() }
-            interpreter = null
-        }
+        lock.withLock { }
     }
 
     private companion object {

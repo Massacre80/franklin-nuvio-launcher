@@ -67,8 +67,11 @@ internal class WatchStatsViewModel @Inject constructor(
                 locks[profile.id] == true
             }
             AuthState.SignedOut -> {
-                if (lockStore.pinEnabled.first()[profile.id] == true) return WatchStatsProfileAccess.UNAVAILABLE
-                false
+                val pinOnThisTv = profileSync.hasLocalPin(profile.id)
+                if (!pinOnThisTv && lockStore.pinEnabled.first()[profile.id] == true) {
+                    return WatchStatsProfileAccess.UNAVAILABLE
+                }
+                pinOnThisTv
             }
             AuthState.Loading -> return WatchStatsProfileAccess.UNAVAILABLE
         }
@@ -78,10 +81,13 @@ internal class WatchStatsViewModel @Inject constructor(
         return if (locked) WatchStatsProfileAccess.PIN_REQUIRED else WatchStatsProfileAccess.ALLOWED
     }
 
+    fun keepsPinOnThisTv(profileId: Int): Boolean = profileSync.keepsPinOnThisTv(profileId)
+
     suspend fun verifyPin(profile: UserProfile, pin: String): ProfilePinCheck {
         val auth = authState.value
         val viewer = activeProfileId.value
-        if (auth !is AuthState.FullAccount || profile !in profiles.value) return ProfilePinCheck.Unavailable
+        val canCheck = auth is AuthState.FullAccount || profileSync.hasLocalPin(profile.id)
+        if (!canCheck || profile !in profiles.value) return ProfilePinCheck.Unavailable
         val result = profileSync.verifyProfilePin(profile.id, pin).getOrNull()
         currentCoroutineContext().ensureActive()
         if (auth != authState.value || activeProfileId.value != viewer || profile !in profiles.value || result == null) {

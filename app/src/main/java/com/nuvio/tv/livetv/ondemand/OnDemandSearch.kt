@@ -1,23 +1,18 @@
 package com.nuvio.tv.livetv.ondemand
 
 import androidx.compose.foundation.ExperimentalFoundationApi
-import androidx.compose.foundation.background
-import androidx.compose.foundation.border
-import androidx.compose.foundation.combinedClickable
-import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.itemsIndexed
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.lazy.layout.LazyLayoutCacheWindow
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -27,27 +22,37 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.focusRestorer
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextMotion
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.hilt.navigation.compose.hiltViewModel
+import androidx.tv.material3.Text
 import coil3.compose.AsyncImage
-import com.nuvio.tv.livetv.ui.LiveText
-import com.nuvio.tv.livetv.ui.guideSurface
-import com.nuvio.tv.livetv.ui.guideSurfaceVariant
-import com.nuvio.tv.livetv.ui.liveCellColors
-import com.nuvio.tv.livetv.ui.liveCorner
-import com.nuvio.tv.ui.theme.NuvioTheme
+import coil3.request.ImageRequest
+import coil3.request.allowHardware
+import coil3.request.crossfade
+import coil3.size.Precision
+import com.jio.franklin.ui.components.FranklinPosterAspect
+import com.jio.franklin.ui.components.FranklinPosterCard
+import com.jio.franklin.ui.theme.FranklinLayout
+import com.jio.franklin.ui.theme.FranklinTheme
+import com.nuvio.tv.R
+import com.nuvio.tv.ui.theme.InterFamily
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
-/** Your provider's On Demand titles matching a search, for Nuvio's search screen. */
+/** Your provider's On Demand titles matching a search, for the search screen. */
 class OnDemandSearchResults(
     val items: List<VodItem>,
     internal val viewModel: OnDemandViewModel?,
@@ -75,9 +80,11 @@ fun rememberOnDemandSearchResults(query: String, enabled: Boolean): OnDemandSear
 }
 
 /**
- * The "On Demand" row in Nuvio's search. A title your addons know opens on Nuvio's details page
- * (your provider's copy is offered there); one they don't opens your provider's own details.
+ * Franklin Search v2 On Demand row: 6-column portrait [FranklinPosterCard] row with borderless
+ * focus lift, hoisted [LocalContext], downsampled hardware bitmaps, [LazyLayoutCacheWindow],
+ * and [focusRestorer].
  */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun OnDemandSearchRow(
     results: OnDemandSearchResults,
@@ -86,38 +93,130 @@ fun OnDemandSearchRow(
     onOpenDetail: (itemId: String, itemType: String, addonBaseUrl: String?, onDemandUid: String) -> Unit,
     onPlay: (url: String, title: String, type: String, poster: String?, contentId: String, contentName: String, season: Int?, episode: Int?, episodeName: String?) -> Unit,
     modifier: Modifier = Modifier,
-    posterCardStyle: com.nuvio.tv.ui.components.PosterCardStyle = com.nuvio.tv.ui.components.PosterCardDefaults.Style
+    onSectionFocusChanged: ((Boolean) -> Unit)? = null
 ) {
     val viewModel = results.viewModel ?: return
     if (results.items.isEmpty()) return
+    val colors = FranklinTheme.colors
+    val typography = FranklinTheme.typography
+    val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var providerItem by remember { mutableStateOf<VodItem?>(null) }
     var opening by remember { mutableStateOf(false) }
-    com.nuvio.tv.livetv.ui.SearchResultsRow(title = "On Demand", modifier = modifier) {
-        itemsIndexed(results.items, key = { _, it -> it.uid }) { index, item ->
-            OnDemandSearchCard(
-                item = item,
-                viewModel = viewModel,
-                posterCardStyle = posterCardStyle,
-                modifier = Modifier
-                    .then(if (index == 0 && entryFocusRequester != null) Modifier.focusRequester(entryFocusRequester) else Modifier)
-                    .focusProperties { if (upFocusRequester != null) up = upFocusRequester },
-                onClick = {
-                    if (!opening) {
-                        opening = true
-                        scope.launch {
-                            try {
-                                when (val t = viewModel.targetFor(item)) {
-                                    is OnDemandTarget.Details -> onOpenDetail(t.itemId, t.itemType, t.addonBaseUrl, t.uid)
-                                    is OnDemandTarget.Provider -> providerItem = item
-                                }
-                            } finally { opening = false }
+    var focusedItem by remember(results.items) { mutableStateOf<VodItem?>(null) }
+    val rowCacheWindow = remember {
+        LazyLayoutCacheWindow(aheadFraction = 0.5f, behindFraction = 0.5f)
+    }
+    val typeMovie = stringResource(R.string.type_movie)
+    val typeSeries = stringResource(R.string.type_series)
+
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .onFocusChanged { onSectionFocusChanged?.invoke(it.hasFocus) },
+        verticalArrangement = Arrangement.spacedBy(4.dp)
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = FranklinLayout.ScreenMarginHorizontal),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Text(
+                    text = stringResource(R.string.search_v2_scope_ondemand),
+                    fontFamily = InterFamily,
+                    fontSize = 13.5.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = colors.onSurface,
+                    style = TextStyle(textMotion = TextMotion.Static),
+                    maxLines = 1
+                )
+                Text(
+                    text = stringResource(R.string.search_v2_matches_count, results.items.size),
+                    style = typography.monoValue,
+                    color = colors.onSurfaceMuted,
+                    maxLines = 1
+                )
+            }
+            focusedItem?.let { item ->
+                val meta = listOfNotNull(
+                    OnDemandDatabase.displayTitle(item.name),
+                    item.year?.toString()
+                ).joinToString(" · ")
+                Text(
+                    text = meta,
+                    style = typography.caption,
+                    color = colors.onSurfaceMuted,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.widthIn(max = 400.dp)
+                )
+            }
+        }
+
+        // The launcher's shelf rule: the highlighted poster glides to the row's start (the screen
+        // margin). Without its own rule the row took the results page's up-and-down one.
+        androidx.compose.runtime.CompositionLocalProvider(
+            androidx.compose.foundation.gestures.LocalBringIntoViewSpec provides
+                com.jio.franklin.ui.motion.rememberFranklinHorizontalShelfSpec(FranklinLayout.ScreenMarginHorizontal)
+        ) {
+        LazyRow(
+            // A lazy row is a focus group already: the restorer goes straight on it.
+            modifier = Modifier
+                .fillMaxWidth()
+                .focusRestorer(),
+            cacheWindow = rowCacheWindow,
+            contentPadding = PaddingValues(
+                horizontal = FranklinLayout.ScreenMarginHorizontal,
+                vertical = 6.dp
+            ),
+            horizontalArrangement = Arrangement.spacedBy(FranklinLayout.TileGap)
+        ) {
+            itemsIndexed(
+                items = results.items,
+                key = { _, it -> it.uid },
+                contentType = { _, _ -> "ondemand_tile" }
+            ) { index, item ->
+                OnDemandSearchCard(
+                    item = item,
+                    context = context,
+                    kindLabel = if (item.kind == VodKind.SERIES) typeSeries else typeMovie,
+                    viewModel = viewModel,
+                    modifier = Modifier
+                        .width(FranklinLayout.PosterTileWidth)
+                        .then(
+                            if (index == 0 && entryFocusRequester != null) {
+                                Modifier.focusRequester(entryFocusRequester)
+                            } else {
+                                Modifier
+                            }
+                        )
+                        .focusProperties { if (upFocusRequester != null) up = upFocusRequester }
+                        .onFocusChanged { if (it.isFocused) focusedItem = item },
+                    onClick = {
+                        if (!opening) {
+                            opening = true
+                            scope.launch {
+                                try {
+                                    when (val t = viewModel.targetFor(item)) {
+                                        is OnDemandTarget.Details -> onOpenDetail(t.itemId, t.itemType, t.addonBaseUrl, t.uid)
+                                        is OnDemandTarget.Provider -> providerItem = item
+                                    }
+                                } finally { opening = false }
+                            }
                         }
                     }
-                }
-            )
+                )
+            }
+        }
         }
     }
+
     var fixMatchItem by remember { mutableStateOf<VodItem?>(null) }
     fixMatchItem?.let { item -> FixMatchFor(item, viewModel) { fixMatchItem = null } }
     providerItem?.let { item ->
@@ -128,7 +227,6 @@ fun OnDemandSearchRow(
             onFixMatch = { providerItem = null; fixMatchItem = item },
             onPlay = { url, title, poster, season, episode, episodeName, adult ->
                 providerItem = null
-                // Played with the title's id, so Nuvio tracks progress: resumes, and Continue Watching.
                 onPlay(
                     url, title, if (item.kind == VodKind.SERIES) "series" else "movie", poster,
                     if (adult) "" else VodHomeIds.metaId(item.uid), OnDemandDatabase.displayTitle(item.name), season, episode, episodeName
@@ -138,29 +236,45 @@ fun OnDemandSearchRow(
     }
 }
 
-/** One On Demand result, drawn like Nuvio's addon results: poster, title, "Movie · 2024". */
+/** One On Demand result on [FranklinPosterCard] with downsampled hardware-decoded artwork. */
 @Composable
 private fun OnDemandSearchCard(
     item: VodItem,
+    context: android.content.Context,
+    kindLabel: String,
     viewModel: OnDemandViewModel,
-    posterCardStyle: com.nuvio.tv.ui.components.PosterCardStyle,
     modifier: Modifier,
     onClick: () -> Unit
 ) {
     val poster by produceState<String?>(initialValue = item.icon, item.uid) {
-        // Give Nuvio's own addon search a head start, so poster lookups never compete with it.
-        delay(2_000)
+        delay(1_800)
         runCatching { viewModel.posterFor(item) }.getOrNull()?.let { value = it }
     }
-    com.nuvio.tv.livetv.ui.SearchResultCard(
-        title = OnDemandDatabase.displayTitle(item.name),
-        lines = listOf(
-            listOfNotNull(if (item.kind == VodKind.SERIES) "Series" else "Movie", item.year?.toString()).joinToString(" · ")
-        ),
-        poster = poster,
-        logo = null,
-        posterCardStyle = posterCardStyle,
-        modifier = modifier,
-        onClick = onClick
-    )
+    val displayTitle = remember(item.name) { OnDemandDatabase.displayTitle(item.name) }
+    val caption = remember(kindLabel, item.year) {
+        listOfNotNull(item.year?.toString(), kindLabel).joinToString(" · ")
+    }
+    val request = remember(poster, context) {
+        ImageRequest.Builder(context)
+            .data(poster)
+            .size(300, 450)
+            .precision(Precision.INEXACT)
+            .allowHardware(true)
+            .crossfade(false)
+            .build()
+    }
+    FranklinPosterCard(
+        title = displayTitle,
+        caption = caption,
+        aspectRatio = FranklinPosterAspect.Portrait,
+        onClick = onClick,
+        modifier = modifier
+    ) {
+        AsyncImage(
+            model = request,
+            contentDescription = displayTitle,
+            contentScale = ContentScale.Crop,
+            modifier = Modifier.fillMaxSize()
+        )
+    }
 }

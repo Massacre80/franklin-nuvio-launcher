@@ -320,7 +320,24 @@ object NetworkModule {
     fun provideTmdbRetrofit(okHttpClient: OkHttpClient, moshi: Moshi): Retrofit =
         Retrofit.Builder()
             .baseUrl("https://api.themoviedb.org/3/")
-            .client(okHttpClient)
+            .client(
+                okHttpClient.newBuilder()
+                    // The DNS setting (Live TV settings): some internet companies (Jio) answer
+                    // TMDB's name with an address that never replies.
+                    .dns(IPv4FirstDns(com.nuvio.tv.livetv.data.ForkDns.app))
+                    // Without a key TMDB refuses every request, so don't make each one wait for that.
+                    .addInterceptor { chain ->
+                        if (BuildConfig.TMDB_API_KEY.isNotBlank()) return@addInterceptor chain.proceed(chain.request())
+                        okhttp3.Response.Builder()
+                            .request(chain.request())
+                            .protocol(okhttp3.Protocol.HTTP_1_1)
+                            .code(401)
+                            .message("No TMDB key in this build")
+                            .body(okhttp3.ResponseBody.create(null, ByteArray(0)))
+                            .build()
+                    }
+                    .build()
+            )
             .addConverterFactory(MoshiConverterFactory.create(moshi))
             .build()
 

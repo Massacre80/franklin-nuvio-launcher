@@ -2,11 +2,14 @@ package com.nuvio.tv.assistant
 
 import android.app.SearchManager
 import android.content.ContentProvider
+import android.content.ContentResolver
 import android.content.ContentValues
 import android.content.Intent
 import android.database.Cursor
 import android.database.MatrixCursor
 import android.net.Uri
+import android.os.Bundle
+import android.os.CancellationSignal
 import android.util.Log
 import com.nuvio.tv.assistant.AssistantSearchContract as C
 import com.nuvio.tv.data.local.AssistantSettings
@@ -57,9 +60,29 @@ class AssistantSearchProvider : ContentProvider() {
     override fun query(
         uri: Uri,
         projection: Array<out String>?,
+        queryArgs: Bundle?,
+        cancellationSignal: CancellationSignal?
+    ): Cursor? {
+        val selection = queryArgs?.getString(ContentResolver.QUERY_ARG_SQL_SELECTION)
+        val selectionArgs = queryArgs?.getStringArray(ContentResolver.QUERY_ARG_SQL_SELECTION_ARGS)
+        val sortOrder = queryArgs?.getString(ContentResolver.QUERY_ARG_SQL_SORT_ORDER)
+        return executeQuery(uri, selection, selectionArgs, sortOrder, cancellationSignal)
+    }
+
+    override fun query(
+        uri: Uri,
+        projection: Array<out String>?,
         selection: String?,
         selectionArgs: Array<out String>?,
         sortOrder: String?
+    ): Cursor? = executeQuery(uri, selection, selectionArgs, sortOrder, cancellationSignal = null)
+
+    private fun executeQuery(
+        uri: Uri,
+        selection: String?,
+        selectionArgs: Array<out String>?,
+        sortOrder: String?,
+        cancellationSignal: CancellationSignal?
     ): Cursor? {
         val route = uri.pathSegments.firstOrNull() ?: return null
         val limit = uri.getQueryParameter(C.PARAM_LIMIT)?.trim()?.toIntOrNull()?.coerceIn(1, C.MAX_LIMIT) ?: C.DEFAULT_LIMIT
@@ -72,25 +95,28 @@ class AssistantSearchProvider : ContentProvider() {
             ?.takeIf { it.isNotEmpty() }
         return try {
             when (route) {
-                C.PATH_SUGGEST -> rows(if (query == null) emptyList() else runBlocking { suggest(query, limit) })
+                C.PATH_SUGGEST -> rows(if (query == null) emptyList() else runBlocking { suggest(query, limit, cancellationSignal) })
                 C.PATH_LIVE -> rows(runBlocking {
                     val s = settings()
                     if (!s.liveTv) emptyList() else live(
                         query = query,
                         group = uri.getQueryParameter(C.PARAM_GROUP)?.trim()?.takeIf { it.isNotEmpty() },
                         nowOnly = uri.getQueryParameter(C.PARAM_NOW_ONLY)?.trim().let { it == "1" || it.equals("true", ignoreCase = true) },
-                        limit = limit
+                        fromMs = uri.getQueryParameter(C.PARAM_FROM)?.trim()?.toLongOrNull(),
+                        toMs = uri.getQueryParameter(C.PARAM_TO)?.trim()?.toLongOrNull(),
+                        limit = limit,
+                        signal = cancellationSignal
                     )
                 })
                 C.PATH_CONTINUE -> rows(runBlocking {
-                    if (!settings().continueWatching) emptyList() else continueWatching(query, limit)
+                    if (!settings().continueWatching) emptyList() else continueWatching(query, limit, cancellationSignal)
                 })
                 C.PATH_CALENDAR -> rows(runBlocking {
                     if (!settings().calendar) emptyList() else {
                         val now = System.currentTimeMillis()
                         val from = uri.getQueryParameter(C.PARAM_FROM)?.trim()?.toLongOrNull() ?: (now - 12 * HOUR_MS)
                         val to = uri.getQueryParameter(C.PARAM_TO)?.trim()?.toLongOrNull() ?: (now + 7 * DAY_MS)
-                        calendar(from, to, query, limit)
+                        calendar(from, to, query, limit, cancellationSignal)
                     }
                 })
                 C.PATH_CATALOG -> rows(runBlocking {
@@ -99,7 +125,8 @@ class AssistantSearchProvider : ContentProvider() {
                         query = query,
                         type = uri.getQueryParameter(C.PARAM_TYPE)?.trim()?.lowercase()?.takeIf { it == "movie" || it == "series" },
                         homeOnly = s.homeCatalogsOnly,
-                        limit = limit
+                        limit = limit,
+                        signal = cancellationSignal
                     )
                 })
                 C.PATH_STATUS -> runBlocking { status() }
@@ -114,18 +141,18 @@ class AssistantSearchProvider : ContentProvider() {
     // ------------------------------------------------------------------ the paths
 
     /** Global search: live channels, Continue Watching, add-on results, then the Calendar. */
-    private suspend fun suggest(query: String, limit: Int): List<AssistantRow> = coroutineScope {
+    private suspend fun suggest(query: String, limit: Int, signal: CancellationSignal?): List<AssistantRow> = coroutineScope {
         val s = settings()
         val share = (limit / 4).coerceAtLeast(3)
-        val liveRows = async { if (s.liveTv) live(query, null, false, share) else emptyList() }
-        val continueRows = async { if (s.continueWatching) continueWatching(query, share) else emptyList() }
+        val liveRows = async { if (s.liveTv) live(query, null, false, null, null, share, signal) else emptyList() }
+        val continueRows = async { if (s.continueWatching) continueWatching(query, share, signal) else emptyList() }
         val calendarRows = async {
             if (!s.calendar) emptyList() else {
                 val now = System.currentTimeMillis()
-                calendar(now - 12 * HOUR_MS, now + 7 * DAY_MS, query, share)
+                calendar(now - 12 * HOUR_MS, now + 7 * DAY_MS, query, share, signal)
             }
         }
-        val catalogRows = async { if (s.addons) catalog(query, null, s.homeCatalogsOnly, limit) else emptyList() }
+        val catalogRows = async { if (s.addons) catalog(query, null, s.homeCatalogsOnly, limit, signal) else emptyList() }
         val first = liveRows.await() + continueRows.await()
         val last = calendarRows.await()
         // Add-on results fill what live, Continue Watching and the Calendar leave of the limit.
@@ -133,22 +160,30 @@ class AssistantSearchProvider : ContentProvider() {
         (first + middle + last).take(limit)
     }
 
-    private suspend fun live(query: String?, group: String?, nowOnly: Boolean, limit: Int): List<AssistantRow> {
+    private suspend fun live(
+        query: String?,
+        group: String?,
+        nowOnly: Boolean,
+        fromMs: Long?,
+        toMs: Long?,
+        limit: Int,
+        signal: CancellationSignal?
+    ): List<AssistantRow> {
         // Rows arrive one by one: whatever is ready when the wait ends is returned.
         val sink = Collections.synchronizedList(ArrayList<AssistantRow>())
-        bounded(LOCAL_TIMEOUT_MS) { sources().live(query, group, nowOnly, limit, sink) }
+        bounded(LOCAL_TIMEOUT_MS, signal) { sources().live(query, group, nowOnly, fromMs, toMs, limit, sink) }
         return synchronized(sink) { sink.toList() }
     }
 
-    private suspend fun continueWatching(query: String?, limit: Int): List<AssistantRow> =
-        bounded(LOCAL_TIMEOUT_MS) { sources().continueWatching(query, limit) }.orEmpty()
+    private suspend fun continueWatching(query: String?, limit: Int, signal: CancellationSignal?): List<AssistantRow> =
+        bounded(LOCAL_TIMEOUT_MS, signal) { sources().continueWatching(query, limit) }.orEmpty()
 
-    private suspend fun calendar(from: Long, to: Long, query: String?, limit: Int): List<AssistantRow> =
-        bounded(LOCAL_TIMEOUT_MS) { sources().calendar(from, to, query, limit) }.orEmpty()
+    private suspend fun calendar(from: Long, to: Long, query: String?, limit: Int, signal: CancellationSignal?): List<AssistantRow> =
+        bounded(LOCAL_TIMEOUT_MS, signal) { sources().calendar(from, to, query, limit) }.orEmpty()
 
     /** Every add-on is asked at once; what answered within [ADDON_TIMEOUT_MS] is returned. */
-    private suspend fun catalog(query: String, type: String?, homeOnly: Boolean, limit: Int): List<AssistantRow> =
-        bounded(ADDON_TIMEOUT_MS + ADDON_GRACE_MS) {
+    private suspend fun catalog(query: String, type: String?, homeOnly: Boolean, limit: Int, signal: CancellationSignal?): List<AssistantRow> =
+        bounded(ADDON_TIMEOUT_MS + ADDON_GRACE_MS, signal) {
             sources().catalog(query, type, homeOnly, limit, ADDON_TIMEOUT_MS)
         }.orEmpty()
 
@@ -180,8 +215,10 @@ class AssistantSearchProvider : ContentProvider() {
      * Runs [block] away from the query and waits at most [timeoutMs] for it. A block still busy
      * (a blocking guide read, say) is cancelled and left to wind down on its own.
      */
-    private suspend fun <T> bounded(timeoutMs: Long, block: suspend () -> T): T? {
+    private suspend fun <T> bounded(timeoutMs: Long, signal: CancellationSignal? = null, block: suspend () -> T): T? {
+        if (signal?.isCanceled == true) return null
         val work = workScope.async { block() }
+        signal?.setOnCancelListener { work.cancel() }
         return try {
             withTimeoutOrNull(timeoutMs) { work.await() }
         } catch (e: Exception) {
@@ -189,6 +226,7 @@ class AssistantSearchProvider : ContentProvider() {
             Log.w(TAG, "Assistant search source failed", e)
             null
         } finally {
+            signal?.setOnCancelListener(null)
             if (!work.isCompleted) work.cancel()
         }
     }
@@ -219,7 +257,12 @@ class AssistantSearchProvider : ContentProvider() {
                     r.nowEndMs,
                     r.progress,
                     r.airMs,
-                    r.source
+                    r.source,
+                    r.rating,
+                    r.genres,
+                    r.overview,
+                    r.nowStartMs,
+                    r.mediaType
                 )
             )
         }
@@ -239,10 +282,10 @@ class AssistantSearchProvider : ContentProvider() {
 
     private companion object {
         const val TAG = "AssistantSearch"
-        const val LOCAL_TIMEOUT_MS = 1_500L
-        const val ADDON_TIMEOUT_MS = 6_000L
+        const val LOCAL_TIMEOUT_MS = 2_500L
+        const val ADDON_TIMEOUT_MS = 3_800L
         /** Past the add-on wait, for gathering what came back. */
-        const val ADDON_GRACE_MS = 400L
+        const val ADDON_GRACE_MS = 350L
         const val HOUR_MS = 3_600_000L
         const val DAY_MS = 24 * HOUR_MS
     }

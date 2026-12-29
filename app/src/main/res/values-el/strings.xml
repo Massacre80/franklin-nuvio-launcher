@@ -376,8 +376,6 @@
   <string name="appearance_amoled_mode_subtitle">Χρήση καθαρού μαύρου στα φόντα της εφαρμογής</string>
   <string name="appearance_amoled_surfaces_mode">Καθαρά μαύρες επιφάνειες</string>
   <string name="appearance_amoled_surfaces_mode_subtitle">Κάνει επίσης κάρτες, πάνελ και κοντέινερ καθαρά μαύρα</string>
-  <string name="appearance_startup_splash">Οθόνη εκκίνησης</string>
-  <string name="appearance_startup_splash_subtitle">Εμφάνιση λογοτύπου και ένδειξης φόρτωσης μετά την επιλογή προφίλ</string>
   <string name="appearance_font_and_language">Γραμματοσειρά και γλώσσα</string>
   <string name="appearance_font_and_language_subtitle">Επιλέξτε γραμματοσειρά και τοπική ρύθμιση που θα χρησιμοποιούνται στην εφαρμογή</string>
   <string name="cd_selected">Επιλεγμένο</string>

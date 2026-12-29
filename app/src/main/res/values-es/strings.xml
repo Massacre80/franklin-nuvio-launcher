@@ -365,8 +365,6 @@
     <string name="appearance_amoled_mode_subtitle">Usa negro puro para los fondos de la aplicación</string>
     <string name="appearance_amoled_surfaces_mode">Superficies negro puro</string>
     <string name="appearance_amoled_surfaces_mode_subtitle">También hace que las tarjetas, paneles y contenedores sean negro puro</string>
-    <string name="appearance_startup_splash">Pantalla de inicio</string>
-    <string name="appearance_startup_splash_subtitle">Muestra el logotipo y un indicador de carga después de seleccionar un perfil</string>
     <string name="ambient_mode_title">Modo ambiente</string>
     <string name="ambient_mode_subtitle">Muestra imágenes de tus catálogos mientras el televisor está inactivo</string>
     <string name="ambient_mode_enabled_subtitle">Llena la pantalla con fondos tras un período sin usar el mando a distancia</string>

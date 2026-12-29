@@ -354,20 +354,14 @@ private fun SeasonTab(
     val longPressKeyTracker = rememberLongPressKeyTracker()
     val label = if (season == 0) stringResource(R.string.episodes_specials) else stringResource(R.string.episodes_season, season)
     val isHighlighted = isFocused || (isSelected && !rowHasFocus)
-    val containerColor by animateColorAsState(
-        targetValue = if (isSelected) NuvioTheme.colors.SurfaceVariant else NuvioTheme.colors.BackgroundCard,
-        animationSpec = NuvioMotion.mediumTween(),
-        label = "seasonTabContainer"
-    )
-    val textColor by animateColorAsState(
-        targetValue = when {
-            isFocused -> NuvioTheme.colors.OnSecondary
-            isSelected -> NuvioTheme.colors.TextPrimary
-            else -> textSecondary
-        },
-        animationSpec = if (isFocused) snap() else NuvioMotion.mediumTween(),
-        label = "seasonTabText"
-    )
+    // Direct colours: animating them here was read in composition, so every frame of each
+    // season change recomposed the old and the new tab.
+    val containerColor = if (isSelected) NuvioTheme.colors.SurfaceVariant else NuvioTheme.colors.BackgroundCard
+    val textColor = when {
+        isFocused -> NuvioTheme.colors.OnSecondary
+        isSelected -> NuvioTheme.colors.TextPrimary
+        else -> textSecondary
+    }
 
     Column(horizontalAlignment = Alignment.CenterHorizontally) {
         Card(

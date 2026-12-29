@@ -306,7 +306,6 @@
     <string name="sharing_f_profile_layout_settings_show_full_release_date">@string/layout_show_full_release_date</string>
     <string name="sharing_f_profile_layout_settings_show_unaired_next_up">Show unaired episodes in Next Up</string>
     <string name="sharing_f_profile_layout_settings_smooth_bring_into_view_enabled">Smooth scrolling to highlighted item</string>
-    <string name="sharing_f_profile_layout_settings_startup_splash_enabled">@string/appearance_startup_splash</string>
     <string name="sharing_f_profile_layout_settings_use_episode_thumbnails_in_cw">Episode pictures in Continue Watching</string>
     <string name="sharing_f_profile_ambient_mode_settings_ambient_catalog_keys">Ambient mode catalogs</string>
     <string name="sharing_f_profile_ambient_mode_settings_ambient_enabled">Ambient mode</string>
@@ -557,7 +556,6 @@
     <string name="sharing_f_live_parental_pin">Parental PIN</string>
     <string name="sharing_f_global_profile_preferences_confirm_exit_enabled">Confirm before exiting</string>
     <string name="sharing_f_global_profile_preferences_remember_last_profile_enabled">@string/advanced_remember_last_profile</string>
-    <string name="sharing_f_global_profile_preferences_startup_splash_enabled">@string/appearance_startup_splash</string>
     <string name="sharing_f_shared_livetv_network_folder_info_buffer_mb">Network recording buffer</string>
     <string name="sharing_f_live_auto_skip_commercials">Skip commercials automatically</string>
     <string name="sharing_f_live_detect_recording_commercials">Find commercials in recordings</string>

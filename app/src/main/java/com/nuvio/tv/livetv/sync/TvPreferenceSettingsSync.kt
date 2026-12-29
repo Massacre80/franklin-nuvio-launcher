@@ -176,7 +176,7 @@ internal object TvSettingsFields {
         "torrent" to fields(booleans = "p2p_enabled enable_upload hide_torrent_stats", strings = "torrent_profile"),
         "updates" to fields(booleans = "update_banner_enabled auto_install_enabled auto_install_notice_enabled optimize_during_install",
             strings = "update_channel ignored_release_tag"),
-        "profile_preferences" to fields(booleans = "remember_last_profile_enabled confirm_exit_enabled startup_splash_enabled"),
+        "profile_preferences" to fields(booleans = "remember_last_profile_enabled confirm_exit_enabled"),
         "diagnostic_preferences" to fields(booleans = "account_tab_enabled sync_code_features_enabled"),
         "sentry" to fields(booleans = "enabled"),
     )

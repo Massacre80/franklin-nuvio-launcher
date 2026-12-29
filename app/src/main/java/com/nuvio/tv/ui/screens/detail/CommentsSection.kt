@@ -275,7 +275,9 @@ fun CommentsSection(
             Row(
                 modifier = Modifier
                     .padding(horizontal = com.jio.franklin.ui.theme.FranklinLayout.ScreenMarginHorizontal)
-                    .focusRestorer(controlsFocusRequester),
+                    // A plain Row is not a focus target: the restorer needs the group after it.
+                    .focusRestorer(controlsFocusRequester)
+                    .focusGroup(),
                 horizontalArrangement = Arrangement.spacedBy(NuvioTheme.spacing.md),
                 verticalAlignment = Alignment.CenterVertically
             ) {

@@ -26,16 +26,20 @@ import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.emitAll
+import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.mapLatest
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -58,7 +62,17 @@ object LiveTvAppOpens {
 /** In-memory session shared by the guide, the full-screen player and Live TV settings. */
 @Singleton
 class LiveTvSession @Inject constructor(repository: LiveTvRepository, prefs: LiveTvPreferences) {
-    internal val guideFilters by lazy { GuideFilterSession(repository, prefs) }
+    internal val guideFilters by lazy { GuideFilterSession(repository, prefs, savedSettings.value?.guideChannelFilters()) }
+    private val scope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + Dispatchers.Default)
+    /**
+     * The saved settings and user state as last read, kept for the whole app (null until the first
+     * read). Live TV's screens start from these instead of from built-in placeholders: the guide
+     * used to wait a blank frame or more for its own first read on every fresh open, and could
+     * build its lists once from the placeholders (nothing hidden, nothing locked) before the
+     * real ones arrived. Both follow the profile in use, like the flows they are read from.
+     */
+    val savedSettings: StateFlow<LiveTvSettings?> = prefs.settings.stateIn(scope, SharingStarted.Eagerly, null)
+    val savedUserState: StateFlow<LiveUserState?> = prefs.userState.stateIn(scope, SharingStarted.Eagerly, null)
     val currentGroupId = MutableStateFlow<String?>(null)
     /**
      * The order Recently Watched shows while you stay in it. A channel played from that list is
@@ -79,6 +93,42 @@ class LiveTvSession @Inject constructor(repository: LiveTvRepository, prefs: Liv
     val sleepAtMs = MutableStateFlow<Long?>(null)
     /** The "closed while starting" note has been shown (once per app launch). */
     var crashNoticeShown = false
+    /** Active in-guide search query (decoupled from [buildUi] so typing never rebuilds groups). */
+    val guideSearchQuery = MutableStateFlow("")
+    /** Channel key highlighted before entering in-guide search, restored on leaving search. */
+    var searchReturnChannelKey: String? = null
+}
+
+/**
+ * What a guide row shows that is read out of the channel's name: the quality written in it, its
+ * languages and its initials. Worked out the first time a row is drawn and kept for the rows
+ * around the screen (see [GuideRowMetaCache]), never for the whole playlist: doing it for every
+ * channel up front (57,000 names through a dozen patterns) held up the first guide for seconds.
+ */
+internal class GuideRowMeta(
+    val qualityFromName: String?,
+    val languages: List<String>,
+    val initials: String,
+)
+
+/** The last few hundred rows' [GuideRowMeta], by channel; a renamed or regrouped channel is worked out again. */
+internal class GuideRowMetaCache(maxRows: Int = 512) {
+    private class Entry(val name: String, val tvgName: String?, val group: String, val guideLanguage: String?, val meta: GuideRowMeta)
+    // Safe from any thread (rows only ask from the main one); the least recently used row goes first.
+    private val rows = com.nuvio.tv.livetv.data.boundedCache<String, Entry>(maxRows)
+
+    fun of(c: LiveChannel): GuideRowMeta {
+        val hit = rows[c.key]
+        if (hit != null && hit.name == c.name && hit.tvgName == c.tvgName && hit.group == c.group &&
+            hit.guideLanguage == c.guideLanguage) return hit.meta
+        val meta = GuideRowMeta(
+            qualityFromName = backupQuality(c.name) ?: c.tvgName?.let(::backupQuality),
+            languages = guideChannelLanguages(c),
+            initials = channelInitials(c.name),
+        )
+        rows[c.key] = Entry(c.name, c.tvgName, c.group, c.guideLanguage, meta)
+        return meta
+    }
 }
 
 data class LiveTvUiState(
@@ -96,7 +146,12 @@ data class LiveTvUiState(
     val orderableGroupIds: List<String> = emptyList(),
     val customGroups: List<ChannelGroup> = emptyList(),
     /** Where "back" and fallbacks go: All channels, or the first group when that's hidden. */
-    val defaultGroupId: String = ChannelGroup.ALL
+    val defaultGroupId: String = ChannelGroup.ALL,
+    /**
+     * False only for the placeholder a screen holds before its lists have been built once from the
+     * saved settings and channels: "no channels" can't be told from "not worked out yet" until then.
+     */
+    val uiReady: Boolean = false
 ) {
     fun rowKey(key: String?, rows: GuideStationRows? = selectedRows): String? =
         if (key == null || stations == null) key else rows?.representative?.get(stations.station(key)) ?: key
@@ -143,15 +198,26 @@ class LiveTvViewModel @Inject constructor(
      * placeholder, so [settings] never changes and the guide would wait forever (a black page).
      * Set on the same read that fills [settings], so the two always arrive together.
      */
-    private val _settingsLoaded = MutableStateFlow(false)
+    // Already read by the app-wide [LiveTvSession] in nearly every case (Home and the preload
+    // create it long before Live TV opens), so the guide draws on its first frame.
+    private val _settingsLoaded = MutableStateFlow(session.savedSettings.value != null)
     val settingsLoaded: StateFlow<Boolean> = _settingsLoaded
 
     val settings: StateFlow<LiveTvSettings> = prefs.settings
         .onEach { _settingsLoaded.value = true }
-        .stateIn(viewModelScope, SharingStarted.Eagerly, LiveTvSettings())
+        .stateIn(viewModelScope, SharingStarted.Eagerly, session.savedSettings.value ?: LiveTvSettings())
 
     val userState: StateFlow<LiveUserState> = prefs.userState
-        .stateIn(viewModelScope, SharingStarted.Eagerly, LiveUserState())
+        .stateIn(viewModelScope, SharingStarted.Eagerly, session.savedUserState.value ?: LiveUserState())
+
+    /**
+     * The settings and user state for building the lists: only ones really read, never the
+     * placeholders [settings] and [userState] hold for their first moment. Built from a
+     * placeholder, the lists came out once with nothing hidden and nothing locked, on screen
+     * until the real ones replaced them, and every channel was gone through twice.
+     */
+    private val savedSettings = session.savedSettings.filterNotNull()
+    private val savedUserState = session.savedUserState.filterNotNull()
 
     /** Picture shape per channel (see [com.nuvio.tv.livetv.player.PictureShape]). */
     val pictureShapes: StateFlow<Map<String, String>> = prefs.pictureShapes
@@ -172,7 +238,16 @@ class LiveTvViewModel @Inject constructor(
     private val _now = MutableStateFlow(System.currentTimeMillis())
     val now: StateFlow<Long> = _now
 
-    private val searchQuery = MutableStateFlow("")
+    /** Active in-guide channel search query. */
+    val guideSearchQuery: StateFlow<String> = session.guideSearchQuery
+
+    /** Timestamp until which background EPG/poster jobs yield so a newly tuned stream gets priority. */
+    @Volatile private var tunePriorityUntilMs: Long = 0L
+
+    private suspend fun awaitTunePriority() {
+        val remaining = tunePriorityUntilMs - android.os.SystemClock.elapsedRealtime()
+        if (remaining > 0L) delay(remaining)
+    }
 
     /**
      * Guide Time Offset: each channel's listings as last moved, by the original list. Declared
@@ -224,7 +299,7 @@ class LiveTvViewModel @Inject constructor(
     }.flowOn(Dispatchers.Default).stateIn(viewModelScope, SharingStarted.Eagerly, emptyMap())
 
     private val eventChannels = repository.channels.map(::GuideEventChannels)
-        .flowOn(Dispatchers.Default).shareIn(viewModelScope, SharingStarted.WhileSubscribed(5_000, 0), replay = 1)
+        .flowOn(com.nuvio.tv.livetv.data.BackgroundWork.channelIndexing).shareIn(viewModelScope, SharingStarted.WhileSubscribed(5_000, 0), replay = 1)
 
     private val channelNameSchedules = combine(
         eventChannels.map { it.slots }.distinctUntilChanged(),
@@ -244,8 +319,9 @@ class LiveTvViewModel @Inject constructor(
         listings to EventGuidePrograms.merge(listings, inferred, assigned)
     }
 
-    private val hasSources: StateFlow<Boolean> = prefs.playlists.map { it.isNotEmpty() }
-        .stateIn(viewModelScope, SharingStarted.Eagerly, true)
+    // As read, with no placeholder before it: the lists were built once on "there are playlists"
+    // before the answer was in, and someone with none saw "No channels yet" for a moment first.
+    private val hasSources = prefs.playlists.map { it.isNotEmpty() }.distinctUntilChanged()
 
     /** Any channel read from the playlists at all (hidden ones too): false until a new playlist's first channels are in. */
     val hasAnyChannels: StateFlow<Boolean> = repository.channels.map { it.isNotEmpty() }
@@ -258,6 +334,23 @@ class LiveTvViewModel @Inject constructor(
      */
     val displayChannels: StateFlow<List<LiveChannel>> = channelStore.displayChannels
     private val channelKeyLookup = ChannelKeyLookup<LiveChannel> { it.key }
+
+    private val rowMetaCache = GuideRowMetaCache()
+
+    /**
+     * The quality, languages and initials read out of [channel]'s name, for its guide row or the
+     * info panel. Worked out when a row first asks and kept for the rows around the screen. A copy
+     * spot (a channel copied into another group) reads its original's name, as the rows always
+     * have: a spot you renamed keeps the original's quality and language marks.
+     */
+    internal fun rowMeta(channel: LiveChannel): GuideRowMeta {
+        val source = if (!ChannelPlacement.isPlacement(channel.key)) channel
+            else channelKeyLookup.find(displayChannels.value, ChannelPlacement.baseKeyOf(channel.key)) ?: channel
+        return rowMetaCache.of(source)
+    }
+
+    /** As [rowMeta], read from [channel]'s own name even for a copy spot (the info panel). */
+    internal fun ownMeta(channel: LiveChannel): GuideRowMeta = rowMetaCache.of(channel)
 
     internal val guideFilterSession = session.guideFilters
     internal val guideFilters = guideFilterSession.selection
@@ -281,11 +374,12 @@ class LiveTvViewModel @Inject constructor(
         if (english) guidePresentation.map { it.hiddenEventKeys }.distinctUntilChanged() else flowOf(emptySet())
     }
 
-    private val hiddenCategories = settings.map { GuideCategoryTabs.hidden(it.guideCategoryTabs) }.distinctUntilChanged()
+    private val hiddenCategories = savedSettings.map { GuideCategoryTabs.hidden(it.guideCategoryTabs) }.distinctUntilChanged()
 
     private val guideFilteredChannels = combine(
         displayChannels, repository.channels,
-        combine(guideFilters, hiddenCategories, guideFilterSession.topicAiring) { f, h, a -> Triple(f, h, a) },
+        // The saved filters, not the "no filters" they start as before the settings are read.
+        combine(guideFilterSession.savedSelection, hiddenCategories, guideFilterSession.topicAiring) { f, h, a -> Triple(f, h, a) },
         guideFilterCoverage, hiddenEventKeys
     ) { shown, original, (filter, hiddenCats, airing), coverage, hiddenEvents ->
         if (!filter.narrows && hiddenCats.isEmpty()) shown else {
@@ -298,33 +392,102 @@ class LiveTvViewModel @Inject constructor(
             }.mapTo(HashSet()) { it.key }
             shown.filter { it.key in allowed }
         }
-    }.flowOn(Dispatchers.Default)
+    }.flowOn(com.nuvio.tv.livetv.data.BackgroundWork.channelIndexing)
 
     private val stationIndex = combine(repository.channels, prefs.playlists.map { list -> list.map { it.id } }.distinctUntilChanged(),
-        settings.distinctUntilChanged { a, b -> a.groupDuplicateChannels == b.groupDuplicateChannels &&
+        savedSettings.distinctUntilChanged { a, b -> a.groupDuplicateChannels == b.groupDuplicateChannels &&
             a.backupGroupBy == b.backupGroupBy && a.backupSourceOrder == b.backupSourceOrder &&
             a.backupQualityOrder == b.backupQualityOrder && a.backupGroupOrder == b.backupGroupOrder }
     ) { channels, sources, options ->
         if (options.groupDuplicateChannels) GuideStations.build(channels, options, sources) else null
-    }.flowOn(Dispatchers.Default)
+    }.flowOn(com.nuvio.tv.livetv.data.BackgroundWork.channelIndexing)
 
     val uiState: StateFlow<LiveTvUiState> = combine(
         // Only what the lists use: saving the last channel, its picture quality or audio track
         // (on every channel change) used to rebuild every list over every channel, right when a
         // slower box needed its processor to start the new channel.
-        combine(guideFilteredChannels, userState.distinctUntilChanged { a, b -> sameForLists(a, b) }, settings, session.heldRecent) { a, b, c, held ->
+        // In-guide search is decoupled into [guideSearchResults] so typing never rebuilds groups.
+        combine(guideFilteredChannels, savedUserState.distinctUntilChanged { a, b -> sameForLists(a, b) }, savedSettings, session.heldRecent) { a, b, c, held ->
             Triple(a, if (held != null) b.copy(recent = held) else b, c)
         },
         session.currentGroupId,
-        searchQuery,
         combine(hasSources, com.nuvio.tv.livetv.parental.ParentalControls.unlocked) { h, _ -> h },
         stationIndex
-    ) { (channels, user, s), groupIdRaw, query, hasSrc, stations ->
-        buildUi(channels, user, s, groupIdRaw, query, hasSrc, stations = stations.takeIf { s.groupDuplicateChannels })
-    }.flowOn(Dispatchers.Default).stateIn(viewModelScope, SharingStarted.Eagerly, LiveTvUiState())
+    ) { (channels, user, s), groupIdRaw, hasSrc, stations ->
+        val built = buildUi(channels, user, s, groupIdRaw, "", hasSrc, stations = stations.takeIf { s.groupDuplicateChannels })
+        // The channels as displayed (renames, logos) follow the playlist's by a moment. Lists built
+        // in that moment are empty for no reason the viewer could act on, so they don't count as
+        // built: the guide keeps its loading line instead of saying the group has no channels.
+        if (channels.isEmpty() && displayChannels.value.isEmpty() && repository.channels.value.isNotEmpty()) built.copy(uiReady = false)
+        else built
+    }.flowOn(com.nuvio.tv.livetv.data.BackgroundWork.channelIndexing).stateIn(viewModelScope, SharingStarted.Eagerly, LiveTvUiState())
+
+    /** What an in-guide search goes through: the channels shown, and the station grouping they are shown with. */
+    private class GuideSearchScope(val visible: List<LiveChannel>, val stations: GuideStations?)
+
+    /**
+     * Ranked in-guide channel + airing-show search, decoupled from [buildUi] and debounced so
+     * typing on large playlists stays responsive without rebuilding groups or station maps.
+     * Nothing is read or worked out while the search box is empty: the ranking words of a name
+     * are made only for the channels a search matched (see [ChannelSearchName]), and a search
+     * still running when the next letter arrives is dropped.
+     */
+    @OptIn(ExperimentalCoroutinesApi::class)
+    val guideSearchResults: StateFlow<List<LiveChannel>> = guideSearchQuery
+        .map { it.trim() }
+        .distinctUntilChanged()
+        .flatMapLatest { q ->
+            if (q.isEmpty()) flowOf(emptyList<LiveChannel>()) else kotlinx.coroutines.flow.flow<List<LiveChannel>> {
+                delay(150L)
+                emitAll(
+                    // The station grouping the lists were built with ([LiveTvUiState.stations] is
+                    // null when duplicates aren't grouped), not a second copy built for search.
+                    uiState.map { GuideSearchScope(it.allVisibleChannels, it.stations) }
+                        .distinctUntilChanged { a, b -> a.stations === b.stations && a.visible == b.visible }
+                        .mapLatest { scope -> searchGuide(q, scope.visible, scope.stations) }
+                )
+            }
+        }.flowOn(Dispatchers.Default).stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+
+    private suspend fun searchGuide(q: String, visible: List<LiveChannel>, stations: GuideStations?): List<LiveChannel> {
+        val job = kotlinx.coroutines.currentCoroutineContext()
+        val cleanQuery = cleanSearchQuery(q)
+        val currentPrograms = programs.value
+        val nowMs = _now.value
+        val tiers = HashMap<String, Int>()
+        val names = HashMap<String, ChannelSearchName>()
+        val matched = ArrayList<LiveChannel>()
+        for ((position, c) in visible.withIndex()) {
+            if ((position and 1023) == 0) job.ensureActive()
+            val numberMatch = c.number.toString() == q
+            val nameMatch = numberMatch || c.name.contains(q, ignoreCase = true)
+            if (nameMatch) {
+                val name = ChannelSearchName(c.name)
+                names[c.key] = name
+                tiers[c.key] = if (numberMatch) 0 else name.tier(cleanQuery)
+                matched += c
+            } else if (q.length >= 2) {
+                val onNow = currentPrograms[c.key]?.firstOrNull { nowMs >= it.startMs && nowMs < it.stopMs }
+                if (onNow != null && onNow.title.contains(q, ignoreCase = true)) {
+                    names[c.key] = ChannelSearchName(c.name)
+                    tiers[c.key] = 4
+                    matched += c
+                }
+            }
+        }
+        job.ensureActive()
+        val ranked = if (matched.size < 2) matched else matched.sortedWith(
+            compareBy<LiveChannel>(
+                { tiers[it.key] ?: 4 },
+                { names[it.key]?.cleanName ?: cleanChannelName(it.name) },
+                { names[it.key]?.rank ?: qualityRank(it.name) }
+            )
+        )
+        return stations?.rows(ranked)?.channels ?: ranked
+    }
 
     /** Channels by backup name (see [backupName]), worked out once for the whole app; null until then. */
-    private val backupIndex: Map<String, List<LiveChannel>>? get() = hooks.backupIndex
+    private val backupIndex: com.nuvio.tv.livetv.player.BackupIndex? get() = hooks.backupIndex
 
     /** A channel that won't play: another channel by the same name, if there is one. */
     override fun onLiveFailure(channelKey: String, canTry: (LiveChannel) -> Boolean): Boolean = switchToBackup(channelKey, canTry)
@@ -356,7 +519,9 @@ class LiveTvViewModel @Inject constructor(
         // whole app; this screen only answers backup switches and stalled replays while open.
         hooks.register(this)
         viewModelScope.launch {
-            displayChannels.collectLatest { channelKeyLookup.update(it) }
+            displayChannels.collectLatest {
+                channelKeyLookup.update(it, com.nuvio.tv.livetv.data.BackgroundWork.channelIndexing)
+            }
         }
         repository.ensureLoaded()
         // Coming back to Live TV after hours in the background: anything due is updated now.
@@ -413,6 +578,8 @@ class LiveTvViewModel @Inject constructor(
     // ------------------------------------------------------------ actions
 
     fun selectGroup(id: String) {
+        session.guideSearchQuery.value = ""
+        session.searchReturnChannelKey = null
         session.currentGroupId.value = id
     }
 
@@ -466,25 +633,20 @@ class LiveTvViewModel @Inject constructor(
 
     fun checkPin(pin: String) = com.nuvio.tv.livetv.parental.ParentalControls.checkPin(pin, settings.value)
 
-    /** The group the guide was showing before a search, for Back from the results. */
-    private var searchReturnGroup: String? = null
-
-    fun setSearchQuery(q: String) {
-        val previous = session.currentGroupId.value
-        if (previous != null && previous != ChannelGroup.SEARCH) searchReturnGroup = previous
-        searchQuery.value = q
-        session.currentGroupId.value = ChannelGroup.SEARCH
+    fun setSearchQuery(q: String, fromChannelKey: String? = null) {
+        if (session.guideSearchQuery.value.isBlank() && fromChannelKey != null) {
+            session.searchReturnChannelKey = fromChannelKey
+        }
+        session.guideSearchQuery.value = q
     }
 
-    /** The guide is showing search results (set right away, before [uiState] catches up). */
-    fun isSearching(): Boolean = session.currentGroupId.value == ChannelGroup.SEARCH
+    /** The guide is showing search results (set right away, before [guideSearchResults] catches up). */
+    fun isSearching(): Boolean = session.guideSearchQuery.value.isNotBlank()
 
-    /** Back from search results: the group you were in before searching (or the first group). */
-    fun leaveSearch() {
-        searchQuery.value = ""
-        val back = searchReturnGroup?.takeIf { id -> uiState.value.groups.any { it.id == id } }
-        session.currentGroupId.value = back ?: uiState.value.defaultGroupId
-        searchReturnGroup = null
+    /** Back from search results: clears search and returns the channel key highlighted before searching. */
+    fun leaveSearch(): String? {
+        session.guideSearchQuery.value = ""
+        return session.searchReturnChannelKey.also { session.searchReturnChannelKey = null }
     }
 
     /**
@@ -522,7 +684,8 @@ class LiveTvViewModel @Inject constructor(
         val s = settings.value
         val locked = userState.value.lockedGroups
         val note = stationNote(ch.name)
-        val others = index[name].orEmpty().asSequence()
+        val others = index.find(name).asSequence()
+            .map { channelByKey(it.key) ?: it }
             .filter { it.key != ch.key }
             .filter(::guideBackupLanguage)
             .filter { c -> val b = stationNote(c.name); note == null || b == null || note == b }
@@ -585,11 +748,12 @@ class LiveTvViewModel @Inject constructor(
             }
         }
         playback.play(channel)
+        tunePriorityUntilMs = android.os.SystemClock.elapsedRealtime() + 1_500L
         // Remember the group you watched in, so Live TV reopens there (Favorites and your own
         // groups included). Only a group you were really looking at is saved: starting straight
         // in full screen, or playing from Sports / the Calendar / a launcher row, no longer
         // replaces it with the channel's own group or the default one.
-        val shown = (watchedIn ?: session.currentGroupId.value)?.takeIf { it != ChannelGroup.SEARCH }
+        val shown = (watchedIn ?: session.currentGroupId.value)?.takeIf { it != ChannelGroup.SEARCH && !isSearching() }
         viewModelScope.launch {
             val addToRecent = !isAdultChannel(channel)
             // Played from Recently Watched: keep the list as it is on screen (the change is still saved).
@@ -1245,8 +1409,9 @@ class LiveTvViewModel @Inject constructor(
                 delay(2_000)
                 if (!settings.value.showPosters) return@collectLatest
                 for (ch in channels) {
-                    // Never while the video is full screen: that's when it needs the box most.
+                    // Never while the video is full screen or right after a channel tune.
                     LiveTvFullscreen.active.first { !it }
+                    awaitTunePriority()
                     com.nuvio.tv.livetv.data.BackgroundWork.awaitIdle()
                     val nowMs = System.currentTimeMillis()
                     val p = programs.value[ch.key]?.firstOrNull { nowMs >= it.startMs && nowMs < it.stopMs }
@@ -1289,7 +1454,24 @@ class LiveTvViewModel @Inject constructor(
         return if (shift == 0L) found else found.mapValues { (_, p) -> p.copy(startMs = p.startMs + shift, stopMs = p.stopMs + shift) }
     }
     /** The group on screen: its listings for every day the guide keeps (see the repository). */
-    fun ensureGroupFullRange(channelKeys: List<String>) = repository.ensureFullRange(channelKeys)
+    fun ensureGroupFullRange(channels: List<LiveChannel>) {
+        // A view of the group's keys, not a copy: only the first channels are read ahead (the
+        // repository stops at its limit), and copying every key of a 57,000-channel group on the
+        // main thread, moments after the guide first drew, cost frames for nothing.
+        val channelKeys = object : AbstractList<String>() {
+            override val size: Int get() = channels.size
+            override fun get(index: Int): String = channels[index].key
+        }
+        val waitMs = tunePriorityUntilMs - android.os.SystemClock.elapsedRealtime()
+        if (waitMs > 0L) {
+            viewModelScope.launch {
+                delay(waitMs)
+                repository.ensureFullRange(channelKeys)
+            }
+        } else {
+            repository.ensureFullRange(channelKeys)
+        }
+    }
     /** Changes when the guide's days ahead need asking for again (see the repository). */
     val guideGeneration: StateFlow<Int> = repository.guideGeneration
 
@@ -1518,7 +1700,7 @@ class LiveTvViewModel @Inject constructor(
             com.nuvio.tv.livetv.data.LiveTvPosterResolver.isSports(channel, program)) { onSearch(searchTitle); return }
         viewModelScope.launch {
             val hint = com.nuvio.tv.livetv.data.LiveTvPosterResolver.typeHint(program, channel)
-            com.nuvio.tv.livetv.record.LiveTvNotice.show("Finding \"${titleMarks(program.title).title}\" in Nuvio…")
+            com.nuvio.tv.livetv.record.LiveTvNotice.show("Finding \"${titleMarks(program.title).title}\"…")
             val looking = com.nuvio.tv.livetv.record.LiveTvNotice.current.value
             val hit = try {
                 withTimeoutOrNull(6_000) {
@@ -1948,16 +2130,22 @@ class LiveTvViewModel @Inject constructor(
 
     fun previousChannel(): LiveChannel? = channelByKey(userState.value.previousChannelKey)
 
-    /** The channel to start in the preview when Live TV opens ("Resume last channel in preview"). */
-    suspend fun resumeCandidate(): LiveChannel? {
-        val s = prefs.currentSettings()
-        if (!s.resumeLastInPreview || !s.showPreview) return null
+    /** The last watched channel, regardless of preview setting (for landing the guide cursor). */
+    suspend fun lastWatchedCandidate(): LiveChannel? {
         val key = prefs.userState.first().lastChannelKey ?: return null
+        channelByKey(key)?.let { return if (skipCrashed(key)) null else it }
         val channels = withTimeoutOrNull(15_000) {
             displayChannels.first { list -> list.any { it.key == key } }
         } ?: return null
         if (skipCrashed(key)) return null
         return channels.firstOrNull { it.key == key }
+    }
+
+    /** The channel to start in the preview when Live TV opens ("Resume last channel in preview"). */
+    suspend fun resumeCandidate(): LiveChannel? {
+        val s = prefs.currentSettings()
+        if (!s.resumeLastInPreview || !s.showPreview) return null
+        return lastWatchedCandidate()
     }
 
     /**
@@ -2039,6 +2227,8 @@ private val BACKUP_NOISE = backupNoise("1080[pi]?|720p?|2160p?")
 /** The quality written in a channel's name ("4K", "FHD", "HD", "SD"), or null. */
 internal fun backupQuality(name: String): String? {
     val n = name.lowercase()
+    // Most names carry no quality tag at all: four patterns only for those that might.
+    if (QUALITY_HINTS.none { n.contains(it) }) return null
     return when {
         QUALITY_4K.containsMatchIn(n) -> "4K"
         QUALITY_FHD.containsMatchIn(n) -> "FHD"
@@ -2049,6 +2239,7 @@ internal fun backupQuality(name: String): String? {
 }
 
 // Built once: backupQuality runs for every channel when the guide's filters are counted.
+private val QUALITY_HINTS = arrayOf("4k", "uhd", "2160", "fhd", "1080", "hd", "720", "sd", "ᴴᴰ")
 private val QUALITY_4K = Regex("""\b(4k|uhd|2160p?)\b""")
 private val QUALITY_FHD = Regex("""\b(fhd|1080[pi]?)\b""")
 private val QUALITY_HD = Regex("""\b(hd|720p?)\b""")
@@ -2287,7 +2478,8 @@ internal fun buildUi(
         searchQuery = query,
         orderableGroupIds = pinned.map { it.id },
         customGroups = custom,
-        defaultGroupId = defaultGroupId
+        defaultGroupId = defaultGroupId,
+        uiReady = true
     )
 }
 

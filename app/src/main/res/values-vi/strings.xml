@@ -369,8 +369,6 @@
     <string name="appearance_amoled_mode_subtitle">Dùng màu đen tuyệt đối cho nền ứng dụng</string>
     <string name="appearance_amoled_surfaces_mode">Tông nền đen tuyệt đối</string>
     <string name="appearance_amoled_surfaces_mode_subtitle">Đồng thời dùng màu đen tuyệt đối cho các thẻ, bảng và khung chứa</string>
-    <string name="appearance_startup_splash">Màn hình chờ khởi động</string>
-    <string name="appearance_startup_splash_subtitle">Hiển thị logo và biểu tượng tải dữ liệu sau khi chọn hồ sơ</string>
     <string name="ambient_mode_title">Chế độ môi trường xung quanh</string>
     <string name="ambient_mode_subtitle">Hiển thị ảnh từ danh mục khi TV ở chế độ chờ</string>
     <string name="ambient_mode_enabled_subtitle">Lấp đầy màn hình bằng phông nền sau một khoảng thời gian không nhận thao tác từ điều khiển</string>
@@ -1500,7 +1498,6 @@
     <string name="trakt_watch_progress_source_trakt">Trakt</string>
     <string name="trakt_library_source_title">Nguồn thư viện</string>
     <string name="trakt_library_source_dialog_title">Nguồn thư viện</string>
-    <string name="trakt_library_source_dialog_subtitle">Chọn nguồn mà Nuvio sử dụng cho Thư viện của bạn</string>
     <string name="trakt_library_source_trakt">Trakt</string>
     <string name="trakt_library_source_trakt_selected">Đã chọn thư viện Trakt</string>
     <string name="trakt_setting_on">Bật</string>

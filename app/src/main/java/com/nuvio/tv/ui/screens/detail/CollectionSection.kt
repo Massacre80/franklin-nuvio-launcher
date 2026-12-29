@@ -131,6 +131,10 @@ fun CollectionSection(
             )
         }
         LazyRow(
+            // Cards half a screen either side stay composed: a step along the row composes nothing.
+            cacheWindow = remember {
+                androidx.compose.foundation.lazy.layout.LazyLayoutCacheWindow(aheadFraction = 0.5f, behindFraction = 0.5f)
+            },
             state = listState,
             modifier = Modifier
                 .fillMaxWidth()
@@ -177,7 +181,7 @@ fun CollectionSection(
                         onLongPress = { onItemLongPress(item) },
                         posterCardStyle = landscapeStyle,
                         showLabel = true,
-                        imageCrossfade = true,
+                        imageCrossfade = false,
                         isWatched = isItemWatched(item),
                         focusRequester = focusRequester,
                         upFocusRequester = upFocusRequester,

@@ -21,6 +21,7 @@ interface LiveTvStartupEntryPoint {
     fun channelStore(): com.nuvio.tv.livetv.data.LiveTvChannelStore
     fun liveTvRecorder(): com.nuvio.tv.livetv.record.LiveTvRecorder
     fun profileMatchMirror(): com.nuvio.tv.livetv.profile.ProfileMatchMirror
+    fun liveTvSession(): com.nuvio.tv.livetv.ui.LiveTvSession
 }
 
 /**
@@ -48,6 +49,15 @@ object LiveTvPreload {
         val playlists = prefs.playlists.first()
         if (!settings.showInSidebar || playlists.none { it.liveEnabled }) return
         entry.liveTvRepository().ensureLoaded(updateCheckDelayMs = 20_000)
+        // What the guide starts from, made now and kept for the whole app, not when Live TV is
+        // first opened: the channels as displayed (renames, numbers, logos; worked out off the
+        // main thread as the channels arrive) and the session's copy of the saved settings. Home's
+        // Live TV rows make the same two when they are shown; without those rows the guide used
+        // to wait for both on its first open.
+        runCatching {
+            entry.channelStore()
+            entry.liveTvSession()
+        }
     }
 }
 

@@ -369,4 +369,23 @@
 <string name="launcher_settings_off">Off</string>
 <string name="launcher_settings_starting">Starting</string>
 <string name="app_menu_overline">App</string>
+<string name="search_v2_placeholder">Search movies, shows, live channels…</string>
+<string name="search_v2_recent_title">Recent</string>
+<string name="search_v2_recent_hint">Hold OK to remove</string>
+<string name="search_v2_recent_clear">Clear</string>
+<string name="search_v2_scope_all">All</string>
+<string name="search_v2_scope_live">Live TV</string>
+<string name="search_v2_scope_catalog">Movies &amp; Shows</string>
+<string name="search_v2_scope_ondemand">On Demand</string>
+<string name="search_v2_trending_title">Trending Now</string>
+<string name="search_v2_results_hint">Back to edit · Hold OK for options</string>
+<string name="search_v2_typing_hint">Press Search or Back to browse</string>
+<string name="search_v2_see_all">See all →</string>
+<string name="search_v2_matches_count">%1$d matches</string>
+<string name="search_v2_channels_count">%1$d channels</string>
+<string name="search_v2_searching">Searching…</string>
+<string name="search_v2_still_searching_title">Still searching…</string>
+<string name="search_v2_still_searching_subtitle">Looking through your On Demand movies and series</string>
+<string name="search_v2_playing_tag">PLAYING</string>
+<string name="search_v2_next_tag">NEXT</string>
 </resources>

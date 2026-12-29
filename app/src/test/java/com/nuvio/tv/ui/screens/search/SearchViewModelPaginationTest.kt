@@ -249,6 +249,10 @@ class SearchViewModelPaginationTest {
             watchedSeriesStateHolder = watchedSeries,
             posterOptions = mockk<PosterOptionsController>(relaxed = true),
             serverCatalog = mockk { every { searchAddons } returns flowOf(emptyList()) },
+            addonSearchEngine = com.nuvio.tv.core.search.AddonSearchEngine(
+                SingleAddonRepository(addon), repository,
+                mockk { every { searchAddons } returns flowOf(emptyList()) }, layoutPreferences
+            ),
             context = mockk<Context>(relaxed = true)
         )
     }

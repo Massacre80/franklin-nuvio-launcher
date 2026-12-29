@@ -3,6 +3,7 @@ package com.nuvio.tv.ui.screens.addon
 import com.nuvio.tv.ui.theme.NuvioTheme
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -32,8 +33,6 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import com.nuvio.tv.ui.input.Button
 import androidx.tv.material3.ButtonDefaults
 import androidx.tv.material3.ExperimentalTvMaterial3Api
@@ -86,12 +85,11 @@ fun EssentialAddonSetupScreen(
                 horizontalArrangement = Arrangement.spacedBy(18.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Card(
+                Box(
                     modifier = Modifier
                         .weight(1f)
-                        .height(220.dp),
-                    colors = CardDefaults.cardColors(containerColor = NuvioTheme.colors.BackgroundCard),
-                    shape = RoundedCornerShape(NuvioTheme.radii.md)
+                        .height(220.dp)
+                        .background(NuvioTheme.colors.BackgroundCard, RoundedCornerShape(NuvioTheme.radii.md))
                 ) {
                     Column(
                         modifier = Modifier.padding(22.dp),
@@ -169,12 +167,11 @@ fun EssentialAddonSetupScreen(
                         }
                     }
                 }
-                Card(
+                Box(
                     modifier = Modifier
                         .weight(1f)
-                        .height(220.dp),
-                    colors = CardDefaults.cardColors(containerColor = NuvioTheme.colors.BackgroundCard),
-                    shape = RoundedCornerShape(NuvioTheme.radii.md)
+                        .height(220.dp)
+                        .background(NuvioTheme.colors.BackgroundCard, RoundedCornerShape(NuvioTheme.radii.md))
                 ) {
                     Column(
                         modifier = Modifier.padding(22.dp),

@@ -7,6 +7,8 @@
 package com.nuvio.tv.ui.screens.home
 
 import com.nuvio.tv.ui.theme.NuvioTheme
+import com.nuvio.tv.ui.util.FocusNeighborAfterRemoval
+import com.nuvio.tv.ui.util.PendingRemovalFocus
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.AnimationSpec
@@ -260,6 +262,34 @@ fun ModernHomeContent(
     }
     val optionsItem = remember { mutableStateOf<ContinueWatchingItem?>(null) }
     val lastFocusedContinueWatchingIndex = remember { mutableIntStateOf(-1) }
+    // A Continue watching / Upcoming card being removed or marked watched, and the row it's in.
+    val pendingCwRemovalFocus = remember { mutableStateOf<PendingRemovalFocus?>(null) }
+    val pendingCwRemovalRowKey = remember { mutableStateOf<String?>(null) }
+    val expectCwRemoval: (ContinueWatchingItem) -> Unit = { item ->
+        val key = continueWatchingItemKey(item)
+        val rows = carouselRows.list.filter {
+            it.key == MODERN_CONTINUE_WATCHING_ROW_KEY || it.key == MODERN_UPCOMING_ROW_KEY
+        }
+        val row = rows.firstOrNull { it.key == activeRowKey.value && it.items.list.any { card -> card.key == key } }
+            ?: rows.firstOrNull { it.items.list.any { card -> card.key == key } }
+        if (row != null) {
+            pendingCwRemovalRowKey.value = row.key
+            pendingCwRemovalFocus.value =
+                PendingRemovalFocus(key, row.items.list.indexOfFirst { it.key == key })
+        }
+    }
+    FocusNeighborAfterRemoval(
+        pending = pendingCwRemovalFocus,
+        keys = carouselRows.list.firstOrNull { it.key == pendingCwRemovalRowKey.value }
+            ?.items?.list?.map { it.key }.orEmpty()
+    ) { target ->
+        pendingCwRemovalRowKey.value?.let { rowKey ->
+            focusedItemByRow[rowKey] = target
+            pendingRowFocusKey.value = rowKey
+            pendingRowFocusIndex.value = target
+            pendingRowFocusNonce.intValue++
+        }
+    }
     val lastHeroNavigationAtMs = remember { mutableLongStateOf(0L) }
     val heroFocusSettleDelayMs = remember { mutableLongStateOf(MODERN_HERO_FOCUS_DEBOUNCE_MS) }
     val isFastScrolling = remember { mutableStateOf(false) }
@@ -1316,11 +1346,7 @@ fun ModernHomeContent(
             item = selectedOptionsItem,
             onDismiss = { optionsItem.value = null },
             onRemove = {
-                val targetIndex = if (uiState.continueWatchingItems.size <= 1) null
-                else (lastFocusedContinueWatchingIndex.intValue).coerceAtMost(uiState.continueWatchingItems.size - 2).coerceAtLeast(0)
-                pendingRowFocusKey.value = if (targetIndex != null) "continue_watching" else null
-                pendingRowFocusIndex.value = targetIndex
-                pendingRowFocusNonce.intValue++
+                expectCwRemoval(selectedOptionsItem)
                 onRemoveContinueWatching(
                     selectedOptionsItem.contentId(),
                     selectedOptionsItem.season(),
@@ -1343,11 +1369,7 @@ fun ModernHomeContent(
                 optionsItem.value = null
             },
             onMarkWatched = {
-                val targetIndex = if (uiState.continueWatchingItems.size <= 1) null
-                else lastFocusedContinueWatchingIndex.intValue.coerceAtMost(uiState.continueWatchingItems.lastIndex)
-                pendingRowFocusKey.value = if (targetIndex != null) "continue_watching" else null
-                pendingRowFocusIndex.value = targetIndex
-                pendingRowFocusNonce.intValue++
+                expectCwRemoval(selectedOptionsItem)
                 onMarkContinueWatchingWatched(selectedOptionsItem)
                 optionsItem.value = null
             }

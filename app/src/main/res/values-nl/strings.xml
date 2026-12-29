@@ -369,8 +369,6 @@
     <string name="appearance_amoled_mode_subtitle">Gebruik puur zwart voor de achtergronden van de app</string>
     <string name="appearance_amoled_surfaces_mode">Puur zwarte oppervlakken</string>
     <string name="appearance_amoled_surfaces_mode_subtitle">Maak ook kaarten, panelen en containers puur zwart</string>
-    <string name="appearance_startup_splash">Opstartscherm</string>
-    <string name="appearance_startup_splash_subtitle">Toon logo en laadindicator na het kiezen van een profiel</string>
     <string name="ambient_mode_title">Ambient-modus</string>
     <string name="ambient_mode_subtitle">Toon illustraties uit je catalogi wanneer de tv niet wordt gebruikt</string>
     <string name="ambient_mode_enabled_subtitle">Vul het scherm met achtergronden als de afstandsbediening een tijd niet is gebruikt</string>

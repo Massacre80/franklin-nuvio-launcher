@@ -79,9 +79,17 @@ internal object GuideChannelLanguages {
     private val labelBoundary = Regex("""[:|/·]""")
     private val datedSuffix = Regex("""\s*\(\d{4}-\d{2}-\d{2}[^)]*\)\s*$""")
 
-    fun forFeed(name: String, group: String, declaredLanguage: String? = null): Set<String> =
+    /**
+     * [groupCache]: when the caller goes through a whole playlist (tens of thousands of channels in
+     * a few thousand groups), a group's own answer is worked out once.
+     */
+    fun forFeed(
+        name: String, group: String, declaredLanguage: String? = null,
+        groupCache: MutableMap<String, Set<String>>? = null
+    ): Set<String> =
         declaredLanguage?.take(256)?.split(',', ';', '/', '|')?.mapNotNullTo(HashSet(), ::declaredCode).orEmpty()
-            .ifEmpty { evidence(name.take(512)) }.ifEmpty { evidence(group.take(256)) }
+            .ifEmpty { evidence(name.take(512)) }
+            .ifEmpty { groupCache?.getOrPut(group) { evidence(group.take(256)) } ?: evidence(group.take(256)) }
 
     private fun declaredCode(value: String): String? {
         val raw = fold(value.trim()).replace('_', '-')
@@ -99,18 +107,29 @@ internal object GuideChannelLanguages {
         }
         // Only whole segments, such as ": English" and "| Español |". A show called
         // "English Football League" is a competition name, not a track label.
-        labelBoundary.split(label.replace(datedSuffix, "")).forEach(::lookup)
-        bracketTag.findAll(label).forEach { lookup(it.groupValues[1]) }
+        // Each pattern only runs on a label that has the character or word it needs: this is
+        // called for every channel of the playlist (57,000 on a large one), and running all six
+        // on each kept a processor core and the garbage collector busy for most of a minute.
+        val undated = if (label.trimEnd().endsWith(')')) label.replace(datedSuffix, "") else label
+        if (undated.any { it == ':' || it == '|' || it == '/' || it == '·' }) labelBoundary.split(undated).forEach(::lookup)
+        else lookup(undated)
+        if (label.any { it == '[' || it == '(' }) bracketTag.findAll(label).forEach { lookup(it.groupValues[1]) }
         val text = fold(label)
-        explicitTag.findAll(text).forEach {
-            declaredCode(it.groupValues[1])?.let { code -> add(code) }
+        if (text.contains("lang") || text.contains("audio")) {
+            explicitTag.findAll(text).forEach {
+                declaredCode(it.groupValues[1])?.let { code -> add(code) }
+            }
         }
-        if (inSpanish.containsMatchIn(text)) add("es")
-        if (inEnglish.containsMatchIn(text)) add("en")
+        if (text.contains("espanol") && inSpanish.containsMatchIn(text)) add("es")
+        if (text.contains("english") && inEnglish.containsMatchIn(text)) add("en")
     }
 
-    private fun fold(value: String): String =
-        Normalizer.normalize(value.lowercase(Locale.ROOT), Normalizer.Form.NFD).replace(marks, "")
+    private fun fold(value: String): String {
+        val lower = value.lowercase(Locale.ROOT)
+        // Plain ASCII has no accents to take off.
+        if (lower.all { it.code < 0x80 }) return lower
+        return Normalizer.normalize(lower, Normalizer.Form.NFD).replace(marks, "")
+    }
 }
 
 /** The other guide filters, saved in one setting: one "key=a,b" line each. */

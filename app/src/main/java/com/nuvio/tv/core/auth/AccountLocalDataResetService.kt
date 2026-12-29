@@ -3,6 +3,7 @@ package com.nuvio.tv.core.auth
 import android.content.Context
 import android.util.Log
 import com.nuvio.tv.core.sync.androidtv.AndroidTvChannelManager
+import com.nuvio.tv.core.profile.LocalProfilePinStore
 import com.nuvio.tv.core.profile.ProfileScopedCredentialStore
 import com.nuvio.tv.data.local.CalendarStore
 import com.nuvio.tv.data.local.ProfileDataStore
@@ -27,6 +28,7 @@ class AccountLocalDataResetService @Inject constructor(
     private val credentialStores: Set<@JvmSuppressWildcards ProfileScopedCredentialStore>,
     private val androidTvChannelManager: AndroidTvChannelManager,
     private val watchStats: WatchStatsRepository,
+    private val localPins: LocalProfilePinStore,
 ) {
     suspend fun clearAfterSignOut() = withContext(Dispatchers.IO) {
         runCatching {
@@ -41,6 +43,8 @@ class AccountLocalDataResetService @Inject constructor(
             .onFailure { Log.w(ACCOUNT_RESET_TAG, "Failed to clear profile metadata", it) }
         runCatching { profileLockStateDataStore.clearAll() }
             .onFailure { Log.w(ACCOUNT_RESET_TAG, "Failed to clear profile lock states", it) }
+        runCatching { localPins.clearAll() }
+            .onFailure { Log.w(ACCOUNT_RESET_TAG, "Failed to clear local profile PINs", it) }
         runCatching { credentialStores.forEach(ProfileScopedCredentialStore::clearAllProfiles) }
             .onFailure { Log.w(ACCOUNT_RESET_TAG, "Failed to clear profile credentials", it) }
         runCatching { clearAccountFiles() }

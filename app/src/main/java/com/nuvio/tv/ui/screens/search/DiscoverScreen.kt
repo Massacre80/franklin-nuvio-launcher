@@ -14,13 +14,12 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.Lifecycle
@@ -30,10 +29,6 @@ import androidx.compose.ui.res.stringResource
 import com.nuvio.tv.R
 import com.nuvio.tv.domain.model.DiscoverLocation
 import com.nuvio.tv.ui.components.EmptyScreenState
-import com.nuvio.tv.ui.components.PosterCardDefaults
-import com.nuvio.tv.ui.components.PosterCardStyle
-import com.nuvio.tv.ui.theme.NuvioColors
-import kotlin.math.roundToInt
 
 @Composable
 fun DiscoverScreen(
@@ -44,8 +39,10 @@ fun DiscoverScreen(
     val watchedMovieIds by viewModel.watchedMovieIds.collectAsState()
     val watchedSeriesIds by viewModel.watchedSeriesIds.collectAsState()
     val lifecycleOwner = LocalLifecycleOwner.current
-    val discoverFirstItemFocusRequester = remember { FocusRequester() }
-    var discoverFocusedItemIndex by rememberSaveable { mutableStateOf(0) }
+    val discoverFirstItemFocusRequester = com.nuvio.tv.LocalContentFocusRequester.current
+    // Held as state and read only where it is needed (the grid's focus restore and the
+    // header line): read here it recomposed this whole screen on every D-pad step.
+    val discoverFocusedIndexState = rememberSaveable { mutableIntStateOf(0) }
     var restoreDiscoverFocus by rememberSaveable { mutableStateOf(false) }
     var pendingDiscoverRestoreOnResume by rememberSaveable { mutableStateOf(false) }
 
@@ -58,9 +55,16 @@ fun DiscoverScreen(
     val latestPendingDiscoverRestore by rememberUpdatedState(pendingDiscoverRestoreOnResume)
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_RESUME && latestPendingDiscoverRestore) {
-                restoreDiscoverFocus = true
-                pendingDiscoverRestoreOnResume = false
+            if (event == Lifecycle.Event.ON_RESUME) {
+                if (latestPendingDiscoverRestore) {
+                    // Returning from a detail screen: restore the user's place, don't refetch.
+                    restoreDiscoverFocus = true
+                    pendingDiscoverRestoreOnResume = false
+                } else {
+                    // App brought back to the foreground on Discover: pull fresh content if it has
+                    // gone stale, so the rows aren't left showing a day-old catalog.
+                    viewModel.refreshDiscoverIfStale()
+                }
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
@@ -75,8 +79,12 @@ fun DiscoverScreen(
         modifier = Modifier
             .fillMaxSize()
             .background(NuvioTheme.colors.Background)
-            .padding(top = if (builtInHeader) 0.dp else com.nuvio.tv.LocalLauncherScreenPadding.current.calculateTopPadding())
     ) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(top = if (builtInHeader) 0.dp else com.nuvio.tv.LocalLauncherScreenPadding.current.calculateTopPadding())
+        ) {
         if (uiState.discoverLocation == DiscoverLocation.OFF) {
             EmptyScreenState(
                 title = stringResource(R.string.discover_disabled_title),
@@ -91,7 +99,7 @@ fun DiscoverScreen(
                 focusResults = false,
                 showBuiltInHeader = builtInHeader,
                 firstItemFocusRequester = discoverFirstItemFocusRequester,
-                focusedItemIndex = discoverFocusedItemIndex,
+                focusedItemIndex = { discoverFocusedIndexState.intValue },
                 shouldRestoreFocusedItem = restoreDiscoverFocus && !topBarHasFocus,
                 blockFilterFocus = topBarHasFocus || restoreDiscoverFocus || pendingDiscoverRestoreOnResume,
                 onRestoreFocusedItemHandled = { restoreDiscoverFocus = false },
@@ -100,27 +108,28 @@ fun DiscoverScreen(
                     onNavigateToDetail(itemId, itemType, addonBaseUrl)
                 },
                 onDiscoverItemFocused = { index ->
-                    discoverFocusedItemIndex = index
+                    discoverFocusedIndexState.intValue = index
                     uiState.discoverResults.getOrNull(index)?.let { item ->
                         viewModel.prefetchMetaOnFocus(item.id, item.rawType)
                     }
                 },
                 onSelectType = {
-                    discoverFocusedItemIndex = 0
+                    discoverFocusedIndexState.intValue = 0
                     viewModel.onEvent(SearchEvent.SelectDiscoverType(it))
                 },
                 onSelectCatalog = {
-                    discoverFocusedItemIndex = 0
+                    discoverFocusedIndexState.intValue = 0
                     viewModel.onEvent(SearchEvent.SelectDiscoverCatalog(it))
                 },
                 onSelectGenre = {
-                    discoverFocusedItemIndex = 0
+                    discoverFocusedIndexState.intValue = 0
                     viewModel.onEvent(SearchEvent.SelectDiscoverGenre(it))
                 },
                 onLoadMore = { viewModel.onEvent(SearchEvent.LoadNextDiscoverResults) },
                 onItemLongPress = { item, addonBaseUrl ->
                     viewModel.posterOptions.show(item, addonBaseUrl)
                 },
+                onRefresh = { viewModel.refreshDiscover() },
                 modifier = if (builtInHeader) Modifier.padding(top = NuvioTheme.spacing.lg) else Modifier
             )
         }
@@ -137,5 +146,6 @@ fun DiscoverScreen(
                 onNavigateToDetail(id, type, addonBaseUrl)
             }
         )
+        }
     }
 }

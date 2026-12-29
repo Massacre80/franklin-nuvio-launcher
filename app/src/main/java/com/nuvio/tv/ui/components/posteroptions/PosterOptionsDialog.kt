@@ -2,8 +2,10 @@ package com.nuvio.tv.ui.components.posteroptions
 
 import com.nuvio.tv.ui.theme.NuvioTheme
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.Icons
@@ -12,7 +14,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.material3.Divider
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
@@ -239,7 +240,12 @@ fun PosterListPickerDialog(
             }
         }
 
-        Divider(color = NuvioTheme.colors.Border, thickness = NuvioTheme.spacing.hairline)
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(NuvioTheme.spacing.hairline)
+                .background(NuvioTheme.colors.Border)
+        )
 
         Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterEnd) {
             Button(

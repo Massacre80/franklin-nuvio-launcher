@@ -342,9 +342,18 @@ object LiveTvLauncherRows {
             runCatching {
                 val old = existing[id]
                 if (old != null) {
-                    helper.updatePreviewProgram(old, program)
-                    keep += old
-                    updated++
+                    // Not helper.updatePreviewProgram: it reads the old card first and never closes
+                    // that cursor. A card the system has dropped since is added again.
+                    val changed = context.contentResolver.update(
+                        TvContractCompat.buildPreviewProgramUri(old), program.toContentValues(), null, null
+                    )
+                    if (changed > 0) {
+                        keep += old
+                        updated++
+                    } else {
+                        keep += helper.publishPreviewProgram(program)
+                        added++
+                    }
                 } else {
                     keep += helper.publishPreviewProgram(program)
                     added++

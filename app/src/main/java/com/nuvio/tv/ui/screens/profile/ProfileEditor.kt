@@ -1,6 +1,7 @@
 package com.nuvio.tv.ui.screens.profile
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
@@ -348,7 +349,9 @@ private fun ProfileEditorLayout(
             modifier = Modifier
                 .width(EditorFormWidth)
                 .fillMaxHeight()
-                .focusRestorer(),
+                // A plain Column is not a focus target: the restorer needs the group after it.
+                .focusRestorer()
+                .focusGroup(),
             verticalArrangement = Arrangement.SpaceBetween
         ) {
             Column(verticalArrangement = Arrangement.spacedBy(28.dp)) {

@@ -3,6 +3,7 @@ package com.nuvio.tv.core.sync
 import android.os.SystemClock
 import android.util.Log
 import com.nuvio.tv.core.auth.AuthManager
+import com.nuvio.tv.core.profile.LocalProfilePinStore
 import com.nuvio.tv.core.profile.ProfileManager
 import com.nuvio.tv.data.remote.supabase.SupabaseProfileLockState
 import com.nuvio.tv.data.remote.supabase.SupabaseProfile
@@ -47,7 +48,8 @@ class ProfileSyncService @Inject constructor(
     private val authManager: AuthManager,
     private val postgrest: Postgrest,
     private val profileManager: ProfileManager,
-    private val syncClientIdentity: SyncClientIdentity
+    private val syncClientIdentity: SyncClientIdentity,
+    private val localPins: LocalProfilePinStore
 ) {
     private val pullMutex = Mutex()
     private var pullFreshness = ProfilePullFreshness()
@@ -86,6 +88,8 @@ class ProfileSyncService @Inject constructor(
             val withNew = profileManager.profiles.value.filterNot { it.id == profile.id } + profile
             if (pushToRemote(withNew).isFailure) return null
         }
+        // The slot may have belonged to a profile that was removed from another device.
+        withContext(Dispatchers.IO) { runCatching { localPins.remove(profile.id) } }
         return profileManager.addProfile(profile)
     }
 
@@ -176,6 +180,8 @@ class ProfileSyncService @Inject constructor(
     }
 
     suspend fun deleteProfileData(profileId: Int): Result<Unit> = withContext(Dispatchers.IO) {
+        runCatching { localPins.remove(profileId) }
+            .onFailure { Log.e(TAG, "Failed to remove local PIN for profile $profileId", it) }
         try {
             val params = buildJsonObject {
                 put("p_profile_id", profileId)
@@ -193,14 +199,26 @@ class ProfileSyncService @Inject constructor(
         }
     }
 
+    /** Nobody is signed in, so PINs live on this TV. Not while the session is still loading. */
+    private val isSignedOut: Boolean
+        get() = authManager.authState.value is AuthState.SignedOut
+
+    /** True when this TV itself holds the profile's PIN (see [LocalProfilePinStore]). */
+    fun hasLocalPin(profileId: Int): Boolean = localPins.hasPin(profileId)
+
+    fun keepsPinOnThisTv(profileId: Int): Boolean = isSignedOut || localPins.hasPin(profileId)
+
     suspend fun pullProfileLockStates(): Result<Map<Int, Boolean>> = withContext(Dispatchers.IO) {
+        if (isSignedOut) return@withContext Result.success(localPins.lockedProfiles())
         try {
             val response = withJwtRefreshRetry {
                 postgrest.rpc("sync_pull_profile_locks")
             }
             val remote = response.decodeList<SupabaseProfileLockState>()
             val result = remote.associate { it.profileIndex to it.pinEnabled }
-            Result.success(result)
+            // The account's own PIN replaces one that was set here while signed out.
+            result.filterValues { it }.keys.filter(localPins::hasPin).forEach(localPins::remove)
+            Result.success(result + localPins.lockedProfiles())
         } catch (e: Exception) {
             Log.e(TAG, "Failed to pull profile lock states", e)
             Result.failure(e)
@@ -209,6 +227,14 @@ class ProfileSyncService @Inject constructor(
 
     suspend fun setProfilePin(profileId: Int, pin: String, currentPin: String? = null): SetProfilePinResult = withContext(Dispatchers.IO) {
         try {
+            val hadLocalPin = localPins.hasPin(profileId)
+            if (hadLocalPin && (currentPin.isNullOrBlank() || !localPins.check(profileId, currentPin).unlocked)) {
+                return@withContext SetProfilePinResult.CurrentPinRequired
+            }
+            if (isSignedOut) {
+                localPins.set(profileId, pin)
+                return@withContext SetProfilePinResult.Success
+            }
             val params = buildJsonObject {
                 put("p_profile_id", profileId)
                 put("p_pin", pin)
@@ -219,6 +245,7 @@ class ProfileSyncService @Inject constructor(
             withJwtRefreshRetry {
                 postgrest.rpc("set_profile_pin", params)
             }
+            if (hadLocalPin) localPins.remove(profileId)
             SetProfilePinResult.Success
         } catch (e: Exception) {
             Log.e(TAG, "Failed to set profile PIN", e)
@@ -235,6 +262,11 @@ class ProfileSyncService @Inject constructor(
 
     suspend fun clearProfilePin(profileId: Int, currentPin: String? = null): Result<Unit> = withContext(Dispatchers.IO) {
         try {
+            if (localPins.hasPin(profileId)) {
+                check(localPins.check(profileId, currentPin.orEmpty()).unlocked) { "Current PIN is incorrect" }
+                localPins.remove(profileId)
+                return@withContext Result.success(Unit)
+            }
             val params = buildJsonObject {
                 put("p_profile_id", profileId)
                 if (!currentPin.isNullOrBlank()) {
@@ -253,6 +285,12 @@ class ProfileSyncService @Inject constructor(
 
     suspend fun verifyProfilePin(profileId: Int, pin: String): Result<SupabaseProfilePinVerifyResult> = withContext(Dispatchers.IO) {
         try {
+            if (localPins.hasPin(profileId)) {
+                val check = localPins.check(profileId, pin)
+                return@withContext Result.success(
+                    SupabaseProfilePinVerifyResult(check.unlocked, check.retryAfterSeconds)
+                )
+            }
             val params = buildJsonObject {
                 put("p_profile_id", profileId)
                 put("p_pin", pin)

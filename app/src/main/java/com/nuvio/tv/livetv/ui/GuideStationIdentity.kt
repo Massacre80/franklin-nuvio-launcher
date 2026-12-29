@@ -98,3 +98,30 @@ internal data class GuideStationIdentity(
         }
     }
 }
+
+/**
+ * Ordinary folded labels already have the spacing and alphabet the station matcher needs.
+ * Any possible quality or backup token goes through the original regexes, including split
+ * frame rates ("60 fps"). Keep this conservative for both names and backup lookup.
+ */
+internal fun plainStationLabel(text: String): Boolean {
+    var start = 0
+    for (i in 0..text.length) {
+        if (i < text.length) {
+            val c = text[i]
+            if (c in 'a'..'z' || c in 'A'..'Z' || c in '0'..'9') continue
+            if (c != ' ') return false
+        }
+        val length = i - start
+        if (length == 0) return false
+        when (text[start].lowercaseChar()) {
+            'a' -> if (length == 3 || length == 9) return false
+            'h', 'b', 'r', 's', 'f', 'u' -> if (length in 2..6) return false
+            in '0'..'9' -> if (length in 2..6 && (text[i - 1] !in '0'..'9' ||
+                text.startsWith("720", start) || text.startsWith("1080", start) ||
+                text.startsWith("2160", start))) return false
+        }
+        start = i + 1
+    }
+    return true
+}

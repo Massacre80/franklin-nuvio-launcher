@@ -1,6 +1,5 @@
 package com.nuvio.tv.livetv.sports
 
-import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -27,6 +26,7 @@ import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.layout.LazyLayoutCacheWindow
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
@@ -63,11 +63,11 @@ import com.jio.franklin.ui.components.FranklinLiveDot
 import com.jio.franklin.ui.components.FranklinSpinner
 import com.jio.franklin.ui.components.tvPointerClick
 import com.jio.franklin.ui.icons.FranklinIcons
-import com.jio.franklin.ui.motion.FranklinMotion
 import com.jio.franklin.ui.theme.FranklinLayout
 import com.jio.franklin.ui.theme.FranklinShapes
 import com.jio.franklin.ui.theme.FranklinTheme
 import com.jio.franklin.ui.theme.JetBrainsMonoFontFamily
+import com.nuvio.tv.livetv.home.HomeRowScroll
 import com.nuvio.tv.livetv.ui.formatClock
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -206,11 +206,16 @@ internal fun MyTeamsRows(
         runCatching { firstRowReq()?.requestFocus() }
     }
 
+    val topBarFocusedNow by androidx.compose.runtime.rememberUpdatedState(com.nuvio.tv.LocalTopBarHasFocus.current)
+    val autoFocusNow by androidx.compose.runtime.rememberUpdatedState(autoFocus)
     var focusedOnce by remember { mutableStateOf(false) }
     LaunchedEffect(loading, hero != null, page.rows.isNotEmpty()) {
         if (loading) return@LaunchedEffect
         delay(140)
-        if (focusedOnce || !autoFocus) return@LaunchedEffect
+        if (focusedOnce || !autoFocusNow || topBarFocusedNow) {
+            if (topBarFocusedNow) focusedOnce = true
+            return@LaunchedEffect
+        }
         if (hero == null && page.rows.isEmpty() && !follows.isEmpty) return@LaunchedEffect
         focusedOnce = true
         val back = if (returning) lastFocus?.let { requesterFor(it) } else null
@@ -226,6 +231,8 @@ internal fun MyTeamsRows(
         focusTop(null)
     }
 
+    // Cards half a row ahead and behind are put together between frames, not as they slide in.
+    val railCacheWindow = remember { LazyLayoutCacheWindow(aheadFraction = 0.5f, behindFraction = 0.5f) }
     Column(Modifier.fillMaxSize().padding(top = SPORTS_TOP)) {
         Box(Modifier.fillMaxWidth().padding(horizontal = SPORTS_MARGIN)) { header() }
 
@@ -372,8 +379,11 @@ internal fun MyTeamsRows(
                     } else {
                         val state = rowState(row.key, row.startIndex)
                         val keyAt: (Int) -> String = { i -> "${row.key}|${row.events[i].id}" }
+                        // The launcher's shelf rule: the highlighted card glides to the row's start.
+                        HomeRowScroll(SPORTS_MARGIN) {
                         LazyRow(
                             state = state,
+                            cacheWindow = railCacheWindow,
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .focusRestorer()
@@ -409,6 +419,7 @@ internal fun MyTeamsRows(
                                     onLongClick = { onQuickWatch(ev) },
                                 )
                             }
+                        }
                         }
                     }
                 }
@@ -486,16 +497,9 @@ internal fun RowCard(
     val focused by interactionSource.collectIsFocusedAsState()
     val cardShape = FranklinShapes.Card
 
-    val containerColor by animateColorAsState(
-        targetValue = if (focused) colors.primary else colors.surfaceContainerLow,
-        animationSpec = FranklinMotion.fastEffects(),
-        label = "sportsRowCardContainer",
-    )
-    val ink by animateColorAsState(
-        targetValue = if (focused) colors.onPrimary else colors.onSurface,
-        animationSpec = FranklinMotion.fastEffects(),
-        label = "sportsRowCardContent",
-    )
+    // Set straight per state: a fade read here recomposed the whole card on every frame of it.
+    val containerColor = if (focused) colors.primary else colors.surfaceContainerLow
+    val ink = if (focused) colors.onPrimary else colors.onSurface
     val dim = if (focused) colors.onPrimary.copy(alpha = SportsLiveHeroDefaults.FocusedSecondaryAlpha) else colors.onSurfaceVariant
     val muted = if (focused) colors.onPrimary.copy(alpha = SportsLiveHeroDefaults.FocusedMutedAlpha) else colors.onSurfaceMuted
     val dividerColor = if (focused) colors.onPrimary.copy(alpha = SportsLiveHeroDefaults.FocusedDividerAlpha) else colors.outline

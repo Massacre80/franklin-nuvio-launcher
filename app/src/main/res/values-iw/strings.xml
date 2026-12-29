@@ -372,8 +372,6 @@
     <string name="appearance_amoled_mode_subtitle">שימוש בשחור מוחלט כרקע האפליקציה</string>
     <string name="appearance_amoled_surfaces_mode">משטחים בשחור מוחלט</string>
     <string name="appearance_amoled_surfaces_mode_subtitle">הפיכת גם כרטיסים, פאנלים ומכלים לשחור טהור</string>
-    <string name="appearance_startup_splash">מסך פתיחה</string>
-    <string name="appearance_startup_splash_subtitle">הצגת לוגו וסמן טעינה אחרי בחירת פרופיל</string>
     <string name="ambient_mode_title">מצב אווירה</string>
     <string name="ambient_mode_subtitle">הצגת תמונות מהקטלוגים שלך כשהטלוויזיה במצב סרק</string>
     <string name="ambient_mode_enabled_subtitle">מילוי המסך בתמונות רקע לאחר פרק זמן שלא היה קלט מהשלט</string>

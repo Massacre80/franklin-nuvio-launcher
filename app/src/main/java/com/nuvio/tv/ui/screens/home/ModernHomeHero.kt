@@ -147,19 +147,6 @@ internal fun ModernHeroMediaLayer(
     if (rawBackdrop != null && rawBackdrop != displayedBackdrop && !enriching) {
         displayedBackdrop = rawBackdrop!!
     }
-    val imageModel = remember(
-        localContext,
-        displayedBackdrop,
-        requestWidthPx,
-        requestHeightPx
-    ) {
-        displayedBackdrop?.let {
-            ImageRequest.Builder(localContext)
-                .data(it)
-                .size(width = requestWidthPx, height = requestHeightPx)
-                .build()
-        }
-    }
     // Keep HeroBackdropState in sync for navigation transitions.
     LaunchedEffect(displayedBackdrop) {
         displayedBackdrop?.let { HeroBackdropState.update(it) }
@@ -172,22 +159,32 @@ internal fun ModernHeroMediaLayer(
             if (heroMediaRect != rect) heroMediaRect = rect
         }
     ) {
-        androidx.compose.animation.Crossfade(
-            targetState = imageModel,
-            animationSpec = tween(durationMillis = NuvioMotion.tokens.durations.overlay),
-            label = "heroBackdropCrossfade"
-        ) { model ->
+        // The backdrop follows the focused card with the shared timing: the hero above already
+        // waits MODERN_HERO_FOCUS_DEBOUNCE_MS after the last move before it changes, the rest of
+        // FocusBackdropMotion.SettleMillis is waited here; then the new picture fades in over
+        // the old one. The trailer's cross-fade is one alpha on the layer around both pictures.
+        com.nuvio.tv.ui.components.FocusBackdropCrossfade(
+            target = displayedBackdrop,
+            settleMillis = (com.nuvio.tv.ui.components.FocusBackdropMotion.SettleMillis - MODERN_HERO_FOCUS_DEBOUNCE_MS)
+                .coerceAtLeast(0L),
+            modifier = Modifier
+                .fillMaxSize()
+                .graphicsLayer { alpha = 1f - transitionProgressState.value }
+        ) { url, onReady ->
+            val model = remember(localContext, url, requestWidthPx, requestHeightPx) {
+                ImageRequest.Builder(localContext)
+                    .data(url)
+                    .size(width = requestWidthPx, height = requestHeightPx)
+                    .build()
+            }
             AsyncImage(
                 model = model,
                 contentDescription = null,
-                modifier = Modifier
-                    .fillMaxSize()
-                    .graphicsLayer {
-                        compositingStrategy = CompositingStrategy.Offscreen
-                        alpha = 1f - transitionProgressState.value
-                    },
+                modifier = Modifier.fillMaxSize(),
                 contentScale = ContentScale.Crop,
-                alignment = Alignment.TopEnd
+                alignment = Alignment.TopEnd,
+                onSuccess = { onReady() },
+                onError = { onReady() }
             )
         }
         val backgroundTrailerController = LocalBackgroundTrailerController.current

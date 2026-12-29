@@ -16,7 +16,8 @@ val vpnLocalProps = Properties().apply {
     if (f.exists()) f.inputStream().use { load(it) }
 }
 val vpnSdkDir = vpnLocalProps.getProperty("sdk.dir") ?: System.getenv("ANDROID_HOME") ?: System.getenv("ANDROID_SDK_ROOT")
-val vpnHasValidNdk = vpnSdkDir != null && File(vpnSdkDir, "ndk/29.0.14206865/source.properties").exists()
+val vpnSkipNative = providers.gradleProperty("franklin.skipVpnNative").orNull == "true"
+val vpnHasValidNdk = !vpnSkipNative && vpnSdkDir != null && File(vpnSdkDir, "ndk/29.0.14206865/source.properties").exists()
 
 android {
     namespace = "com.nuvio.vpn.android"

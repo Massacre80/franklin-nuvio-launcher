@@ -790,16 +790,24 @@ fun RecordingsScreen(
             Spacer(Modifier.height(18.dp))
 
             Box(Modifier.fillMaxWidth().weight(1f)) {
+                val recCacheWindow = remember {
+                    androidx.compose.foundation.lazy.layout.LazyLayoutCacheWindow(aheadFraction = 0.5f, behindFraction = 0.5f)
+                }
                 when (tab) {
                     TAB_RECORDED -> {
                         if (done.isEmpty()) EmptyNote("Nothing recorded yet. What you record shows here.")
                         else LazyVerticalGrid(
                             columns = GridCells.Fixed(POSTER_COLUMNS),
+                            cacheWindow = recCacheWindow,
                             horizontalArrangement = Arrangement.spacedBy(16.dp),
                             verticalArrangement = Arrangement.spacedBy(18.dp),
                             contentPadding = PaddingValues(top = 4.dp, bottom = 40.dp)
                         ) {
-                            gridItems(entries, key = { it.key }) { entry ->
+                            gridItems(
+                                entries,
+                                key = { it.key },
+                                contentType = { if (it is RecordedShow) "recorded_show" else "recorded_single" }
+                            ) { entry ->
                                 val isFirst = entry.key == entries.firstOrNull()?.key
                                 when (entry) {
                                     is RecordedShow -> {
@@ -868,11 +876,12 @@ fun RecordingsScreen(
                         if (!hasSeries) EmptyNote("No series set to record. In the guide, hold OK on a show and choose Record Series.")
                         else LazyVerticalGrid(
                             columns = GridCells.Fixed(POSTER_COLUMNS),
+                            cacheWindow = recCacheWindow,
                             horizontalArrangement = Arrangement.spacedBy(16.dp),
                             verticalArrangement = Arrangement.spacedBy(18.dp),
                             contentPadding = PaddingValues(top = 4.dp, bottom = 40.dp)
                         ) {
-                            gridItems(seriesRules, key = { it.id }) { r ->
+                            gridItems(seriesRules, key = { it.id }, contentType = { "series_rule" }) { r ->
                                 SeriesPosterCard(
                                     title = r.title,
                                     poster = if (r.matchKeyword) null else titlePosters[posterKey(r.title)],
@@ -890,7 +899,7 @@ fun RecordingsScreen(
                                 )
                             }
                             // Repeating recordings set by hand (Schedule a Recording → Repeat).
-                            gridItems(repeatRules, key = { it.id }) { r ->
+                            gridItems(repeatRules, key = { it.id }, contentType = { "repeat_rule" }) { r ->
                                 SeriesPosterCard(
                                     title = r.title,
                                     poster = titlePosters[posterKey(r.title)],

@@ -18,6 +18,7 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
@@ -33,15 +34,31 @@ internal data class GuideFilterCoverage(
 }
 
 /** One set of filters and scan results for the guide and Settings, across navigation. */
-internal class GuideFilterSession(repository: LiveTvRepository, private val prefs: LiveTvPreferences) {
+internal class GuideFilterSession(
+    repository: LiveTvRepository,
+    private val prefs: LiveTvPreferences,
+    /** The saved filters, when the settings have been read already (null: not yet). */
+    saved: GuideChannelFilters? = null
+) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
-    private val filters = MutableStateFlow(GuideChannelFilters())
+    private val filters = MutableStateFlow(saved ?: GuideChannelFilters())
+    private val savedRead = MutableStateFlow(saved != null)
     val selection = filters.asStateFlow()
+
+    /**
+     * [selection], from the moment it holds the saved filters. Before they are read it is "no
+     * filters": the guide's lists built from that came out unfiltered first (every channel, then
+     * the filtered ones a moment later), so the lists wait for this one.
+     */
+    val savedSelection = combine(filters, savedRead) { f, read -> f.takeIf { read } }.filterNotNull()
 
     init {
         // Kept until cleared (and synced like the other guide choices): follow what's saved.
         scope.launch {
-            prefs.settings.map { it.guideChannelFilters() }.distinctUntilChanged().collect { filters.value = it }
+            prefs.settings.map { it.guideChannelFilters() }.distinctUntilChanged().collect {
+                filters.value = it
+                savedRead.value = true
+            }
         }
     }
 
@@ -64,6 +81,9 @@ internal class GuideFilterSession(repository: LiveTvRepository, private val pref
     // Kept once worked out: opening the guide again doesn't start over.
     val facets = repository.channels.transformLatest { list ->
         emit(GuideFacets.quick(list))
+        // The full count goes through every channel. The list changes several times in a row
+        // while playlists load: only the one that stays is counted.
+        delay(1_500L)
         emit(GuideFacets.count(list))
     }.stateIn(scope, SharingStarted.Lazily, GuideFacetCounts())
 

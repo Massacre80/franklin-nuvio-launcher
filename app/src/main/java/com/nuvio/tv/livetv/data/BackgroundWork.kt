@@ -16,6 +16,14 @@ import kotlinx.coroutines.sync.withLock
  * player closes. Updates you start yourself (Update now) aren't held back.
  */
 object BackgroundWork {
+    // A large channel snapshot wakes several independent builders together. Share one
+    // worker on small heaps (e.g. 2 GB JHSD200) so their temporary data doesn't all peak at
+    // the same time. Only derived indexes use this dispatcher; guide reads and playback stay independent.
+    internal val channelIndexing by lazy {
+        val cpu = kotlinx.coroutines.Dispatchers.Default
+        if (com.nuvio.tv.ui.screens.settings.MemoryBudget.isLowRamTier) cpu.limitedParallelism(1) else cpu
+    }
+
     /** Published by the current UI lifecycle, including when the recorder is created after Resume. */
     val appResumed = MutableStateFlow(false)
     /** A visible idle conversion keeps the display awake until its work has stopped. */
@@ -158,6 +166,74 @@ object BackgroundWork {
             // busy for minutes. One after the other they take the same work, but never pile up.
             return oneAtATime.withLock { block() }
         } finally { heavyJobs.update { (it - 1).coerceAtLeast(0) } }
+    }
+
+    /** Playlists and guides are being updated right now, from the first download to the last match. */
+    val liveUpdating = MutableStateFlow(false)
+
+    /** How much longer until the remote has been left alone for [quietMs] (0: it has). */
+    internal fun remoteQuietLeft(nowMs: Long, lastKeyMs: Long, quietMs: Long): Long =
+        if (lastKeyMs <= 0L) 0L else (quietMs - (nowMs - lastKeyMs)).coerceIn(0L, quietMs)
+
+    private fun remoteQuietLeft(quietMs: Long): Long = remoteQuietLeft(
+        android.os.SystemClock.uptimeMillis(), com.nuvio.tv.livetv.home.LiveTvHomeFocus.lastKeyAt, quietMs)
+
+    /** Waits until no button has been pressed for [quietMs], at most [maxMs]. */
+    suspend fun awaitRemoteQuiet(quietMs: Long, maxMs: Long) {
+        kotlinx.coroutines.withTimeoutOrNull(maxMs) {
+            while (true) {
+                val left = remoteQuietLeft(quietMs)
+                if (left <= 0L) break
+                kotlinx.coroutines.delay(left)
+            }
+        }
+    }
+
+    /**
+     * An automatic On Demand import starts once Live TV's own update is done and the remote has
+     * been left alone a little: a provider's 200,000 titles used to be read in alongside a new
+     * playlist's channels and guide, while you were looking at them.
+     */
+    suspend fun awaitRoomForImport() {
+        awaitIdle()
+        kotlinx.coroutines.withTimeoutOrNull(10 * 60_000L) { liveUpdating.first { !it } }
+        awaitNoHeavy()
+        awaitRemoteQuiet(20_000L, 10 * 60_000L)
+        awaitIdle()
+    }
+
+    /** When the app last came to the front. The Home button never reaches the app as a press. */
+    @Volatile private var frontAt = 0L
+
+    /** The app just came to the front: someone is about to use it. */
+    fun cameToFront() { frontAt = android.os.SystemClock.uptimeMillis() }
+
+    /** Like [remoteQuietLeft], with coming back to the app counted as using it. */
+    fun userQuietLeft(quietMs: Long): Long = remoteQuietLeft(android.os.SystemClock.uptimeMillis(),
+        maxOf(com.nuvio.tv.livetv.home.LiveTvHomeFocus.lastKeyAt, frontAt), quietMs)
+
+    /** Waits until nobody has used the TV for [quietMs], at most [maxMs]. */
+    suspend fun awaitUserQuiet(quietMs: Long, maxMs: Long) {
+        kotlinx.coroutines.withTimeoutOrNull(maxMs) {
+            while (true) {
+                val left = userQuietLeft(quietMs)
+                if (left <= 0L) break
+                kotlinx.coroutines.delay(left)
+            }
+        }
+    }
+
+    /**
+     * Called often by the Sports channel search, on its own thread: a short pause while the TV is
+     * in use. Not when another heavy job is waiting for this one to finish.
+     */
+    fun giveWayToUser() {
+        if (heavyJobs.value <= 1 && userQuietLeft(3_000L) > 0L) Thread.sleep(250L)
+    }
+
+    /** Called now and then by a long import, on its own thread: a short pause while the remote is in use. */
+    fun giveWayToRemote() {
+        if (remoteQuietLeft(3_000L) > 0L) Thread.sleep(250L)
     }
 
     /** Waits (up to 10 minutes) until no heavy job is running. */

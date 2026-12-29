@@ -1,4 +1,7 @@
-@file:OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class)
+@file:OptIn(
+    androidx.compose.foundation.ExperimentalFoundationApi::class,
+    androidx.compose.ui.ExperimentalComposeUiApi::class
+)
 
 package com.nuvio.tv.livetv.ondemand
 
@@ -241,14 +244,18 @@ internal fun PlaylistDownloadsScreen(
             Spacer(Modifier.height(18.dp))
 
             Box(Modifier.fillMaxWidth().weight(1f)) {
+                val listCacheWindow = remember {
+                    androidx.compose.foundation.lazy.layout.LazyLayoutCacheWindow(aheadFraction = 0.5f, behindFraction = 0.5f)
+                }
                 when (tab) {
                     TAB_MOVIES -> if (movies.isEmpty()) EmptyNote(stringResource(R.string.iptv_od_no_movies)) else LazyVerticalGrid(
                         columns = GridCells.Fixed(POSTER_COLUMNS),
+                        cacheWindow = listCacheWindow,
                         horizontalArrangement = Arrangement.spacedBy(16.dp),
                         verticalArrangement = Arrangement.spacedBy(18.dp),
                         contentPadding = PaddingValues(top = 4.dp, bottom = 40.dp)
                     ) {
-                        gridItems(movies, key = { it.id }) { m ->
+                        gridItems(movies, key = { it.id }, contentType = { "download_movie" }) { m ->
                             DownloadPosterCard(
                                 poster = m.poster, title = m.shown().show,
                                 detail = if (m.id in offline) stringResource(R.string.iptv_od_not_connected, m.folderLabel)
@@ -259,11 +266,12 @@ internal fun PlaylistDownloadsScreen(
                     }
                     TAB_SERIES -> if (shows.isEmpty()) EmptyNote(stringResource(R.string.iptv_od_no_episodes_saved)) else LazyVerticalGrid(
                         columns = GridCells.Fixed(POSTER_COLUMNS),
+                        cacheWindow = listCacheWindow,
                         horizontalArrangement = Arrangement.spacedBy(16.dp),
                         verticalArrangement = Arrangement.spacedBy(18.dp),
                         contentPadding = PaddingValues(top = 4.dp, bottom = 40.dp)
                     ) {
-                        gridItems(shows, key = { it.key }) { s ->
+                        gridItems(shows, key = { it.key }, contentType = { "download_show" }) { s ->
                             DownloadPosterCard(
                                 poster = s.poster, title = s.name, detail = s.countLabel(), folder = true,
                                 onClick = { openShow = s.key }, onMenu = { openShow = s.key }
@@ -271,10 +279,11 @@ internal fun PlaylistDownloadsScreen(
                         }
                     }
                     else -> if (queue.isEmpty()) EmptyNote(stringResource(R.string.iptv_od_queue_empty)) else LazyColumn(
+                        cacheWindow = listCacheWindow,
                         verticalArrangement = Arrangement.spacedBy(8.dp),
                         contentPadding = PaddingValues(top = 4.dp, bottom = 40.dp)
                     ) {
-                        items(queue, key = { it.id }) { q ->
+                        items(queue, key = { it.id }, contentType = { "download_queue" }) { q ->
                             val sh = q.shown()
                             DownloadRow(
                                 entry = q,

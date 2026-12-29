@@ -372,8 +372,6 @@
     <string name="appearance_amoled_mode_subtitle">Koristi čisto crnu za pozadine aplikacije</string>
     <string name="appearance_amoled_surfaces_mode">Čisto crne površine</string>
     <string name="appearance_amoled_surfaces_mode_subtitle">Također oboji kartice, ploče i spremnike u čisto crnu</string>
-    <string name="appearance_startup_splash">Početni zaslon pri pokretanju</string>
-    <string name="appearance_startup_splash_subtitle">Prikaži logo i indikator učitavanja nakon odabira profila</string>
     <string name="ambient_mode_title">Ambijentalni način</string>
     <string name="ambient_mode_subtitle">Prikaži grafike iz tvojih kataloga dok TV miruje</string>
     <string name="ambient_mode_enabled_subtitle">Ispuni zaslon pozadinskim slikama nakon razdoblja bez korištenja daljinskog upravljača</string>

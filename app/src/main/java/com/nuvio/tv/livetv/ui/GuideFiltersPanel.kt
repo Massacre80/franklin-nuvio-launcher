@@ -204,7 +204,7 @@ internal fun GuideFilteredTag(filters: GuideChannelFilters, scale: Float, modifi
             .padding(horizontal = 8.dp, vertical = 2.dp),
         verticalAlignment = androidx.compose.ui.Alignment.CenterVertically
     ) {
-        androidx.compose.material3.Icon(
+        androidx.tv.material3.Icon(
             androidx.compose.material.icons.Icons.Outlined.FilterAlt, contentDescription = null,
             tint = color, modifier = Modifier.size((12f * scale).dp)
         )

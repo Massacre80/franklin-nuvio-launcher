@@ -225,6 +225,8 @@ class LiveTvRepository @Inject constructor(
             // until the box restarted or someone pressed Update now.
             while (true) {
                 delay(STALE_CHECK_MS)
+                // Nobody asked for this one: not while the remote is in use.
+                BackgroundWork.awaitUserQuiet(20_000L, 10 * 60_000L)
                 runCatching { refreshStale() }.onFailure { Log.w(TAG, "Update check failed", it) }
             }
         }
@@ -722,6 +724,7 @@ class LiveTvRepository @Inject constructor(
             var quiet = request.quiet || automatic
             val t0 = System.currentTimeMillis()
             LIVE_REPORT.add(if (automatic) "Update check started" else "Update started")
+            BackgroundWork.liveUpdating.value = true
             runCatching { sweepStrayTempFiles() }.onFailure { Log.w(TAG, "Temp file sweep failed", it) }
             try {
                 do {
@@ -745,6 +748,7 @@ class LiveTvRepository @Inject constructor(
                     finishGuideRefresh(forceRead, automatic)
                 }
             } finally {
+                BackgroundWork.liveUpdating.value = false
                 routineRun = false
                 if (automatic) lastAutoCheckAt = System.currentTimeMillis()
                 LIVE_REPORT.add("Update finished in ${(System.currentTimeMillis() - t0) / 1000} s")
@@ -1764,11 +1768,17 @@ class LiveTvRepository @Inject constructor(
     /** The visible rows, with a small margin, at the guide's current horizontal position. */
     private fun ensureBrowseRange(fromMs: Long, toMs: Long, channelKeys: List<String>) {
         val keys = guideKeysFor(channelKeys).take(60)
+        val before = guideViewport.window
         guideViewport = GuideViewport(keys.toSet(), GuideRangeCache.Window(fromMs, toMs))
+        // Moving through channels, what's on now and next is already there: the other hours are
+        // read once the remote rests, instead of redrawing the guide mid-scroll. Moving ahead or
+        // back in time needs those hours now.
+        val sameHours = before == guideViewport.window
         browseRangeJob?.cancel()
         if (keys.isEmpty()) return
         val token = guideShowing.get()
         browseRangeJob = scope.launch(BackgroundWork.reads) {
+            if (sameHours) BackgroundWork.awaitRemoteQuiet(150L, 1_500L)
             val todo = rangeMutex.withLock {
                 keys.filter { !guideRangeCache.covers(it, fromMs, toMs) }
             }
@@ -1831,7 +1841,9 @@ class LiveTvRepository @Inject constructor(
      */
     fun ensureFullRange(channelKeys: List<String>) {
         if (!guideInDb || channelKeys.isEmpty()) return
-        val keys = guideKeysFor(channelKeys).take(guidePrefetchLimit)
+        // Stops at the limit: the whole group (every channel of a big playlist, on the main
+        // thread) used to be gone through first, to keep only the first few.
+        val keys = channelKeys.asSequence().map { guideKeyFor(it) }.distinct().take(guidePrefetchLimit).toList()
         fullRangeJob?.cancel()
         val token = guideShowing.get()
         fullRangeJob = scope.launch(BackgroundWork.reads) {
@@ -1893,12 +1905,12 @@ class LiveTvRepository @Inject constructor(
             if (base == ch.key) ch else ch.copy(key = base)
         }.distinctBy { it.key }
         val wanted = originals.filter { ch ->
-            ch.key !in archiveFetched && (!missingOnly || ch.stalkerRef == null) &&
-                (if (missingOnly) _programs.value[ch.key].isNullOrEmpty() else ch.catchup != null)
+            (!missingOnly || ch.stalkerRef == null) &&
+                (if (missingOnly) _programs.value[ch.key].isNullOrEmpty() else ch.catchup != null) &&
+                archiveFetched.add(ch.key)
         }
         if (wanted.isEmpty()) return
 
-        wanted.forEach { archiveFetched += it.key }
         if (System.currentTimeMillis() < archivePausedUntil) {
             wanted.forEach { archiveFetched -= it.key }
             return
@@ -1908,7 +1920,11 @@ class LiveTvRepository @Inject constructor(
             val settings = prefs.currentSettings()
             val overrides = runCatching { prefs.userState.first().epgOverrides }.getOrDefault(emptyMap())
             wanted.forEach { ch ->
-                val pl = playlists[ch.sourceId]?.takeIf { it.hasCatalog } ?: return@forEach
+                val pl = playlists[ch.sourceId]?.takeIf { it.hasCatalog && it.liveEnabled }
+                if (pl == null) {
+                    archiveFetched -= ch.key
+                    return@forEach
+                }
                 if (pl.isStalker) {
                     // Bulk guide loading stays one streaming request. Archive dates are fetched only
                     // when the existing guide UI asks for a channel's catch-up, never during import.
@@ -1980,33 +1996,39 @@ class LiveTvRepository @Inject constructor(
                         val keep = existing.filter { e -> e.startMs >= pastEnd || past.none { it.startMs < e.stopMs && it.stopMs > e.startMs } }
                         val merged = (past + keep + later).sortedBy { it.startMs }
                             .fold(ArrayList<EpgProgram>()) { acc, p -> if (acc.isEmpty() || p.startMs >= acc.last().stopMs - 60_000) acc += p; acc }
-                        if (guideInDb) runCatching {
-                            if (past.isNotEmpty()) guideDb.putChannelRange(ch.key, from, pastEnd, past)
-                            if (later.isNotEmpty()) guideDb.putChannelRange(ch.key, later.first().startMs, later.last().stopMs, later)
-                        }
                         val displayAt = guideClock()
-                        val request = if (guideInDb) rangeMutex.withLock { guideNowNext.request(listOf(ch.key), displayAt) } else null
-                        val base = if (guideInDb) guideDb.nowNext(displayAt, channels = listOf(ch.key)) else emptyMap()
-                        rangeMutex.withLock {
-                            if (guideInDb) {
-                                guideRangeCache.track(ch.key)
-                                if (request != null) guideNowNext.record(request, base)
+                        val accepted = rangeMutex.withLock {
+                            prefs.publishXtreamArchive(pl) {
+                                if (guideInDb) {
+                                    if (past.isNotEmpty()) guideDb.putChannelRange(ch.key, from, pastEnd, past)
+                                    if (later.isNotEmpty()) guideDb.putChannelRange(ch.key, later.first().startMs, later.last().stopMs, later)
+                                    val keys = listOf(ch.key)
+                                    val base = guideDb.nowNext(displayAt, channels = keys)
+                                    guideRangeCache.track(ch.key)
+                                    guideNowNext.record(keys, base, displayAt)
+                                }
+                                val next = _programs.value + (ch.key to merged)
+                                _programs.value = if (guideInDb) retainGuideRanges(next) else next
                             }
-                            val next = _programs.value + (ch.key to merged)
-                            _programs.value = if (guideInDb) retainGuideRanges(next) else next
+                        }
+                        if (!accepted) {
+                            archiveFetched -= ch.key
+                            return@runCatching
                         }
                         if (missingOnly && !apiFillReported) {
                             apiFillReported = true
                             LIVE_REPORT.add("Guide: listings for channels the guide file doesn't cover are coming from the Xtream API (first: ${ch.name})")
                         }
                     }.onFailure {
+                        // Failed requests are retryable on a later visit, including after losing connectivity.
+                        archiveFetched -= ch.key
+                        if (it is kotlinx.coroutines.CancellationException) throw it
                         Log.w(TAG, "Catch-up archive for ${ch.name} unavailable", it)
-                        if (it.message?.contains("429") == true) {
+                        if (it is HttpStatusException && it.code == 429) {
                             // Slow down rather than stop: the next lookups wait longer, and the
                             // pace recovers as the provider answers again.
                             archiveSpacingMs = (archiveSpacingMs * 2).coerceIn(2_000L, 60_000L)
                             archivePausedUntil = System.currentTimeMillis() + archiveSpacingMs
-                            archiveFetched -= ch.key
                             LIVE_REPORT.add("Provider said too many requests (HTTP 429): catch-up lookups now ${archiveSpacingMs / 1000} s apart")
                         }
                     }

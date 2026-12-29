@@ -8,6 +8,7 @@ import androidx.compose.animation.core.MutableTransitionState
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -101,10 +102,6 @@ enum class ProfileSelectionMode {
 @Composable
 fun ProfileSelectionScreen(
     onProfileSelected: () -> Unit,
-    onProfileClicked: () -> Unit = {},
-    onProfileSelectionFailed: () -> Unit = {},
-    onProfileFocusChanged: ((colorHex: String?, backgroundUrl: String?, memoryCacheKey: String?) -> Unit)? = null,
-    onProfileThemeFocused: ((com.nuvio.tv.domain.model.AppTheme?) -> Unit)? = null,
     screenMode: ProfileSelectionMode = ProfileSelectionMode.Selection,
     onBackPress: (() -> Unit)? = null,
     viewModel: ProfileSelectionViewModel = hiltViewModel()
@@ -121,7 +118,6 @@ fun ProfileSelectionScreen(
     val profileMatchGroups by viewModel.profileMatchGroups.collectAsState()
     val profilePinEnabled by viewModel.profilePinEnabled.collectAsState()
     val isPinOperationInProgress by viewModel.isPinOperationInProgress.collectAsState()
-    val profileThemes by viewModel.profileThemes.collectAsState()
     val avatarImageUrlsById = remember(avatarCatalog, profiles) {
         buildMap {
             avatarCatalog.forEach { avatar -> put(avatar.id, avatar.imageUrl) }
@@ -153,12 +149,10 @@ fun ProfileSelectionScreen(
 
     val selectProfile: (Int) -> Unit = { profileId ->
         if (!viewModel.isSelectingProfile) {
-            onProfileClicked()
             viewModel.selectProfile(
                 id = profileId,
                 onComplete = onProfileSelected,
                 onFailure = {
-                    onProfileSelectionFailed()
                     profileActionMessage = context.getString(R.string.account_error_generic_retry)
                 }
             )
@@ -208,26 +202,6 @@ fun ProfileSelectionScreen(
             null -> null
         }
 
-        // Keep the splash in step with the focused profile, so it matches once the profile opens.
-        LaunchedEffect(profileBackground, backgroundProfile) {
-            val bgUrl = when (profileBackground) {
-                is ProfileBackgroundArtwork.Custom -> profileBackground.url
-                is ProfileBackgroundArtwork.Catalog -> profileBackground.background.imageFile?.toURI()?.toString()
-                null -> null
-            }
-            val cacheKey = when (profileBackground) {
-                is ProfileBackgroundArtwork.Catalog -> "profile-background-${profileBackground.background.id}-v${profileBackground.background.assetVersion}"
-                is ProfileBackgroundArtwork.Custom -> "custom-profile-background-${profileBackground.url}"
-                null -> null
-            }
-            onProfileFocusChanged?.invoke(backgroundProfile?.avatarColorHex, bgUrl, cacheKey)
-        }
-
-        LaunchedEffect(focusedProfileId, profileThemes) {
-            val theme = focusedProfileId?.let { profileThemes[it] }
-            onProfileThemeFocused?.invoke(theme)
-        }
-
         ProfileSelectionBackground(profileBackground = profileBackground)
 
         AnimatedContent(
@@ -268,6 +242,7 @@ fun ProfileSelectionScreen(
                     avatarImageUrl = avatarUrlOf(activePinOverlay.profile),
                     isWorking = isPinOperationInProgress,
                     errorMessage = pinOverlayError,
+                    pinOnThisTv = viewModel.keepsPinOnThisTv(activePinOverlay.profile.id),
                     onClearError = { pinOverlayError = null },
                     onDismiss = {
                         pinOverlayState = null
@@ -737,7 +712,8 @@ internal fun ProfileGrid(
     }
 
     Row(
-        modifier = Modifier.focusRestorer(),
+        // A plain Row is not a focus target: the restorer needs the group after it.
+        modifier = Modifier.focusRestorer().focusGroup(),
         horizontalArrangement = Arrangement.spacedBy(ProfileItemGap),
         verticalAlignment = Alignment.Top
     ) {
@@ -912,20 +888,38 @@ private fun ProfileOptionsSheet(
  * not press the row that just took focus. Swallows select/MENU key events here until a fresh
  * press starts inside the sheet.
  */
-private fun Modifier.ignoreSelectKeyUpWithoutDown(): Modifier = composed {
-    val sawPress = remember { booleanArrayOf(false) }
-    onPreviewKeyEvent { event ->
+private fun Modifier.ignoreSelectKeyUpWithoutDown(): Modifier =
+    this then IgnoreSelectKeyUpWithoutDownElement
+
+private data object IgnoreSelectKeyUpWithoutDownElement :
+    androidx.compose.ui.node.ModifierNodeElement<IgnoreSelectKeyUpWithoutDownNode>() {
+    override fun create() = IgnoreSelectKeyUpWithoutDownNode()
+    override fun update(node: IgnoreSelectKeyUpWithoutDownNode) {}
+}
+
+private class IgnoreSelectKeyUpWithoutDownNode :
+    Modifier.Node(),
+    androidx.compose.ui.input.key.KeyInputModifierNode {
+    private var sawPress = false
+
+    override fun onReset() {
+        sawPress = false
+    }
+
+    override fun onPreKeyEvent(event: androidx.compose.ui.input.key.KeyEvent): Boolean {
         val native = event.nativeKeyEvent
         val isSelectOrMenu = native.keyCode == AndroidKeyEvent.KEYCODE_DPAD_CENTER ||
             native.keyCode == AndroidKeyEvent.KEYCODE_ENTER ||
             native.keyCode == AndroidKeyEvent.KEYCODE_NUMPAD_ENTER ||
             native.keyCode == AndroidKeyEvent.KEYCODE_MENU
-        if (!isSelectOrMenu || sawPress[0]) return@onPreviewKeyEvent false
-        if (native.action == AndroidKeyEvent.ACTION_DOWN && native.repeatCount == 0) {
-            sawPress[0] = true
+        if (!isSelectOrMenu || sawPress) return false
+        return if (native.action == AndroidKeyEvent.ACTION_DOWN && native.repeatCount == 0) {
+            sawPress = true
             false
         } else {
             true
         }
     }
+
+    override fun onKeyEvent(event: androidx.compose.ui.input.key.KeyEvent): Boolean = false
 }

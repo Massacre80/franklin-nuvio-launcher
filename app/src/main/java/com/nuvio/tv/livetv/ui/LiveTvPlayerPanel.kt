@@ -453,13 +453,13 @@ private fun BarProgramme(
     }
     Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(32.dp)) {
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            CompositionLocalProvider(androidx.compose.material3.LocalTextStyle provides LiveBar.Title) {
+            CompositionLocalProvider(androidx.tv.material3.LocalTextStyle provides LiveBar.Title) {
                 LiveText(shownTitle, size = 22.sp, weight = LiveBar.Title.fontWeight!!, maxLines = 1, marquee = true, color = LiveBar.OnSurface)
             }
             if (showLine && (line.isNotEmpty() || browsing)) {
                 if (full && line.isNotEmpty()) {
                     // Long ones scroll slowly, a line at a time, so the whole thing can be read.
-                    CompositionLocalProvider(androidx.compose.material3.LocalTextStyle provides LiveBar.Body) {
+                    CompositionLocalProvider(androidx.tv.material3.LocalTextStyle provides LiveBar.Body) {
                         ScrollingDescription(line, Modifier.widthIn(max = 560.dp), color = LiveBar.OnSurfaceVariant, size = 12.sp, maxLines = 1)
                     }
                 } else BarText(line.ifEmpty { " " }, LiveBar.Body, LiveBar.OnSurfaceVariant, Modifier.widthIn(max = 560.dp))
@@ -823,7 +823,7 @@ private fun ChannelCards(recent: List<PanelRecent>, focus: Int?, showClear: Bool
                     if (watching) Box(Modifier.size(6.dp).background(LiveBar.Error, CircleShape))
                 }
                 val title = remember(r.title) { r.title?.let { titleMarks(it).title } }
-                CompositionLocalProvider(androidx.compose.material3.LocalTextStyle provides LiveBar.BodyMedium) {
+                CompositionLocalProvider(androidx.tv.material3.LocalTextStyle provides LiveBar.BodyMedium) {
                     LiveText(
                         title ?: r.channel.name, size = 12.sp,
                         weight = if (f) androidx.compose.ui.text.font.FontWeight.SemiBold else androidx.compose.ui.text.font.FontWeight.Medium,

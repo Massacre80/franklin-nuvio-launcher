@@ -362,8 +362,6 @@
     <string name="appearance_amoled_mode_subtitle">アプリの背景に純粋な黒を使用</string>
     <string name="appearance_amoled_surfaces_mode">純黒サーフェス</string>
     <string name="appearance_amoled_surfaces_mode_subtitle">カードやパネル、コンテナも純黒にする</string>
-    <string name="appearance_startup_splash">起動スプラッシュ</string>
-    <string name="appearance_startup_splash_subtitle">プロフィール選択後にロゴと読み込みインジケーターを表示</string>
     <string name="ambient_mode_title">アンビエントモード</string>
     <string name="ambient_mode_subtitle">TVがアイドル状態のときにカタログのアートワークを表示</string>
     <string name="ambient_mode_enabled_subtitle">リモコン入力がない状態が続くとバックドロップで画面を埋める</string>

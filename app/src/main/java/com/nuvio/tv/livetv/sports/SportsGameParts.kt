@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.layout.LazyLayoutCacheWindow
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -40,6 +41,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.nuvio.tv.livetv.home.HomeRowScroll
 import com.nuvio.tv.livetv.model.EpgProgram
 import com.nuvio.tv.livetv.ui.formatClock
 import com.nuvio.tv.ui.theme.NuvioTheme
@@ -140,16 +142,22 @@ internal fun GamesStrip(
 ) {
     val state = rememberLazyListState()
     val at = games.indexOfFirst { it.id == openId }
-    LaunchedEffect(openId, games.size) { if (at > 1) runCatching { state.scrollToItem(at - 1) } }
+    // Opens with the open game at the row's start, where the shelf rule below keeps the highlight.
+    LaunchedEffect(openId, games.size) { if (at > 0) runCatching { state.scrollToItem(at) } }
+    val cacheWindow = remember { LazyLayoutCacheWindow(aheadFraction = 0.5f, behindFraction = 0.5f) }
+    // The launcher's shelf rule: the highlighted card glides to the row's start.
+    HomeRowScroll(4.dp) {
     LazyRow(
         modifier.fillMaxWidth().focusRestorer { openReq }.keepFocusWhileHeld(vertical = false),
         state = state,
+        cacheWindow = cacheWindow,
         horizontalArrangement = Arrangement.spacedBy(8.dp),
         contentPadding = PaddingValues(horizontal = 4.dp, vertical = 3.dp)
     ) {
-        itemsIndexed(games, key = { _, g -> g.id }) { _, g ->
+        itemsIndexed(games, key = { _, g -> g.id }, contentType = { _, _ -> "sports_strip_card" }) { _, g ->
             StripCard(g, g.id == openId, hideScores, use24h, if (g.id == openId) Modifier.focusRequester(openReq) else Modifier) { if (g.id != openId) onOpen(g) }
         }
+    }
     }
 }
 

@@ -372,8 +372,6 @@
     <string name="appearance_amoled_mode_subtitle">Folosește negru pur pentru fundalurile aplicației</string>
     <string name="appearance_amoled_surfaces_mode">Suprafețe negru pur</string>
     <string name="appearance_amoled_surfaces_mode_subtitle">Fă și cardurile, panourile și containerele negru pur</string>
-    <string name="appearance_startup_splash">Ecran de pornire</string>
-    <string name="appearance_startup_splash_subtitle">Afișează logo-ul și indicatorul de încărcare după alegerea unui profil</string>
     <string name="ambient_mode_title">Mod ambiental</string>
     <string name="ambient_mode_subtitle">Afișează imagini din cataloagele tale când TV-ul este inactiv</string>
     <string name="ambient_mode_enabled_subtitle">Umple ecranul cu fundaluri după o perioadă fără activitate pe telecomandă</string>

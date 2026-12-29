@@ -25,7 +25,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Star
-import androidx.compose.material3.Icon
+import androidx.tv.material3.Icon
 import androidx.compose.runtime.Composable
 import com.nuvio.tv.livetv.model.effectiveGuideSize
 import androidx.compose.runtime.LaunchedEffect
@@ -747,6 +747,7 @@ private fun PanelHeader(content: @Composable () -> Unit) {
     ) { content() }
 }
 
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
 private fun ChannelsPanel(
     title: String,
@@ -760,7 +761,11 @@ private fun ChannelsPanel(
     showNumbers: Boolean,
     showLogos: Boolean
 ) {
+    val cacheWindow = remember {
+        androidx.compose.foundation.lazy.layout.LazyLayoutCacheWindow(aheadFraction = 0.6f, behindFraction = 0.4f)
+    }
     val state = rememberLazyListState(initialFirstVisibleItemIndex = (index - 3).coerceAtLeast(0))
+    val favoritesSet = remember(favorites) { favorites.toHashSet() }
     keepVisible(state, index)
     // Digits in this list's longest channel number: the number column is just that wide (as in the guide).
     val numberDigits = remember(channels) { channels.maxOfOrNull { it.number.toString().length } ?: 1 }
@@ -772,8 +777,12 @@ private fun ChannelsPanel(
     }
     Column(modifier = Modifier.width(300.dp).fillMaxHeight().background(PanelDark)) {
         PanelHeader { LiveText(title, size = osp(17f), weight = FontWeight.SemiBold) }
-        LazyColumn(state = state, modifier = Modifier.fillMaxSize()) {
-            itemsIndexed(channels, key = { _, c -> c.key }) { i, ch ->
+        LazyColumn(state = state, cacheWindow = cacheWindow, modifier = Modifier.fillMaxSize()) {
+            itemsIndexed(
+                items = channels,
+                key = { _, c -> c.key },
+                contentType = { _, _ -> "overlay_channel" },
+            ) { i, ch ->
                 val p = programs[ch.key]?.firstOrNull { now >= it.startMs && now < it.stopMs }
                 val isFocused = i == index
                 val colors = liveCellColors(focused = isFocused && focused, idle = if (isFocused) Color.White.copy(alpha = 0.08f) else Color.Transparent)
@@ -807,7 +816,7 @@ private fun ChannelsPanel(
                                 Spacer(Modifier.width(4.dp))
                                 Icon(androidx.compose.material.icons.Icons.Default.History, contentDescription = "Catch-up", tint = NuvioTheme.colors.TextSecondary, modifier = Modifier.size(odp(13f)))
                             }
-                            if (ch.key in favorites) LiveText("  ★", color = NuvioTheme.colors.Rating, size = osp(12f))
+                            if (ch.key in favoritesSet) LiveText("  ★", color = NuvioTheme.colors.Rating, size = osp(12f))
                         }
                         LiveText(
                             p?.title?.let { titleMarks(it).title } ?: "No program information",
@@ -853,6 +862,7 @@ private fun overlayGroupRows(groups: List<ChannelGroup>, headed: Boolean, collap
     return out
 }
 
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
 private fun GroupsPanel(
     groups: List<ChannelGroup>,
@@ -865,12 +875,19 @@ private fun GroupsPanel(
 ) {
     val itemIndex = if (headingAt != null) rows.indexOfFirst { it.group < 0 && it.source == headingAt }
     else rows.indexOfFirst { it.group == index }
+    val cacheWindow = remember {
+        androidx.compose.foundation.lazy.layout.LazyLayoutCacheWindow(aheadFraction = 0.6f, behindFraction = 0.4f)
+    }
     val state = rememberLazyListState(initialFirstVisibleItemIndex = (itemIndex - 3).coerceAtLeast(0))
     // The group list moves a row at a time with no sliding, like the channels do when held.
     keepVisible(state, itemIndex, instant = true)
     Column(modifier = Modifier.width(250.dp).fillMaxHeight().background(PanelDark).padding(top = 20.dp)) {
-        LazyColumn(state = state, modifier = Modifier.fillMaxSize(), contentPadding = androidx.compose.foundation.layout.PaddingValues(vertical = 12.dp)) {
-            itemsIndexed(rows, key = { _, row -> if (row.group >= 0) groups[row.group].id else "header:${row.source}" }) { _, row ->
+        LazyColumn(state = state, cacheWindow = cacheWindow, modifier = Modifier.fillMaxSize(), contentPadding = androidx.compose.foundation.layout.PaddingValues(vertical = 12.dp)) {
+            itemsIndexed(
+                items = rows,
+                key = { _, row -> if (row.group >= 0) groups[row.group].id else "header:${row.source}" },
+                contentType = { _, row -> if (row.group < 0) "playlist_header" else "overlay_group" },
+            ) { _, row ->
                 val shape = RoundedCornerShape(8.dp)
                 if (row.group < 0) {
                     val src = row.source.orEmpty()
@@ -920,7 +937,7 @@ private fun GroupsPanel(
                 ) {
                     LiveText(g.title, color = colors.text, size = osp(16f), modifier = Modifier.weight(1f), marquee = headingAt == null && i == index)
                     if (g.favorite) {
-                        androidx.compose.material3.Icon(
+                        Icon(
                             androidx.compose.material.icons.Icons.Default.Star, contentDescription = null,
                             tint = if (headingAt == null && i == index) colors.text else NuvioTheme.colors.Secondary,
                             modifier = Modifier.size(14.dp)
@@ -1014,7 +1031,21 @@ private fun SchedulePanel(
             LiveText("No program information for this channel", color = NuvioTheme.colors.TextSecondary, modifier = Modifier.padding(18.dp))
         }
         LazyColumn(state = state, modifier = Modifier.fillMaxSize()) {
-            itemsIndexed(rows) { i, row ->
+            itemsIndexed(
+                items = rows,
+                key = { idx, row ->
+                    when (row) {
+                        is ScheduleRow.Day -> "day:${row.dayStart}"
+                        is ScheduleRow.Show -> "show:${row.program.startMs}:${idx}"
+                    }
+                },
+                contentType = { _, row ->
+                    when (row) {
+                        is ScheduleRow.Day -> "schedule_day"
+                        is ScheduleRow.Show -> "schedule_show"
+                    }
+                },
+            ) { i, row ->
                 when (row) {
                     is ScheduleRow.Day -> LiveText(
                         dayLabels.label(row.dayStart, now, fullWeekday = true),

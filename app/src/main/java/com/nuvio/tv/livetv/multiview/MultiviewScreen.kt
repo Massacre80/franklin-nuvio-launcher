@@ -32,7 +32,7 @@ import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.SportsSoccer
 import androidx.compose.runtime.Composable
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.tween
+import com.jio.franklin.ui.motion.FranklinMotion
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
@@ -466,7 +466,11 @@ fun MultiviewScreen(
             else -> false
         }
     }
-    val barAlpha by animateFloatAsState(if (overlaysShown) 1f else 0f, tween(450), label = "multiviewBar")
+    val barAlpha by animateFloatAsState(
+        if (overlaysShown) 1f else 0f,
+        if (overlaysShown) FranklinMotion.surfaceEnter<Float>() else FranklinMotion.surfaceExit<Float>(),
+        label = "multiviewBar"
+    )
     BackHandler {
         when (multiviewBackAction(editorOpen, overlaysShown, fullScreen = fullPane != null)) {
             MultiviewBack.CLOSE_PICKER -> editorOpen = false

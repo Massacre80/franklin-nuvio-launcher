@@ -17,10 +17,9 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.GridView
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.focus.FocusRequester
@@ -31,7 +30,6 @@ import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onKeyEvent
 import androidx.compose.ui.input.key.type
-import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.heading
@@ -55,7 +53,11 @@ internal fun SimpleLiveTvPanel(
 ) {
     val guideFocus = remember { FocusRequester() }
     val focusManager = LocalFocusManager.current
-    var initialFocusRequested by remember { mutableStateOf(false) }
+
+    LaunchedEffect(Unit) {
+        repeat(2) { withFrameNanos { } }
+        runCatching { guideFocus.requestFocus() }
+    }
 
     BackHandler(onBack = onClose)
 
@@ -80,18 +82,12 @@ internal fun SimpleLiveTvPanel(
                 },
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            item {
+            item(key = "guide_action", contentType = "guide_action") {
                 LiveFocusRow(
                     modifier = Modifier
                         .fillMaxWidth()
                         .heightIn(min = 68.dp)
-                        .focusRequester(guideFocus)
-                        .onGloballyPositioned {
-                            // A lazy item can be laid out again after scrolling back to the top.
-                            if (!initialFocusRequested) {
-                                initialFocusRequested = guideFocus.requestFocus(FocusDirection.Enter)
-                            }
-                        },
+                        .focusRequester(guideFocus),
                     selected = true,
                     onClick = onOpenGuide
                 ) { focused ->
@@ -109,7 +105,7 @@ internal fun SimpleLiveTvPanel(
                 }
             }
 
-            item {
+            item(key = "recent_header", contentType = "section_header") {
                 LiveText(
                     stringResource(R.string.iptv_simple_live_tv_recent_channels),
                     modifier = Modifier.padding(start = 14.dp, top = 8.dp).semantics { heading() },
@@ -120,7 +116,7 @@ internal fun SimpleLiveTvPanel(
             }
 
             if (channels.isEmpty()) {
-                item {
+                item(key = "recent_empty", contentType = "empty") {
                     LiveText(
                         stringResource(R.string.iptv_simple_live_tv_no_recent_channels),
                         modifier = Modifier.padding(horizontal = 14.dp),
@@ -131,7 +127,7 @@ internal fun SimpleLiveTvPanel(
                 }
             }
 
-            items(channels, key = LiveChannel::key) { channel ->
+            items(channels, key = LiveChannel::key, contentType = { "recent_channel" }) { channel ->
                 LiveFocusRow(
                     modifier = Modifier.fillMaxWidth().heightIn(min = 68.dp),
                     onClick = { onChannel(channel) }

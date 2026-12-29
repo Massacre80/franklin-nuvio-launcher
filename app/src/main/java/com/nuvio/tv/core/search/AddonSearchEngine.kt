@@ -16,13 +16,17 @@ import com.nuvio.tv.domain.model.supportsExtra
 import com.nuvio.tv.domain.repository.AddonRepository
 import com.nuvio.tv.domain.repository.CatalogRepository
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.selects.select
 import kotlinx.coroutines.withTimeoutOrNull
 import java.time.LocalDate
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReferenceArray
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -84,7 +88,8 @@ class AddonSearchEngine @Inject constructor(
         query: String,
         type: String? = null,
         homeCatalogsOnly: Boolean = false,
-        timeoutMs: Long
+        timeoutMs: Long,
+        fastSettleMs: Long = 1_200L
     ): List<AddonSearchHit> = coroutineScope {
         val q = query.trim()
         if (q.isEmpty()) return@coroutineScope emptyList()
@@ -103,20 +108,46 @@ class AddonSearchEngine @Inject constructor(
         if (targets.isEmpty()) return@coroutineScope emptyList()
 
         val results = AtomicReferenceArray<List<AddonSearchHit>>(targets.size)
-        withTimeoutOrNull(timeoutMs) {
-            targets.mapIndexed { index, (addon, catalog) ->
-                launch(Dispatchers.IO) {
-                    val hits = try {
-                        fetch(addon, catalog, q)
-                    } catch (e: CancellationException) {
-                        throw e
-                    } catch (_: Exception) {
-                        null
-                    }
-                    if (hits != null) results.set(index, hits)
+        val gotFirstHits = AtomicBoolean(false)
+        val firstHitSignal = CompletableDeferred<Unit>()
+        val jobs = targets.mapIndexed { index, (addon, catalog) ->
+            launch(Dispatchers.IO) {
+                val hits = try {
+                    fetch(addon, catalog, q)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    null
                 }
-            }.joinAll()
+                if (hits != null) {
+                    results.set(index, hits)
+                    if (hits.isNotEmpty() && gotFirstHits.compareAndSet(false, true)) {
+                        firstHitSignal.complete(Unit)
+                    }
+                }
+            }
         }
+        val allDone = launch { jobs.joinAll() }
+        // Wait for either all catalogs to complete, or (fastSettleMs after the first non-empty hit),
+        // bounded by hard timeoutMs so one slow/dead add-on never stalls voice search for 6 s.
+        withTimeoutOrNull(timeoutMs) {
+            if (fastSettleMs in 1 until timeoutMs) {
+                val settleTimer = launch {
+                    firstHitSignal.await()
+                    delay(fastSettleMs)
+                }
+                select<Unit> {
+                    allDone.onJoin { }
+                    settleTimer.onJoin { }
+                }
+                settleTimer.cancel()
+            } else {
+                allDone.join()
+            }
+        }
+        allDone.cancel()
+        jobs.forEach { if (it.isActive) it.cancel() }
+
         val today = LocalDate.now()
         (0 until targets.size).flatMap { results.get(it).orEmpty() }
             .filter { !hideUnreleased || !it.item.isUnreleased(today) }

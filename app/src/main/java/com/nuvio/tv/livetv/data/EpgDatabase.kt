@@ -416,6 +416,119 @@ class EpgDatabase @Inject constructor(@ApplicationContext context: Context) :
         return if (out.size > limit) out.subList(0, limit).toList() else out
     }
 
+    /**
+     * Direct SQLite JOIN query for Voice Assistant EPG search across [fromMs, toMs).
+     * Scans `listings` once with SQLite LIKE and joins `chan(gid)` instead of chunking 50k+ channel keys.
+     */
+    fun searchListingsByTitle(
+        fromMs: Long,
+        toMs: Long,
+        query: String,
+        limit: Int = 64,
+        checkpoint: (() -> Unit)? = null
+    ): List<Pair<String, EpgProgram>> {
+        val clean = query.trim()
+        if (clean.isEmpty()) return emptyList()
+        val like = "%" + clean.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
+        val sqlLimit = (limit * 6).coerceIn(60, 400)
+        val out = ArrayList<Pair<String, EpgProgram>>()
+        val seen = HashSet<String>()
+        val identities = ProgrammeIdentityPool()
+        val minStart = fromMs - MAX_SHOW_MS - 3 * HOUR_MS
+        val sql = """SELECT c.ch, c.sh, l.gid, l.start, l.stop, l.title, l.ep, l.icon,
+                l.provider_id, l.provider_source, l.english_title, l.only_non_english
+            FROM listings l
+            JOIN chan c ON c.gid = l.gid
+            WHERE l.start >= ? AND l.start < ? AND l.stop > ?
+              AND (l.title LIKE ? ESCAPE '\' OR l.english_title LIKE ? ESCAPE '\')
+            ORDER BY l.start ASC
+            LIMIT $sqlLimit"""
+        readableDatabase.rawQuery(
+            sql,
+            arrayOf(minStart.toString(), (toMs + 12 * HOUR_MS).toString(), (fromMs - 12 * HOUR_MS).toString(), like, like)
+        ).use { c ->
+            var read = 0
+            while (c.moveToNext() && out.size < limit) {
+                if (read++ % 64 == 0) checkpoint?.invoke()
+                val ch = c.getString(0)
+                val shift = c.getLong(1)
+                val start = c.getLong(3) + shift
+                val stop = c.getLong(4) + shift
+                if (stop <= fromMs || start >= toMs) continue
+                val title = c.getString(5)
+                val eng = c.getString(10)?.ifEmpty { title }
+                if (!title.contains(clean, ignoreCase = true) && (eng == null || !eng.contains(clean, ignoreCase = true))) {
+                    continue
+                }
+                if (!seen.add("$ch|$start")) continue
+                out += ch to EpgProgram(
+                    startMs = start,
+                    stopMs = stop,
+                    title = title,
+                    episode = if (c.isNull(6)) null else XmltvParser.cleanEpisode(c.getString(6)),
+                    icon = if (c.isNull(7)) null else c.getString(7),
+                    providerProgramId = if (c.isNull(8)) null else c.getString(8),
+                    providerSourceIdentity = if (c.isNull(9)) null else identities.share(c.getString(9)),
+                    englishTitle = eng,
+                    onlyNonEnglishTitles = c.getInt(11) != 0
+                )
+            }
+        }
+        return out
+    }
+
+    /**
+     * Direct SQLite JOIN query returning channels that have a live programme right now at [atMs].
+     * Used by Voice Assistant `"What's on now?"` so it returns in <20 ms even with 50k+ channels.
+     */
+    fun liveNowSample(
+        atMs: Long,
+        limit: Int = 64,
+        checkpoint: (() -> Unit)? = null
+    ): List<Pair<String, EpgProgram>> {
+        val sqlLimit = (limit * 6).coerceIn(60, 400)
+        val out = ArrayList<Pair<String, EpgProgram>>()
+        val seen = HashSet<String>()
+        val identities = ProgrammeIdentityPool()
+        val minStart = atMs - MAX_SHOW_MS - 3 * HOUR_MS
+        val sql = """SELECT c.ch, c.sh, l.gid, l.start, l.stop, l.title, l.ep, l.icon,
+                l.provider_id, l.provider_source, l.english_title, l.only_non_english
+            FROM listings l
+            JOIN chan c ON c.gid = l.gid
+            WHERE l.start >= ? AND (l.start + c.sh) <= ? AND (l.stop + c.sh) > ?
+            ORDER BY l.start DESC
+            LIMIT $sqlLimit"""
+        readableDatabase.rawQuery(
+            sql,
+            arrayOf(minStart.toString(), atMs.toString(), atMs.toString())
+        ).use { c ->
+            var read = 0
+            while (c.moveToNext() && out.size < limit) {
+                if (read++ % 64 == 0) checkpoint?.invoke()
+                val ch = c.getString(0)
+                val shift = c.getLong(1)
+                val start = c.getLong(3) + shift
+                val stop = c.getLong(4) + shift
+                if (start > atMs || stop <= atMs) continue
+                if (!seen.add(ch)) continue
+                val title = c.getString(5)
+                val eng = c.getString(10)?.ifEmpty { title }
+                out += ch to EpgProgram(
+                    startMs = start,
+                    stopMs = stop,
+                    title = title,
+                    episode = if (c.isNull(6)) null else XmltvParser.cleanEpisode(c.getString(6)),
+                    icon = if (c.isNull(7)) null else c.getString(7),
+                    providerProgramId = if (c.isNull(8)) null else c.getString(8),
+                    providerSourceIdentity = if (c.isNull(9)) null else identities.share(c.getString(9)),
+                    englishTitle = eng,
+                    onlyNonEnglishTitles = c.getInt(11) != 0
+                )
+            }
+        }
+        return out
+    }
+
     private fun lightProgram(c: Cursor, shift: Long, identities: ProgrammeIdentityPool) = EpgProgram(
         startMs = c.getLong(1) + shift,
         stopMs = c.getLong(2) + shift,

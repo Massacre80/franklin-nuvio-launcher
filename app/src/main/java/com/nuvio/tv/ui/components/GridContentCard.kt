@@ -70,7 +70,8 @@ fun GridContentCard(
     posterCardStyle: PosterCardStyle = PosterCardDefaults.Style,
     showLabel: Boolean = true,
     showLogo: Boolean = false,
-    imageCrossfade: Boolean = true,
+    /** Off by default: a fade per tile is an extra blended draw for each poster that loads while a grid scrolls. */
+    imageCrossfade: Boolean = false,
     isWatched: Boolean = false,
     focusRequester: FocusRequester? = null,
     upFocusRequester: FocusRequester? = null,
@@ -269,7 +270,7 @@ fun GridContentCard(
                         val logoRequest = remember(item.logo) {
                             ImageRequest.Builder(context)
                                 .data(item.logo)
-                                .crossfade(true)
+                                .crossfade(false)
                                 .build()
                         }
                         AsyncImage(
@@ -330,7 +331,7 @@ fun GridContentCard(
                     val logoRequest = remember(item.logo) {
                         ImageRequest.Builder(context)
                             .data(item.logo)
-                            .crossfade(true)
+                            .crossfade(false)
                             .build()
                     }
                     AsyncImage(

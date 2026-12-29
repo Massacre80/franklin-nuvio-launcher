@@ -238,6 +238,10 @@ fun CastSection(
         }
 
         LazyRow(
+            // Cards half a screen either side stay composed: a step along the row composes nothing.
+            cacheWindow = remember {
+                androidx.compose.foundation.lazy.layout.LazyLayoutCacheWindow(aheadFraction = 0.5f, behindFraction = 0.5f)
+            },
             modifier = Modifier
                 .fillMaxWidth()
                 .then(if (sectionFocusRequester != null) Modifier.focusRequester(sectionFocusRequester) else Modifier)

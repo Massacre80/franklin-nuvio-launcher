@@ -2,14 +2,13 @@ package com.nuvio.tv.ui.theme
 
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.Easing
-import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.LinearOutSlowInEasing
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.SpringSpec
 import androidx.compose.animation.core.TweenSpec
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.runtime.Immutable
+import com.jio.franklin.ui.motion.FranklinMotion
 
 @Immutable
 data class NuvioMotionDurations(
@@ -59,40 +58,44 @@ data class NuvioFocusTokens(
     val longPressRepeatMillis: Long
 )
 
+/**
+ * Legacy launcher motion facade bridged onto [FranklinMotion] so every remaining screen still
+ * referencing [NuvioMotion] shares the exact same crisp TV durations and front-loaded curves.
+ */
 object NuvioMotion {
     val tokens = NuvioMotionTokens(
         durations = NuvioMotionDurations(
             instant = 0,
-            quick = 125,
-            fast = 180,
-            medium = 350,
-            slow = 450,
-            overlay = 400,
-            sidebarLabelIn = 125,
-            sidebarLabelOut = 145,
-            sidebarPanelIn = 345,
-            sidebarPanelOut = 385,
-            sidebarBloomOut = 395,
-            sidebarEnter = 385,
-            sidebarExit = 145,
-            hero = 450,
+            quick = FranklinMotion.Duration.ExitFast,
+            fast = FranklinMotion.Duration.Instant,
+            medium = FranklinMotion.Duration.Quick,
+            slow = FranklinMotion.Duration.Base,
+            overlay = FranklinMotion.Duration.Quick,
+            sidebarLabelIn = FranklinMotion.Duration.ExitFast,
+            sidebarLabelOut = FranklinMotion.Duration.ExitFast,
+            sidebarPanelIn = FranklinMotion.Duration.Base,
+            sidebarPanelOut = FranklinMotion.Duration.Instant,
+            sidebarBloomOut = FranklinMotion.Duration.Instant,
+            sidebarEnter = FranklinMotion.Duration.Base,
+            sidebarExit = FranklinMotion.Duration.ExitFast,
+            hero = FranklinMotion.Duration.Slow,
             shimmer = 1200
         ),
         easings = NuvioMotionEasings(
-            standard = FastOutSlowInEasing,
-            emphasized = CubicBezierEasing(0.2f, 0f, 0f, 1f),
-            decelerate = LinearOutSlowInEasing,
+            standard = FranklinMotion.Ease.Standard,
+            emphasized = FranklinMotion.Ease.Snappy,
+            decelerate = FranklinMotion.Ease.Entrance,
             accelerate = CubicBezierEasing(0.4f, 0f, 1f, 1f)
         ),
-        focusScale = 1.02f,
-        selectedScale = 1.01f,
-        pressedScale = 0.98f,
+        focusScale = 1.04f,
+        selectedScale = 1.02f,
+        pressedScale = 0.96f,
         reducedMotionScale = 1f
     )
 
-    fun <T> quickTween(): TweenSpec<T> = tween(tokens.durations.quick, easing = tokens.easings.standard)
+    fun <T> quickTween(): TweenSpec<T> = tween(tokens.durations.quick, easing = tokens.easings.emphasized)
 
-    fun <T> focusTween(): TweenSpec<T> = tween(tokens.durations.fast, easing = tokens.easings.standard)
+    fun <T> focusTween(): TweenSpec<T> = tween(tokens.durations.fast, easing = tokens.easings.emphasized)
 
     fun <T> mediumTween(): TweenSpec<T> = tween(tokens.durations.medium, easing = tokens.easings.standard)
 
@@ -100,7 +103,7 @@ object NuvioMotion {
 
     fun <T> focusSpring(): SpringSpec<T> = spring(
         dampingRatio = Spring.DampingRatioNoBouncy,
-        stiffness = Spring.StiffnessMediumLow
+        stiffness = Spring.StiffnessMedium
     )
 }
 

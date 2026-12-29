@@ -368,8 +368,6 @@
     <string name="appearance_amoled_mode_subtitle">Teljesen fekete háttér használata az alkalmazásban</string>
     <string name="appearance_amoled_surfaces_mode">Teljesen fekete felületek</string>
     <string name="appearance_amoled_surfaces_mode_subtitle">A kártyák, panelek és konténerek is legyenek teljesen feketék</string>
-    <string name="appearance_startup_splash">Indítóképernyő</string>
-    <string name="appearance_startup_splash_subtitle">Logó és töltésjelző megjelenítése a profil kiválasztása után</string>
     <string name="ambient_mode_title">Ambient mód</string>
     <string name="ambient_mode_subtitle">Borítóképek megjelenítése a katalógusaidból, amíg a TV tétlen</string>
     <string name="ambient_mode_enabled_subtitle">Háttérképek töltik ki a képernyőt, ha egy ideig nem használod a távirányítót</string>
@@ -1150,7 +1148,6 @@
     <string name="layout_reset_default">Visszaállítás alapértelmezettre</string>
     <string name="layout_custom">Egyéni</string>
     <string name="layout_custom_poster_title">Egyéni poszterforrás</string>
-    <string name="layout_custom_poster_description">Adj meg egy külső szolgáltatásból származó poszter-URL-mintát. Ha egy helyőrzőnek nincs értéke egy adott címhez, a Nuvio az eredeti posztert használja.</string>
     <string name="layout_custom_poster_clear">Törlés</string>
     <string name="layout_custom_poster_active">✓ Egyéni poszterforrás használatban</string>
     <string name="layout_custom_poster_qr">Beállítás telefonon</string>
@@ -1303,7 +1300,6 @@
     <string name="debrid_prepare_instant_playback">Linkek előkészítése</string>
     <string name="debrid_prepare_instant_playback_description">Lejátszható linkek feloldása a lejátszás indítása előtt.</string>
     <string name="debrid_prepare_stream_count">Előkészítendő linkek száma</string>
-    <string name="debrid_prepare_stream_count_warning">Lehetőleg alacsony értéket használj. A csatlakoztatott szolgáltatások korlátozhatják (rate-limit), hogy egy adott időszakon belül hány link oldható fel. Egy film vagy epizód adatlapjának megnyitása is beleszámíthat ezekbe a korlátokba – még akkor is, ha nem nyomsz a Lejátszás gombra –, mert a Nuvio előre előkészíti a linkeket.</string>
     <string name="debrid_prepare_count_one">1 link</string>
     <string name="debrid_prepare_count_many">%1$d link</string>
     <string name="debrid_stream_max_results_title">Maximális találatszám</string>

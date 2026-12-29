@@ -22,9 +22,8 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.MoreVert
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.MenuDefaults
+import com.jio.franklin.ui.components.FranklinActionMenu
+import com.jio.franklin.ui.components.FranklinMenuAction
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -70,23 +69,6 @@ internal fun ServerOptionsMenuHost(
     var expanded by remember { mutableStateOf(false) }
     var showConnectionDialog by remember { mutableStateOf(false) }
     var showOfficialConfirmation by remember { mutableStateOf(false) }
-    val firstMenuItemFocusRequester = remember { FocusRequester() }
-
-    LaunchedEffect(expanded) {
-        if (expanded) {
-            var focused = firstMenuItemFocusRequester.requestFocusAfterFrames(frames = 3)
-            var attempt = 0
-            while (!focused && attempt < 3) {
-                delay(32)
-                focused = runCatching { firstMenuItemFocusRequester.requestFocus() }.getOrDefault(false)
-                attempt++
-            }
-            if (focused) {
-                delay(48)
-                runCatching { firstMenuItemFocusRequester.requestFocus() }
-            }
-        }
-    }
 
     Box(modifier = modifier) {
         IconButton(
@@ -108,43 +90,35 @@ internal fun ServerOptionsMenuHost(
             )
         }
 
-        DropdownMenu(
-            expanded = expanded,
-            onDismissRequest = { expanded = false },
-            offset = DpOffset(x = 0.dp, y = 12.dp),
-            modifier = Modifier.width(320.dp),
-            shape = RoundedCornerShape(14.dp),
-            containerColor = NuvioTheme.colors.BackgroundCard,
-            tonalElevation = 0.dp,
-            shadowElevation = NuvioTheme.spacing.sm,
-            border = BorderStroke(NuvioTheme.spacing.hairline, NuvioTheme.colors.Border)
-        ) {
-            if (uiState.activeServer.isCustom) {
-                ServerMenuItem(
-                    text = stringResource(R.string.server_options_use_official),
-                    modifier = Modifier.focusRequester(firstMenuItemFocusRequester),
-                    onClick = {
-                        expanded = false
-                        showOfficialConfirmation = true
-                    }
+        if (expanded) {
+            val useOfficialLabel = stringResource(R.string.server_options_use_official)
+            val customLabel = stringResource(
+                if (uiState.activeServer.isCustom) R.string.server_options_change_custom
+                else R.string.server_options_connect_custom
+            )
+            val actions = buildList {
+                if (uiState.activeServer.isCustom) {
+                    add(
+                        FranklinMenuAction(
+                            label = useOfficialLabel,
+                            onClick = { showOfficialConfirmation = true }
+                        )
+                    )
+                }
+                add(
+                    FranklinMenuAction(
+                        label = customLabel,
+                        onClick = {
+                            viewModel.resetDiscovery()
+                            showConnectionDialog = true
+                        }
+                    )
                 )
             }
-            ServerMenuItem(
-                text = if (uiState.activeServer.isCustom) {
-                    stringResource(R.string.server_options_change_custom)
-                } else {
-                    stringResource(R.string.server_options_connect_custom)
-                },
-                modifier = if (uiState.activeServer.isCustom) {
-                    Modifier
-                } else {
-                    Modifier.focusRequester(firstMenuItemFocusRequester)
-                },
-                onClick = {
-                    expanded = false
-                    viewModel.resetDiscovery()
-                    showConnectionDialog = true
-                }
+            FranklinActionMenu(
+                sections = listOf(actions),
+                onDismiss = { expanded = false },
+                width = 320.dp
             )
         }
     }
@@ -174,43 +148,6 @@ internal fun ServerOptionsMenuHost(
             }
         )
     }
-}
-
-@Composable
-private fun ServerMenuItem(
-    text: String,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier
-) {
-    var isFocused by remember { mutableStateOf(false) }
-    val itemColor = if (isFocused) NuvioTheme.colors.OnSecondary else NuvioTheme.colors.TextPrimary
-
-    DropdownMenuItem(
-        modifier = modifier
-            .fillMaxWidth()
-            .padding(horizontal = 6.dp, vertical = NuvioTheme.spacing.xxs)
-            .background(
-                color = if (isFocused) NuvioTheme.colors.Secondary else Color.Transparent,
-                shape = RoundedCornerShape(10.dp)
-            )
-            .border(
-                width = if (isFocused) NuvioTheme.spacing.xxs else NuvioTheme.spacing.hairline,
-                color = if (isFocused) NuvioTheme.colors.FocusRing else Color.Transparent,
-                shape = RoundedCornerShape(10.dp)
-            )
-            .onFocusChanged { state -> isFocused = state.isFocused || state.hasFocus },
-        text = {
-            Text(
-                text = text,
-                color = itemColor,
-                style = MaterialTheme.typography.titleSmall,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-        },
-        onClick = onClick,
-        colors = MenuDefaults.itemColors(textColor = itemColor)
-    )
 }
 
 @Composable

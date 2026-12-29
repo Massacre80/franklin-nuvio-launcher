@@ -37,10 +37,12 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import com.nuvio.tv.ui.input.Button
-import androidx.tv.material3.ButtonDefaults
+import com.jio.franklin.ui.components.FranklinButtonGroup
+import com.jio.franklin.ui.components.FranklinButtonSize
+import com.jio.franklin.ui.components.FranklinConnectedButton
+import com.jio.franklin.ui.icons.FranklinHugeIcons
+import com.jio.franklin.ui.theme.FranklinShapes
 import androidx.tv.material3.ExperimentalTvMaterial3Api
-import androidx.tv.material3.Icon
 import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.Text
 import com.nuvio.tv.R
@@ -149,48 +151,44 @@ private fun CalendarHeader(
     }
 }
 
-@OptIn(ExperimentalTvMaterial3Api::class)
 @Composable
 private fun ViewModeSwitcher(
     selected: CalendarViewMode,
     selectedRequester: FocusRequester,
     onSelected: (CalendarViewMode) -> Unit
 ) {
-    Row(horizontalArrangement = Arrangement.spacedBy(NuvioTheme.spacing.sm)) {
-        CalendarViewMode.entries.forEach { mode ->
+    val contentFocus = com.nuvio.tv.LocalContentFocusRequester.current
+    val modes = CalendarViewMode.entries
+    FranklinButtonGroup {
+        modes.forEachIndexed { index, mode ->
             val isSelected = mode == selected
-            Button(
-                onClick = { if (!isSelected) onSelected(mode) },
-                colors = ButtonDefaults.colors(
-                    containerColor = if (isSelected) NuvioTheme.colors.FocusBackground else NuvioTheme.colors.BackgroundCard,
-                    contentColor = NuvioTheme.colors.TextPrimary
+            FranklinConnectedButton(
+                text = stringResource(
+                    when (mode) {
+                        CalendarViewMode.MONTH -> R.string.calendar_view_month
+                        CalendarViewMode.AGENDA -> R.string.calendar_view_agenda
+                    }
                 ),
+                leadingIcon = when (mode) {
+                    CalendarViewMode.MONTH -> FranklinHugeIcons.Calendar
+                    CalendarViewMode.AGENDA -> Icons.Default.ViewAgenda
+                },
+                position = FranklinShapes.groupPosition(index, modes.size),
+                selected = isSelected,
+                size = FranklinButtonSize.Compact,
+                onClick = { if (!isSelected) onSelected(mode) },
                 modifier = Modifier
-                    .then(if (isSelected) Modifier.focusRequester(selectedRequester) else Modifier)
+                    .then(
+                        if (isSelected) Modifier
+                            .focusRequester(selectedRequester)
+                            .focusRequester(contentFocus)
+                        else Modifier
+                    )
                     .semantics {
                         role = Role.Tab
                         this.selected = isSelected
                     }
-            ) {
-                Icon(
-                    imageVector = when (mode) {
-                        CalendarViewMode.MONTH -> Icons.Default.CalendarViewMonth
-                        CalendarViewMode.AGENDA -> Icons.Default.ViewAgenda
-                    },
-                    contentDescription = null,
-                    modifier = Modifier.size(18.dp)
-                )
-                Spacer(modifier = Modifier.width(NuvioTheme.spacing.sm))
-                Text(
-                    text = stringResource(
-                        when (mode) {
-                            CalendarViewMode.MONTH -> R.string.calendar_view_month
-                            CalendarViewMode.AGENDA -> R.string.calendar_view_agenda
-                        }
-                    ),
-                    style = MaterialTheme.typography.labelLarge
-                )
-            }
+            )
         }
     }
 }

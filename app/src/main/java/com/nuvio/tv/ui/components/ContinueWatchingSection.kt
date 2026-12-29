@@ -3,7 +3,10 @@ package com.nuvio.tv.ui.components
 import com.nuvio.tv.domain.model.isSeriesLikeType
 import com.nuvio.tv.ui.screens.home.LocalHomeContinueWatchingDownload
 import com.nuvio.tv.ui.screens.home.contentType
+import com.nuvio.tv.ui.screens.detail.requestFocusAfterFrames
 import com.nuvio.tv.ui.screens.home.continueWatchingItemKey
+import com.nuvio.tv.ui.util.FocusNeighborAfterRemoval
+import com.nuvio.tv.ui.util.PendingRemovalFocus
 
 import android.view.KeyEvent as AndroidKeyEvent
 import androidx.compose.foundation.BorderStroke
@@ -167,7 +170,12 @@ fun ContinueWatchingSection(
 
     var lastFocusedIndex by lastFocusedIndexState
     var lastRequestedFocusIndex by remember { mutableIntStateOf(-1) }
-    var pendingFocusIndex by remember { mutableStateOf<Int?>(null) }
+    val pendingRemovalFocus = remember { mutableStateOf<PendingRemovalFocus?>(null) }
+    fun expectRemoval(item: ContinueWatchingItem) {
+        val key = continueWatchingItemKey(item)
+        val index = items.indexOfFirst { continueWatchingItemKey(it) == key }
+        if (index >= 0) pendingRemovalFocus.value = PendingRemovalFocus(key, index)
+    }
     var optionsItem by remember { mutableStateOf<ContinueWatchingItem?>(null) }
 
     // Restore focus to specific item if requested
@@ -311,8 +319,7 @@ fun ContinueWatchingSection(
             item = menuItem,
             onDismiss = { optionsItem = null },
             onRemove = {
-                val targetIndex = if (items.size <= 1) null else minOf(lastFocusedIndex, items.size - 2)
-                pendingFocusIndex = targetIndex
+                expectRemoval(menuItem)
                 onRemoveItem(menuItem)
                 optionsItem = null
             },
@@ -330,29 +337,20 @@ fun ContinueWatchingSection(
                 optionsItem = null
             },
             onMarkWatched = {
-                pendingFocusIndex = if (items.size <= 1) null else minOf(lastFocusedIndex, items.lastIndex)
+                expectRemoval(menuItem)
                 onMarkWatched(menuItem)
                 optionsItem = null
             }
         )
     }
 
-    LaunchedEffect(items.size, pendingFocusIndex) {
-        val target = pendingFocusIndex
-        if (target != null && target >= 0) {
-            val requester = focusRequesters[target]
-            if (requester != null) {
-                var focused = false
-                for (attempt in 0 until 3) {
-                    withFrameNanos { }
-                    focused = runCatching { requester.requestFocus() }.isSuccess
-                    if (focused) break
-                }
-                if (focused) {
-                    lastRequestedFocusIndex = target
-                }
-            }
-            pendingFocusIndex = null
+    FocusNeighborAfterRemoval(pendingRemovalFocus, items.map(::continueWatchingItemKey)) { target ->
+        if (listState.layoutInfo.visibleItemsInfo.none { it.index == target }) {
+            runCatching { listState.scrollToItem(target) }
+        }
+        withFrameNanos { }
+        if (focusRequesters[target]?.requestFocusAfterFrames(1) == true) {
+            lastRequestedFocusIndex = target
         }
     }
 }

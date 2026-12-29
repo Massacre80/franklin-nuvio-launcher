@@ -61,6 +61,11 @@ internal class ScreensaverSources(private val context: Context, private val entr
         // read their disk caches first and keep their own network schedule.
         runCatching { entry.screensaverCalendar().start() }
         runCatching { entry.screensaverSports().start() }
+        runCatching { entry.screensaverSports().setDreaming(true) }
+    }
+
+    fun stop() {
+        runCatching { entry.screensaverSports().setDreaming(false) }
     }
 
     /** True when the 12-hour popular catalogue cache is missing, corrupt, or expired. */
@@ -87,7 +92,10 @@ internal class ScreensaverSources(private val context: Context, private val entr
         out += cal
 
         val tasteGenres = buildTasteProfile(cw + watched)
-        out += popularArt(allowNetwork, tasteGenres)
+        // A title already there as personal art isn't shown a second time as a popular one.
+        out += popularArt(allowNetwork, tasteGenres).filter { p ->
+            normalizeTitle(p.title) !in seenTitles && imdbOf(p.imageUrl)?.let { it !in seenIds } != false
+        }
         out += ArtLayerStore.PACK.map {
             ArtItem(it.key, ArtSource.PACK, null, null, it.credit, it.title)
         }
@@ -97,7 +105,7 @@ internal class ScreensaverSources(private val context: Context, private val entr
     private fun calendarArt(seenTitles: MutableSet<String>): List<ArtItem> {
         val now = System.currentTimeMillis()
         val until = now + 7 * DAY_MS
-        val wanted = setOf(CalendarReason.BELL, CalendarReason.LIBRARY, CalendarReason.WATCHING)
+        val wanted = PLANNED_REASONS
         return entry.screensaverCalendar().state.value.entries.asSequence()
             .filter { it.kind != CalendarKind.GAME && !it.background.isNullOrBlank() && !it.watched }
             .filter { e -> e.reasons.any { it in wanted } }
@@ -126,12 +134,23 @@ internal class ScreensaverSources(private val context: Context, private val entr
     ): List<ArtItem> = runCatching {
         val out = ArrayList<ArtItem>()
         val cache = entry.screensaverContinueWatching()
+        val recentProgress = withTimeoutOrNull(DATASTORE_TIMEOUT_MS) {
+            entry.screensaverWatchProgress().allProgress.first()
+        }.orEmpty()
+        // Home writes its Continue Watching list only while it is on screen; what was finished
+        // since (the player closed straight into the screensaver) is taken out here.
+        val latest = recentProgress.groupBy { it.contentId.lowercase(Locale.ROOT) }
+            .mapValues { (_, list) -> list.maxBy { it.lastWatched } }
 
         cache.getInProgressSnapshot()
             .sortedByDescending { it.lastWatched }
+            .filter { p ->
+                val l = latest[p.contentId.lowercase(Locale.ROOT)]
+                !(l != null && l.lastWatched > p.lastWatched && l.isCompleted())
+            }
             .take(4)
             .forEach { p ->
-                val url = p.backdrop?.takeIf { it.isNotBlank() }?.let(::hiRes) ?: return@forEach
+                val url = artUrl(p.backdrop, p.contentId) ?: return@forEach
                 seenIds.add(p.contentId.lowercase(Locale.ROOT))
                 seenTitles.add(normalizeTitle(p.name))
                 out += ArtItem(
@@ -153,7 +172,7 @@ internal class ScreensaverSources(private val context: Context, private val entr
             .forEach { n ->
                 val idKey = n.contentId.lowercase(Locale.ROOT)
                 if (idKey in seenIds) return@forEach
-                val url = n.backdrop?.takeIf { it.isNotBlank() }?.let(::hiRes) ?: return@forEach
+                val url = artUrl(n.backdrop, n.contentId) ?: return@forEach
                 seenIds.add(idKey)
                 seenTitles.add(normalizeTitle(n.name))
                 out += ArtItem(
@@ -169,17 +188,14 @@ internal class ScreensaverSources(private val context: Context, private val entr
             }
 
         // Catch freshly paused items in WatchProgressPreferences even before Home enriches its CW cache.
-        val recentProgress = withTimeoutOrNull(DATASTORE_TIMEOUT_MS) {
-            entry.screensaverWatchProgress().allProgress.first()
-        }.orEmpty()
-        recentProgress.asSequence()
+        latest.values.asSequence()
             .filter { it.isInProgress() }
             .sortedByDescending { it.lastWatched }
             .forEach { wp ->
                 if (out.size >= MAX_CONTINUE_WATCHING) return@forEach
                 val idKey = wp.contentId.lowercase(Locale.ROOT)
                 if (idKey in seenIds) return@forEach
-                val url = wp.backdrop?.takeIf { it.isNotBlank() }?.let(::hiRes) ?: return@forEach
+                val url = artUrl(wp.backdrop, wp.contentId) ?: return@forEach
                 seenIds.add(idKey)
                 seenTitles.add(normalizeTitle(wp.name))
                 out += ArtItem(
@@ -225,10 +241,7 @@ internal class ScreensaverSources(private val context: Context, private val entr
                 val cached = resolveWatchedMeta(wp.contentId, wp.contentType, metaCache, allowNetwork)?.also {
                     if (it.second) metaCacheDirty = true
                 }?.first
-                val rawBg = wp.backdrop?.takeIf { it.isNotBlank() }
-                    ?: cached?.optString("background")?.takeIf { it.isNotBlank() }
-                    ?: return@forEach
-                val url = hiRes(rawBg)
+                val url = artUrl(wp.backdrop, wp.contentId, cached?.optString("background")) ?: return@forEach
                 val logo = wp.logo?.takeIf { it.isNotBlank() }
                     ?: cached?.optString("logo")?.takeIf { it.isNotBlank() }
                 val genres = cached?.let(::parseGenres).orEmpty()
@@ -455,6 +468,25 @@ internal class ScreensaverSources(private val context: Context, private val entr
     private fun yearOf(releaseInfo: String?): String? =
         releaseInfo?.let { YEAR_REGEX.find(it)?.value }
 
+    /** "tt1234567" out of a metahub address or a content id, lower case. */
+    private fun imdbOf(text: String?): String? = text?.let { IMDB_REGEX.find(it)?.value?.lowercase(Locale.ROOT) }
+
+    /**
+     * The full-screen picture for a title. An episode's still (780 px wide, a frame of that one
+     * episode) is never used as the art: the show's own background is, from [known] or by its id.
+     */
+    private fun artUrl(raw: String?, contentId: String, known: String? = null): String? {
+        val given = raw?.takeIf { it.isNotBlank() }
+        val picked = when {
+            given != null && !isEpisodeStill(given) -> given
+            !known.isNullOrBlank() -> known
+            else -> imdbOf(contentId)?.let { "https://images.metahub.space/background/large/$it/img" } ?: given
+        }
+        return picked?.let(::hiRes)
+    }
+
+    private fun isEpisodeStill(url: String): Boolean = "episodes.metahub.space" in url
+
     private fun normalizeTitle(title: String): String =
         title.trim().lowercase(Locale.ROOT)
 
@@ -469,27 +501,78 @@ internal class ScreensaverSources(private val context: Context, private val entr
         return listOfNotNull(year, genre, runtime).joinToString(" · ").ifBlank { null }
     }
 
-    /** The live followed game (scoreboard), the left corner note and the next followed game. */
-    fun context(currentArt: ArtItem?): ScreensaverContext {
+    /** Each live followed game's score as last seen, to tell a wicket or a goal when it changes. */
+    private val lastTally = HashMap<String, Pair<String, Int>>()
+    private var lastEvent: Triple<String, String, Long>? = null
+    /** The followed games that were live at the last look, to catch the one that just ended. */
+    private var wasLive: Set<String> = emptySet()
+    private var result: Pair<String, Long>? = null
+    /** How many followed games were live at the last look. */
+    @Volatile var liveCount = 0
+        private set
+
+    /** The followed games' changes, for the screensaver to redraw its score as soon as one arrives. */
+    fun sportsChanges(): kotlinx.coroutines.flow.Flow<Any> =
+        runCatching { entry.screensaverSports().known }.getOrNull() ?: kotlinx.coroutines.flow.emptyFlow()
+
+    /**
+     * The live followed game (scoreboard), the note every layout carries and the next followed
+     * game. With several games live, [noteTurn] and [boardTurn] say whose turn it is on the note
+     * and on the scoreboard.
+     */
+    @Synchronized
+    fun context(currentArt: ArtItem?, noteTurn: Int = 0, boardTurn: Int = 0): ScreensaverContext {
         val now = System.currentTimeMillis()
         val sports = runCatching { entry.screensaverSports() }.getOrNull()
         val follows = sports?.follows?.value ?: SportsFollows()
-        val mine = if (sports == null || follows.teams.isEmpty() && follows.leagues.isEmpty()) emptyList() else
+        val settings = runCatching { sports?.settings?.value }.getOrNull()
+        // Sports switched off in Settings: none of it here either.
+        val sportsOn = sports != null && settings?.showInSidebar != false
+        val hideScores = settings?.hideScores == true
+        val mine = if (!sportsOn || follows.teams.isEmpty() && follows.leagues.isEmpty()) emptyList() else
             sports.known.value.filter { ev -> isFollowed(ev, follows) }
-        val live = mine.filter { it.state == GameState.LIVE }.minByOrNull { it.startMs }
+        val lives = mine.filter { it.state == GameState.LIVE }.sortedBy { it.startMs }
+        val live = lives.getOrNull(Math.floorMod(noteTurn, lives.size.coerceAtLeast(1)))
+        val boardGame = lives.getOrNull(Math.floorMod(boardTurn, lives.size.coerceAtLeast(1)))
+        if (!hideScores) lives.forEach { noteScoring(it, now) }
+        lastTally.keys.retainAll(lives.mapTo(HashSet()) { it.id })
+        // A game that was live at the last look and is over now: its result stays up for a while.
+        val liveIds = lives.mapTo(HashSet()) { it.id }
+        (wasLive - liveIds).firstOrNull { id -> mine.any { it.id == id && it.state == GameState.POST } }
+            ?.let { result = it to now + RESULT_HOLD_MS }
+        wasLive = liveIds
+        liveCount = lives.size
+        val ended = result?.takeIf { now < it.second }?.let { r -> mine.firstOrNull { it.id == r.first && it.state == GameState.POST } }
+        // No fresh answer from the scores service for a while: the number may be old.
+        val updatedAt = runCatching { sports?.updatedAt?.value }.getOrNull() ?: 0L
+        val stale = updatedAt > 0L && now - updatedAt > STALE_MS
         val next = mine.filter { it.state == GameState.PRE && it.startMs in now..(now + 7 * DAY_MS) }.minByOrNull { it.startMs }
-        val liveGame = live?.let(::liveGame)
+        // "Hide scores": the game is still named as on now, without its score or the scoreboard.
+        val liveGame = if (hideScores) null else boardGame?.let(::liveGame)
+        val planned = nextPlanned(currentArt)
         val left = when {
             live != null -> ContextNote(
                 eyebrow = "Live · " + headline(live),
-                line = scoreLine(live),
+                line = if (hideScores) versus(live) else scoreLine(live),
                 live = true,
+                short = if (hideScores) versus(live) else shortScore(live),
+                tag = if (hideScores || sport(live) == Sport.CRICKET) null else live.status?.takeIf { it.isNotBlank() && it.length <= 10 },
+                stale = stale,
+                eventTag = lastEvent?.takeIf { it.first == live.id && now - it.third < EVENT_SHOW_MS }?.second,
+                eventAt = lastEvent?.takeIf { it.first == live.id }?.third ?: 0L,
             )
-            next != null -> ContextNote(
+            ended != null && !hideScores -> ContextNote(
+                eyebrow = "Result · " + headline(ended),
+                line = scoreLine(ended),
+                short = shortScore(ended, both = true),
+                tag = "Result",
+            )
+            // Whichever comes first: the next followed game or the next episode / film.
+            next != null && (planned == null || next.startMs <= planned.first) -> ContextNote(
                 eyebrow = listOfNotNull(whenLabel(next.startMs), leagueShort(next)).joinToString(" · "),
                 line = versus(next),
             )
-            else -> nextPlanned(currentArt)
+            else -> planned?.second
         }
         val nextLive = next?.let {
             ContextNote("Next live", versus(it) + "  " + listOfNotNull(leagueName(it), whenLabel(it.startMs)).joinToString(" · "))
@@ -497,15 +580,31 @@ internal class ScreensaverSources(private val context: Context, private val entr
         return ScreensaverContext(live = liveGame, left = left, nextLive = nextLive)
     }
 
-    private fun nextPlanned(currentArt: ArtItem?): ContextNote? {
+    /**
+     * The next episode or film coming up in the week ahead (belled, in the Library, being watched
+     * or followed through a list), with the time it is due. Ones with only a day known (streaming
+     * releases) count from the start of that day.
+     */
+    private fun nextPlanned(currentArt: ArtItem?): Pair<Long, ContextNote>? {
         val now = System.currentTimeMillis()
-        val e = runCatching { entry.screensaverCalendar().state.value.entries }.getOrDefault(emptyList()).asSequence()
-            .filter { it.kind != CalendarKind.GAME && it.followed && !it.watched }
-            .filter { (it.airMs ?: 0L) in now..(now + 7 * DAY_MS) }
+        val today = LocalDate.now(zone)
+        val best = runCatching { entry.screensaverCalendar().state.value.entries }.getOrDefault(emptyList()).asSequence()
+            .filter { it.kind != CalendarKind.GAME && !it.watched }
+            .filter { e -> e.reasons.any { it in PLANNED_REASONS } }
             .filter { currentArt?.title != it.title }
-            .minByOrNull { it.airMs ?: Long.MAX_VALUE } ?: return null
-        return ContextNote(
-            eyebrow = listOfNotNull(whenLabel(e.airMs!!), e.episodeCode?.replace(" · ", " ")).joinToString(" · "),
+            .mapNotNull { e ->
+                val at = e.airMs
+                when {
+                    at != null -> if (at in now..(now + 7 * DAY_MS)) at to e else null
+                    e.day < today || e.day > today.plusDays(7) -> null
+                    else -> maxOf(now, e.day.atStartOfDay(zone).toInstant().toEpochMilli()) to e
+                }
+            }
+            .minByOrNull { it.first } ?: return null
+        val e = best.second
+        val whenText = e.airMs?.let { whenLabel(it) } ?: dayLabel(e.day)
+        return best.first to ContextNote(
+            eyebrow = listOfNotNull(whenText, e.episodeCode?.replace(" · ", " ")).joinToString(" · "),
             line = e.title,
         )
     }
@@ -526,13 +625,57 @@ internal class ScreensaverSources(private val context: Context, private val entr
         return listOfNotNull(scores, ev.status?.takeIf { it.isNotBlank() }).joinToString("  ·  ")
     }
 
+    /** The batting side in cricket (onOffense, or the one with the latest innings). */
+    private fun battingSide(sides: List<Side>): Side =
+        sides.firstOrNull { it.onOffense } ?: sides.lastOrNull { !it.score.isNullOrBlank() } ?: sides[0]
+
+    private fun abbr(s: Side): String = s.team.abbr.ifBlank { s.team.name }
+
+    /**
+     * The score in a few words: cricket "IND 245/6 42.3 ov" (the batting side; [both] sides for a
+     * result), every other game "ARS 2 – 1 CHE".
+     */
+    private fun shortScore(ev: SportsEvent, both: Boolean = false): String {
+        val sides = ordered(ev)
+        if (sides.size != 2) return scoreLine(ev)
+        if (sport(ev) == Sport.CRICKET) {
+            fun one(s: Side): String {
+                val (big, rest) = splitScore(s.score)
+                return listOfNotNull(abbr(s), big, rest.takeIf { !both }).joinToString(" ")
+            }
+            return if (both) sides.joinToString("  ·  ") { one(it) } else one(battingSide(sides))
+        }
+        val a = sides[0]; val b = sides[1]
+        return "${abbr(a)} ${splitScore(a.score).first ?: "0"} – ${splitScore(b.score).first ?: "0"} ${abbr(b)}"
+    }
+
+    /** Remembers [ev]'s score and marks a wicket (cricket) or a goal (football, hockey) when it went up. */
+    private fun noteScoring(ev: SportsEvent, now: Long) {
+        val sides = ordered(ev)
+        if (sides.size != 2) return
+        val (who, count, word) = when (sport(ev)) {
+            Sport.CRICKET -> {
+                val bat = battingSide(sides)
+                val wickets = bat.score?.substringAfter('/', "")?.takeWhile(Char::isDigit)?.toIntOrNull() ?: return
+                Triple(bat.team.id, wickets, "Wicket")
+            }
+            Sport.FOOTBALL, Sport.HOCKEY -> {
+                val goals = sides.sumOf { splitScore(it.score).first?.toIntOrNull() ?: 0 }
+                Triple("", goals, "Goal")
+            }
+            else -> return
+        }
+        val before = lastTally.put(ev.id, who to count)
+        if (before != null && before.first == who && count > before.second) lastEvent = Triple(ev.id, word, now)
+    }
+
     private fun liveGame(ev: SportsEvent): LiveGame? {
         val sides = ordered(ev)
         if (sides.size != 2) return null
         val cricket = sport(ev) == Sport.CRICKET
         return if (cricket) {
             // The batting side leads (onOffense, or the one with the latest innings).
-            val lead = sides.firstOrNull { it.onOffense } ?: sides.lastOrNull { !it.score.isNullOrBlank() } ?: sides[0]
+            val lead = battingSide(sides)
             val other = sides.first { it !== lead }
             val (big, rest) = splitScore(lead.score)
             val (oScore, oRest) = splitScore(other.score)
@@ -604,11 +747,20 @@ internal class ScreensaverSources(private val context: Context, private val entr
         private const val MAX_WATCHED = 6
         private const val POPULAR_FETCH_COUNT = 24
         private const val POPULAR_POOL_LIMIT = 12
+        private const val STALE_MS = 3 * 60 * 1000L
+        private const val RESULT_HOLD_MS = 10 * 60 * 1000L
+        /** How long a wicket or a goal takes the note's label (the screen shows it for 8 s of this). */
+        const val EVENT_SHOW_MS = 30_000L
         private const val HOUR_MS = 60 * 60 * 1000L
         private const val DAY_MS = 24 * HOUR_MS
         private val METAHUB_SIZE = Regex("""/background/(small|medium)/""")
         private val TMDB_SIZE = Regex("""/t/p/w\d+/""")
         private val YEAR_REGEX = Regex("""\d{4}""")
+        private val IMDB_REGEX = Regex("""tt\d{5,}""")
+        /** Why a show or film is on the Calendar, for the ones worth showing as upcoming. */
+        private val PLANNED_REASONS = setOf(
+            CalendarReason.BELL, CalendarReason.LIBRARY, CalendarReason.WATCHING, CalendarReason.LISTS,
+        )
         private val SCORE_REGEX = Regex("""^\d+(/\d+)?""")
 
         /** The largest copy of a backdrop: metahub "large" (3840x2160), TMDB "original". */

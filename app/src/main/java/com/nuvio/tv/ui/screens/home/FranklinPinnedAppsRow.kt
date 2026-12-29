@@ -1,13 +1,18 @@
 package com.nuvio.tv.ui.screens.home
 
 import android.widget.Toast
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.gestures.BringIntoViewSpec
+import androidx.compose.foundation.gestures.LocalBringIntoViewSpec
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.layout.LazyLayoutCacheWindow
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -16,11 +21,18 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.focusRestorer
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.dp
+import com.jio.franklin.ui.components.LocalFranklinSlideIndicator
+import com.jio.franklin.ui.components.franklinSlideIndicatorHost
+import com.jio.franklin.ui.components.rememberFranklinSlideIndicator
+import com.jio.franklin.ui.motion.rememberFranklinHorizontalShelfSpec
 import com.jio.franklin.ui.theme.FranklinLayout
 import com.nuvio.tv.R
 import com.nuvio.tv.core.apps.AppTileVisual
@@ -38,7 +50,7 @@ import com.nuvio.tv.ui.components.rememberAppMoveState
  * Home, move it along the row (the D-pad carries it, OK drops it), rename it, change its icon,
  * uninstall it or open its system page.
  */
-@OptIn(ExperimentalComposeUiApi::class)
+@OptIn(ExperimentalComposeUiApi::class, ExperimentalFoundationApi::class)
 @Composable
 internal fun FranklinPinnedAppsRow(
     apps: List<InstalledApp>,
@@ -48,6 +60,8 @@ internal fun FranklinPinnedAppsRow(
     val context = LocalContext.current
     var actionsFor by remember { mutableStateOf<InstalledApp?>(null) }
     val move = rememberAppMoveState()
+    // Tiles half a screen either side stay composed, so stepping along the row composes nothing.
+    val cacheWindow = remember { LazyLayoutCacheWindow(aheadFraction = 0.5f, behindFraction = 0.5f) }
     val listState = rememberLazyListState()
     val requesters = remember { mutableMapOf<String, FocusRequester>() }
     fun requester(pkg: String) = requesters.getOrPut(pkg) { FocusRequester() }
@@ -67,22 +81,36 @@ internal fun FranklinPinnedAppsRow(
         }
     }
 
+    val horizontalPivotSpec = rememberFranklinHorizontalShelfSpec(FranklinLayout.ScreenMarginHorizontal)
+    val pinnedIndicator = rememberFranklinSlideIndicator(
+        selectedColor = Color.Transparent,
+        focusScale = 1.045f,
+    )
+    CompositionLocalProvider(
+        LocalBringIntoViewSpec provides horizontalPivotSpec,
+        LocalFranklinSlideIndicator provides pinnedIndicator,
+    ) {
     LazyRow(
         state = listState,
+        cacheWindow = cacheWindow,
         modifier = Modifier
+            .clipToBounds()
+            .franklinSlideIndicatorHost(pinnedIndicator)
             .focusRestorer()
             .appMoveKeys(move) { delta ->
                 val carried = apps.firstOrNull { it.packageName == move.carrying } ?: return@appMoveKeys
                 val step = clampedStep(apps.indexOf(carried), delta, apps.lastIndex)
                 if (step != 0) viewModel.move(carried, step)
             },
-        contentPadding = PaddingValues(horizontal = FranklinLayout.ScreenMarginHorizontal),
+        contentPadding = PaddingValues(horizontal = FranklinLayout.ScreenMarginHorizontal, vertical = 8.dp),
         horizontalArrangement = Arrangement.spacedBy(FranklinAppTileDefaults.Gap)
     ) {
-        items(apps, key = { it.packageName }) { app ->
+        items(apps, key = { it.packageName }, contentType = { "app_tile" }) { app ->
             val visual by produceState<AppTileVisual?>(initialValue = null, app.packageName, app.iconKey) {
                 value = viewModel.tileVisual(app)
             }
+            // No animateItem(): the slide-indicator host draws each tile's fill and the focus
+            // highlight from layout bounds; a layer-only item animation would leave them behind.
             androidx.compose.foundation.layout.Box {
                 FranklinAppTile(
                     app = app,
@@ -113,6 +141,7 @@ internal fun FranklinPinnedAppsRow(
                 )
             }
         }
+    }
     }
 
 }

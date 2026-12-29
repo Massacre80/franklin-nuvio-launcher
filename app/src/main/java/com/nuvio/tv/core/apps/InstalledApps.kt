@@ -437,14 +437,16 @@ class InstalledAppsRepository @Inject constructor(
     /** Opens the app. False when it has nothing to open (for example it was just removed). */
     fun launch(app: InstalledApp): Boolean = launch(app.packageName)
 
-    /** Opens the app [packageName] (also a side-menu shortcut). False when it has nothing to open. */
+    /**
+     * Opens [packageName] (also a side-menu shortcut). Uses a clean standard task launch so
+     * SurfaceFlinger runs Franklin OS's hardware-composited Google TV depth-zoom transition.
+     */
     fun launch(packageName: String): Boolean {
         val intent = pm.getLeanbackLaunchIntentForPackage(packageName)
             ?: pm.getLaunchIntentForPackage(packageName)
             ?: return false
-        return runCatching {
-            context.startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-        }.isSuccess
+        intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        return runCatching { context.startActivity(intent) }.isSuccess
     }
 
     /**

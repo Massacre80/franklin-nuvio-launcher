@@ -362,8 +362,6 @@
     <string name="appearance_amoled_mode_subtitle">Usar preto puro nos fundos da aplicação</string>
     <string name="appearance_amoled_surfaces_mode">Superfícies preto puro</string>
     <string name="appearance_amoled_surfaces_mode_subtitle">Tornar também os cartões, painéis e contentores preto puro</string>
-    <string name="appearance_startup_splash">Ecrã inicial</string>
-    <string name="appearance_startup_splash_subtitle">Mostrar logótipo e indicador de carregamento após selecionar um perfil</string>
     <string name="ambient_mode_title">Modo ambiente</string>
     <string name="ambient_mode_subtitle">Mostrar imagens dos teus catálogos enquanto a TV está inativa</string>
     <string name="ambient_mode_enabled_subtitle">Preencher o ecrã com imagens de fundo após um período sem interação com o comando</string>

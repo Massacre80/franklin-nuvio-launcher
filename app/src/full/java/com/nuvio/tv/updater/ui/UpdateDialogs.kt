@@ -42,15 +42,18 @@ import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.unit.dp
 import androidx.tv.material3.Button
 import androidx.tv.material3.ButtonDefaults
 import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.Text
-import com.mikepenz.markdown.m3.Markdown
-import com.mikepenz.markdown.m3.markdownColor
-import com.mikepenz.markdown.m3.markdownTypography
 import com.nuvio.tv.R
 import com.nuvio.tv.ui.components.NuvioDialog
 import com.nuvio.tv.ui.screens.detail.requestFocusAfterFrames
@@ -130,18 +133,11 @@ internal fun UpdateReleaseNotesDialog(
                 .padding(horizontal = NuvioTheme.spacing.md, vertical = NuvioTheme.spacing.sm)
                 .verticalScroll(scrollState)
         ) {
-            Markdown(
-                content = update.notes.ifBlank { stringResource(R.string.update_no_release_notes) },
+            ReleaseNotesText(
+                markdown = update.notes.ifBlank { stringResource(R.string.update_no_release_notes) },
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(end = NuvioTheme.spacing.sm),
-                colors = markdownColor(text = NuvioTheme.colors.TextSecondary),
-                typography = markdownTypography(
-                    paragraph = MaterialTheme.typography.bodyMedium.copy(lineHeight = 22.sp),
-                    h1 = MaterialTheme.typography.titleLarge.copy(color = NuvioTheme.colors.TextPrimary),
-                    h2 = MaterialTheme.typography.titleMedium.copy(color = NuvioTheme.colors.TextPrimary),
-                    h3 = MaterialTheme.typography.bodyLarge.copy(color = NuvioTheme.colors.TextPrimary)
-                )
             )
         }
     }
@@ -280,5 +276,136 @@ internal fun UpdateUnknownSourcesDialog(
                 Text(stringResource(R.string.update_close))
             }
         }
+    }
+}
+
+@Composable
+private fun ReleaseNotesText(
+    markdown: String,
+    modifier: Modifier = Modifier,
+) {
+    val primaryColor = NuvioTheme.colors.TextPrimary
+    val secondaryColor = NuvioTheme.colors.TextSecondary
+    val h1Style = MaterialTheme.typography.titleLarge.copy(color = primaryColor)
+    val h2Style = MaterialTheme.typography.titleMedium.copy(color = primaryColor)
+    val h3Style = MaterialTheme.typography.bodyLarge.copy(color = primaryColor, fontWeight = FontWeight.SemiBold)
+    val bodyStyle = MaterialTheme.typography.bodyMedium.copy(color = secondaryColor, lineHeight = 22.sp)
+
+    val blocks = remember(markdown, primaryColor) {
+        parseReleaseNotesBlocks(markdown).map { block ->
+            when (block) {
+                is ReleaseNoteBlock.Heading -> RenderedBlock.Heading(block.level, formatInlineMarkdown(block.text, primaryColor))
+                is ReleaseNoteBlock.Bullet -> RenderedBlock.Bullet(formatInlineMarkdown("• ${block.text}", primaryColor))
+                is ReleaseNoteBlock.Paragraph -> RenderedBlock.Paragraph(formatInlineMarkdown(block.text, primaryColor))
+            }
+        }
+    }
+
+    Column(
+        modifier = modifier,
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        blocks.forEach { block ->
+            when (block) {
+                is RenderedBlock.Heading -> Text(
+                    text = block.text,
+                    style = when (block.level) {
+                        1 -> h1Style
+                        2 -> h2Style
+                        else -> h3Style
+                    },
+                )
+                is RenderedBlock.Bullet -> Text(
+                    text = block.text,
+                    style = bodyStyle,
+                )
+                is RenderedBlock.Paragraph -> Text(
+                    text = block.text,
+                    style = bodyStyle,
+                )
+            }
+        }
+    }
+}
+
+private sealed interface RenderedBlock {
+    data class Heading(val level: Int, val text: AnnotatedString) : RenderedBlock
+    data class Bullet(val text: AnnotatedString) : RenderedBlock
+    data class Paragraph(val text: AnnotatedString) : RenderedBlock
+}
+
+private sealed interface ReleaseNoteBlock {
+    data class Heading(val level: Int, val text: String) : ReleaseNoteBlock
+    data class Bullet(val text: String) : ReleaseNoteBlock
+    data class Paragraph(val text: String) : ReleaseNoteBlock
+}
+
+private fun parseReleaseNotesBlocks(markdown: String): List<ReleaseNoteBlock> {
+    val result = mutableListOf<ReleaseNoteBlock>()
+    val paragraph = StringBuilder()
+
+    fun flushParagraph() {
+        val text = paragraph.toString().trim()
+        if (text.isNotEmpty()) {
+            result += ReleaseNoteBlock.Paragraph(text)
+        }
+        paragraph.clear()
+    }
+
+    for (rawLine in markdown.lineSequence()) {
+        val line = rawLine.trim()
+        when {
+            line.isEmpty() -> flushParagraph()
+            line.startsWith("### ") -> {
+                flushParagraph()
+                result += ReleaseNoteBlock.Heading(3, line.removePrefix("### ").trim())
+            }
+            line.startsWith("## ") -> {
+                flushParagraph()
+                result += ReleaseNoteBlock.Heading(2, line.removePrefix("## ").trim())
+            }
+            line.startsWith("# ") -> {
+                flushParagraph()
+                result += ReleaseNoteBlock.Heading(1, line.removePrefix("# ").trim())
+            }
+            line.startsWith("- ") || line.startsWith("* ") || line.startsWith("• ") -> {
+                flushParagraph()
+                result += ReleaseNoteBlock.Bullet(line.drop(2).trim())
+            }
+            else -> {
+                if (paragraph.isNotEmpty()) paragraph.append(' ')
+                paragraph.append(line)
+            }
+        }
+    }
+    flushParagraph()
+    return result
+}
+
+private val InlineTokenRegex = Regex("""\*\*(.+?)\*\*|`([^`]+)`""")
+
+private fun formatInlineMarkdown(
+    text: String,
+    emphasisColor: androidx.compose.ui.graphics.Color,
+): AnnotatedString = buildAnnotatedString {
+    var cursor = 0
+    for (match in InlineTokenRegex.findAll(text)) {
+        if (match.range.first > cursor) {
+            append(text.substring(cursor, match.range.first))
+        }
+        val bold = match.groups[1]?.value
+        val code = match.groups[2]?.value
+        when {
+            bold != null -> withStyle(SpanStyle(fontWeight = FontWeight.SemiBold, color = emphasisColor)) {
+                append(bold)
+            }
+            code != null -> withStyle(SpanStyle(fontFamily = FontFamily.Monospace, color = emphasisColor)) {
+                append(code)
+            }
+        }
+        cursor = match.range.last + 1
+    }
+    if (cursor < text.length) {
+        append(text.substring(cursor))
     }
 }

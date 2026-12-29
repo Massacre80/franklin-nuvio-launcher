@@ -2,6 +2,12 @@
 
 package com.nuvio.tv.ui.components
 
+import android.view.KeyEvent as AndroidKeyEvent
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Apps
 import androidx.compose.material.icons.filled.Check
@@ -14,37 +20,44 @@ import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.PushPin
 import androidx.compose.material.icons.filled.Restore
 import androidx.compose.material.icons.filled.Visibility
-import androidx.compose.material.icons.filled.Wallpaper
 import androidx.compose.material.icons.filled.VisibilityOff
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.background
+import androidx.compose.material.icons.filled.Wallpaper
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.input.key.onPreviewKeyEvent
-import android.view.KeyEvent as AndroidKeyEvent
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.tv.material3.ButtonDefaults
 import androidx.tv.material3.ExperimentalTvMaterial3Api
-import androidx.tv.material3.MaterialTheme
+import com.jio.franklin.ui.components.FranklinButtonGroup
+import com.jio.franklin.ui.components.FranklinConnectedButton
+import com.jio.franklin.ui.components.FranklinDialog
+import com.jio.franklin.ui.components.FranklinInitialFocusEffect
+import com.jio.franklin.ui.components.FranklinSettingRow
+import com.jio.franklin.ui.components.FranklinTextField
+import com.jio.franklin.ui.theme.FranklinShapes
 import com.nuvio.tv.R
 import com.nuvio.tv.core.apps.InstalledApp
 import com.nuvio.tv.ui.theme.NuvioTheme
+
+private data class AppActionRow(
+    val title: String,
+    val icon: ImageVector,
+    val showChevron: Boolean = false,
+    val enabled: Boolean = true,
+    val destructive: Boolean = false,
+    val onClick: () -> Unit,
+)
 
 /**
  * Long-press on an app: open it, move it (the Apps page and the Home row share one order; "Move" picks
@@ -79,71 +92,93 @@ fun InstalledAppActionsDialog(
     var renaming by remember { mutableStateOf(false) }
     var choosingIcon by remember { mutableStateOf(false) }
     var choosingBackground by remember { mutableStateOf(false) }
-    LaunchedEffect(Unit) { runCatching { first.requestFocus() } }
+
     if (renaming) RenameDialog(app = app, onSave = onRename, onDismiss = { renaming = false })
     if (choosingIcon && iconChooser != null) {
         AppIconChoiceDialog(app = app, chooser = iconChooser, onDismiss = { choosingIcon = false })
     }
     if (choosingBackground) AppBackgroundDialog(app = app, onDismiss = { choosingBackground = false })
-    // The app's own menu look (NuvioDialog, like a poster's options). It also ignores the select key
-    // that is still down from the long-press, so letting go doesn't pick the first option.
-    NuvioDialog(onDismiss = onDismiss, title = "", width = 420.dp) {
-        LauncherPanelHeader(title = app.label, overline = stringResource(R.string.app_menu_overline))
-        // Up to ten buttons: more than fits under the title on a TV, so the list takes what room the dialog has
-        // and scrolls (focus carries it) instead of cutting the last buttons off.
+
+    val openLabel = stringResource(R.string.app_action_open)
+    val pinHomeLabel = stringResource(if (app.onHome) R.string.app_action_unpin_home else R.string.app_action_pin_home)
+    val moveLabel = stringResource(R.string.app_action_move)
+    val renameLabel = stringResource(R.string.app_action_rename)
+    val iconLabel = stringResource(R.string.app_action_change_icon)
+    val bgLabel = stringResource(R.string.app_action_change_background)
+    val hiddenHomeLabel = stringResource(if (app.hidden) R.string.app_action_show_on_home else R.string.app_action_hide_from_home)
+    val hiddenPageLabel = stringResource(if (app.hiddenOnPage) R.string.app_action_show_on_page else R.string.app_action_hide_from_page)
+    val pinMenuLabel = stringResource(if (app.pinned) R.string.app_action_unpin_from_menu else R.string.app_action_pin_to_menu)
+    val uninstallLabel = stringResource(R.string.app_action_uninstall)
+    val infoLabel = stringResource(R.string.app_action_info)
+
+    val rows = buildList {
+        add(AppActionRow(openLabel, Icons.Default.PlayArrow, onClick = { onDismiss(); onOpen() }))
+        if (onSetOnHome != null) {
+            add(AppActionRow(pinHomeLabel, Icons.Default.PushPin, onClick = { onDismiss(); onSetOnHome(!app.onHome) }))
+        }
+        if (onMove != null) {
+            add(AppActionRow(moveLabel, Icons.Default.OpenWith, enabled = canMove, onClick = { onDismiss(); onMove() }))
+        }
+        add(AppActionRow(renameLabel, Icons.Default.Edit, onClick = { renaming = true }))
+        if (iconChooser != null) {
+            add(AppActionRow(iconLabel, Icons.Default.Image, showChevron = true, onClick = { choosingIcon = true }))
+            add(AppActionRow(bgLabel, Icons.Default.Wallpaper, showChevron = true, onClick = { choosingBackground = true }))
+        }
+        if (onSetHidden != null) {
+            add(
+                AppActionRow(
+                    hiddenHomeLabel,
+                    if (app.hidden) Icons.Default.Visibility else Icons.Default.VisibilityOff,
+                    onClick = { onDismiss(); onSetHidden(!app.hidden) },
+                ),
+            )
+        }
+        if (onSetHiddenOnPage != null) {
+            add(AppActionRow(hiddenPageLabel, Icons.Default.Apps, onClick = { onDismiss(); onSetHiddenOnPage(!app.hiddenOnPage) }))
+        }
+        if (onSetPinned != null) {
+            add(AppActionRow(pinMenuLabel, Icons.Default.PushPin, onClick = { onDismiss(); onSetPinned(!app.pinned) }))
+        }
+        if (onUninstall != null && app.removable) {
+            add(AppActionRow(uninstallLabel, Icons.Default.Delete, destructive = true, onClick = { onDismiss(); onUninstall() }))
+        }
+        add(AppActionRow(infoLabel, Icons.Default.Info, onClick = { onDismiss(); onAppInfo() }))
+    }
+
+    FranklinDialog(
+        onDismiss = onDismiss,
+        title = app.label,
+        subtitle = stringResource(R.string.app_menu_overline),
+        width = 420.dp,
+        contentInset = 0.dp,
+    ) {
+        FranklinInitialFocusEffect(requester = first, enabled = rows.isNotEmpty())
         Column(
             modifier = Modifier
                 .weight(1f, fill = false)
                 .verticalScroll(rememberScrollState())
                 .onPreviewKeyEvent { event ->
-                val native = event.nativeKeyEvent
-                if (native.keyCode == AndroidKeyEvent.KEYCODE_HOME) {
-                    if (native.action == AndroidKeyEvent.ACTION_UP) onHome()
-                    return@onPreviewKeyEvent true
-                }
-                false
-            },
-            verticalArrangement = Arrangement.spacedBy(NuvioTheme.spacing.sm)
+                    val native = event.nativeKeyEvent
+                    if (native.keyCode == AndroidKeyEvent.KEYCODE_HOME) {
+                        if (native.action == AndroidKeyEvent.ACTION_UP) onHome()
+                        return@onPreviewKeyEvent true
+                    }
+                    false
+                },
+            verticalArrangement = Arrangement.spacedBy(FranklinShapes.GroupGap),
         ) {
-            LauncherRow(stringResource(R.string.app_action_open), icon = Icons.Default.PlayArrow, onClick = { onDismiss(); onOpen() }, modifier = Modifier.focusRequester(first))
-            if (onSetOnHome != null) {
-                LauncherRow(
-                    stringResource(if (app.onHome) R.string.app_action_unpin_home else R.string.app_action_pin_home),
-                    icon = Icons.Default.PushPin,
-                    onClick = { onDismiss(); onSetOnHome(!app.onHome) }
+            rows.forEachIndexed { index, row ->
+                FranklinSettingRow(
+                    title = row.title,
+                    leadingIcon = row.icon,
+                    showChevron = row.showChevron,
+                    enabled = row.enabled,
+                    destructive = row.destructive,
+                    position = FranklinShapes.groupPosition(index, rows.size),
+                    onClick = row.onClick,
+                    modifier = if (index == 0) Modifier.focusRequester(first) else Modifier,
                 )
             }
-            if (onMove != null) LauncherRow(stringResource(R.string.app_action_move), icon = Icons.Default.OpenWith, enabled = canMove, onClick = { onDismiss(); onMove() })
-            LauncherRow(stringResource(R.string.app_action_rename), icon = Icons.Default.Edit, onClick = { renaming = true })
-            if (iconChooser != null) {
-                LauncherRow(stringResource(R.string.app_action_change_icon), icon = Icons.Default.Image, chevron = true, onClick = { choosingIcon = true })
-                LauncherRow(stringResource(R.string.app_action_change_background), icon = Icons.Default.Wallpaper, chevron = true, onClick = { choosingBackground = true })
-            }
-            if (onSetHidden != null) {
-                LauncherRow(
-                    stringResource(if (app.hidden) R.string.app_action_show_on_home else R.string.app_action_hide_from_home),
-                    icon = if (app.hidden) Icons.Default.Visibility else Icons.Default.VisibilityOff,
-                    onClick = { onDismiss(); onSetHidden(!app.hidden) }
-                )
-            }
-            if (onSetHiddenOnPage != null) {
-                LauncherRow(
-                    stringResource(if (app.hiddenOnPage) R.string.app_action_show_on_page else R.string.app_action_hide_from_page),
-                    icon = Icons.Default.Apps,
-                    onClick = { onDismiss(); onSetHiddenOnPage(!app.hiddenOnPage) }
-                )
-            }
-            if (onSetPinned != null) {
-                LauncherRow(
-                    stringResource(if (app.pinned) R.string.app_action_unpin_from_menu else R.string.app_action_pin_to_menu),
-                    icon = Icons.Default.PushPin,
-                    onClick = { onDismiss(); onSetPinned(!app.pinned) }
-                )
-            }
-            if (onUninstall != null && app.removable) {
-                LauncherRow(stringResource(R.string.app_action_uninstall), icon = Icons.Default.Delete, onClick = { onDismiss(); onUninstall() })
-            }
-            LauncherRow(stringResource(R.string.app_action_info), icon = Icons.Default.Info, onClick = { onDismiss(); onAppInfo() })
         }
     }
 }
@@ -160,24 +195,37 @@ internal fun appMenuButtonColors() = ButtonDefaults.colors(
 internal fun RenameDialog(app: InstalledApp, onSave: (String?) -> Unit, onDismiss: () -> Unit) {
     var text by remember { mutableStateOf(app.label) }
     val field = remember { FocusRequester() }
-    LaunchedEffect(Unit) { runCatching { field.requestFocus() } }
-    NuvioDialog(onDismiss = onDismiss, title = stringResource(R.string.app_rename_title), width = 460.dp) {
-        androidx.compose.foundation.text.BasicTextField(
+    FranklinDialog(
+        onDismiss = onDismiss,
+        title = stringResource(R.string.app_rename_title),
+        width = 460.dp,
+    ) {
+        FranklinInitialFocusEffect(requester = field)
+        FranklinTextField(
             value = text,
             onValueChange = { text = it.take(40) },
-            singleLine = true,
-            textStyle = MaterialTheme.typography.bodyLarge.copy(color = NuvioTheme.colors.TextPrimary),
-            cursorBrush = androidx.compose.ui.graphics.SolidColor(NuvioTheme.colors.TextPrimary),
-            keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(imeAction = androidx.compose.ui.text.input.ImeAction.Done),
-            keyboardActions = androidx.compose.foundation.text.KeyboardActions(onDone = { onSave(text); onDismiss() }),
+            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+            keyboardActions = KeyboardActions(onDone = { onSave(text); onDismiss() }),
             modifier = Modifier
                 .fillMaxWidth()
-                .focusRequester(field)
-                .clip(RoundedCornerShape(10.dp))
-                .background(NuvioTheme.colors.BackgroundCard)
-                .padding(14.dp)
+                .focusRequester(field),
         )
-        LauncherRow(stringResource(R.string.app_rename_save), icon = Icons.Default.Check, onClick = { onSave(text); onDismiss() })
-        LauncherRow(stringResource(R.string.app_rename_reset), icon = Icons.Default.Restore, onClick = { onSave(null); onDismiss() })
+        FranklinButtonGroup(modifier = Modifier.fillMaxWidth()) {
+            FranklinConnectedButton(
+                text = stringResource(R.string.app_rename_reset),
+                leadingIcon = Icons.Default.Restore,
+                position = FranklinShapes.GroupPosition.First,
+                onClick = { onSave(null); onDismiss() },
+                modifier = Modifier.weight(1f),
+            )
+            FranklinConnectedButton(
+                text = stringResource(R.string.app_rename_save),
+                leadingIcon = Icons.Default.Check,
+                position = FranklinShapes.GroupPosition.Last,
+                selected = true,
+                onClick = { onSave(text); onDismiss() },
+                modifier = Modifier.weight(1f),
+            )
+        }
     }
 }

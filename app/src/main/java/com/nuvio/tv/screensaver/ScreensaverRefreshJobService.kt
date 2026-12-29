@@ -109,6 +109,17 @@ class ScreensaverRefreshJobService : JobService() {
                         if (item.source == ArtSource.PACK || item.imageUrl == null) continue
                         if (store.isReady(item) && !store.needsCutout(item)) continue
 
+                        // Preparing one title keeps a core busy for several seconds (measured on
+                        // franklin: this thread took 37 s of CPU and 13 collections during 45 s
+                        // of browsing Home). Wait until the remote has been quiet for a while.
+                        while (!stopped.get() && !ScreensaverIngestCoordinator.dreamActive.get() &&
+                            // The start counts as a key press: nothing may run while the launcher is still loading.
+                            android.os.SystemClock.uptimeMillis() - maxOf(
+                                com.nuvio.tv.livetv.home.LiveTvHomeFocus.lastKeyAt, Process.getStartUptimeMillis(),
+                            ) < USER_QUIET_MS
+                        ) delay(USER_QUIET_POLL_MS)
+                        if (stopped.get() || ScreensaverIngestCoordinator.dreamActive.get()) break
+
                         val ok = withContext(dispatcher) {
                             if (stopped.get()) false
                             else runCatching { store.ingest(item, cutter, protectedKeys) }
@@ -152,9 +163,13 @@ class ScreensaverRefreshJobService : JobService() {
         private const val PERIODIC_INTERVAL_MS = 12L * 60 * 60 * 1000L
         private const val PERIODIC_FLEX_MS = 60L * 60 * 1000L
         private const val IMMEDIATE_MIN_LATENCY_MS = 30_000L
-        private const val IMMEDIATE_DEADLINE_MS = 10L * 60 * 1000L
+        // At least 15 minutes after the latest start delay, or Android ignores the network condition.
+        private const val IMMEDIATE_DEADLINE_MS = 30L * 60 * 1000L
         private const val MAX_ITEMS_PER_RUN = 6
         private const val ITEM_GAP_MS = 1_500L
+        /** No key press for this long before a title is prepared: the user is not browsing. */
+        private const val USER_QUIET_MS = 120_000L
+        private const val USER_QUIET_POLL_MS = 3_000L
 
         /** Ensures the persisted 12-hour refresh job is scheduled without resetting an existing timer. */
         fun ensurePeriodicScheduled(context: Context) {

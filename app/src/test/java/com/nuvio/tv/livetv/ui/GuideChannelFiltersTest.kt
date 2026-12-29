@@ -13,21 +13,21 @@ import org.junit.Test
 
 class GuideChannelFiltersTest {
     @Test fun `explicit per-feed labels outrank group defaults and broadcast region`() {
-        val english = GuideChannelFilters(language = "en", includeUnknown = false)
+        val english = GuideChannelFilters(languages = setOf("en"), includeUnknown = false)
         val spanish = "US (Paramount 015) | UFC Fight Night en Español (2026-12-05 10:00:10)"
         assertFalse(english.matchesLanguage(spanish, "US: English"))
-        assertTrue(GuideChannelFilters(language = "es", includeUnknown = false).matchesLanguage(spanish, "US: English"))
+        assertTrue(GuideChannelFilters(languages = setOf("es"), includeUnknown = false).matchesLanguage(spanish, "US: English"))
         assertTrue(english.matchesLanguage("US (Paramount 013) | UFC Fight Night: English (2026-12-05 10:00:00)", "USA: Latino"))
         assertTrue(english.matchesLanguage("Channel [English] / [Spanish]", ""))
     }
 
     @Test fun `unknown language is distinct from country and competition names`() {
-        val unknown = GuideChannelFilters(language = GuideChannelLanguages.UNKNOWN)
+        val unknown = GuideChannelFilters(languages = setOf(GuideChannelLanguages.UNKNOWN))
         assertTrue(unknown.matchesLanguage("BE| VOO SPORT WORLD", "Belgium"))
         assertTrue(unknown.matchesLanguage("US | English Football League: Swansea City vs Cardiff City", "US Sports"))
         assertFalse(unknown.matchesLanguage("Channel 42", "USA | Latino"))
-        assertTrue(GuideChannelFilters(language = "en").matchesLanguage("|US| FOX 53 Pittsburgh", ""))
-        assertFalse(GuideChannelFilters(language = "en", includeUnknown = false).matchesLanguage("|US| FOX 53 Pittsburgh", ""))
+        assertTrue(GuideChannelFilters(languages = setOf("en")).matchesLanguage("|US| FOX 53 Pittsburgh", ""))
+        assertFalse(GuideChannelFilters(languages = setOf("en"), includeUnknown = false).matchesLanguage("|US| FOX 53 Pittsburgh", ""))
     }
 
     @Test fun `declared M3U audio languages outrank group and title labels`() {

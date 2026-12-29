@@ -1,7 +1,17 @@
 package com.nuvio.tv.screensaver
 
 import android.text.format.DateFormat
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.SizeTransform
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.border
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -24,7 +34,12 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -38,6 +53,7 @@ import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.drawscope.DrawScope
@@ -79,6 +95,7 @@ import coil3.compose.AsyncImage
 import coil3.request.ImageRequest
 import com.jio.franklin.ui.theme.JetBrainsMonoFontFamily
 import com.nuvio.tv.R
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.StateFlow
 import java.time.Instant
 import java.time.ZoneId
@@ -112,49 +129,96 @@ private fun Int.dsp(): TextUnit = with(LocalDensity.current) { this@dsp.dp.toSp(
 @Composable
 private fun Float.dsp(): TextUnit = with(LocalDensity.current) { this@dsp.dp.toSp() }
 
+/** A dissolve: slow at both ends, so neither picture seems to jump in or drop out. */
+private val Dissolve = CubicBezierEasing(0.37f, 0f, 0.63f, 1f)
+/** Things arriving: quick off the mark, a long soft landing. */
+private val Arrive = CubicBezierEasing(0.22f, 1f, 0.36f, 1f)
+
+/**
+ * The scene on screen, or two of them while one fades in over the other. The one leaving stays
+ * fully drawn underneath until it is covered, so the screen never dips dark between two pictures.
+ * On waking, the whole screen fades away to show the app underneath (DreamService makes the dream
+ * see-through for that, see ArtDreamService.onWakeUp).
+ */
 @Composable
 internal fun ScreensaverScreen(c: ScreensaverController) {
-    val scoreboard by c.scoreboard.collectAsStateNoLifecycle()
-    val layers by c.art.collectAsStateNoLifecycle()
-    Box(Modifier.fillMaxSize().background(Surface)) {
-        when {
-            scoreboard -> ScoreboardLayout(c)
-            layers != null -> {
-                val l = layers!!
-                when (l.plan.layout) {
-                    ArtLayout.DEPTH -> if (l.depth) DepthLayout(c, l) else WindowLayout(c, l)
-                    ArtLayout.DEPTH_WIDE -> if (l.depth) DepthWideLayout(c, l) else WindowLayout(c, l)
-                    ArtLayout.GLASS -> GlassLayout(c, l)
-                    ArtLayout.STACKED -> if (l.depth) StackedLayout(c, l) else WindowLayout(c, l)
-                    ArtLayout.WINDOW -> WindowLayout(c, l)
-                    ArtLayout.CLIP -> ClipLayout(c, l, l.plan.pos == 'L')
-                    ArtLayout.COVER -> CoverLayout(c, l)
-                    ArtLayout.ANALOG -> AnalogLayout(c, l)
-                    ArtLayout.EXPRESSIVE -> if (l.depth || l.plan.pos == 'C') ExpressiveLayout(c, l) else WindowLayout(c, l)
-                    ArtLayout.POSTER -> PosterLayout(c, l)
-                }
-            }
-            else -> ClockOnly(c)
+    val stage by c.stage.collectAsStateNoLifecycle()
+    val waking by c.veil.collectAsStateWithLifecycle()
+    val shown = animateFloatAsState(if (waking) 0f else 1f, tween(ScreensaverController.WAKE_FADE_MS), label = "wake")
+    Box(Modifier.fillMaxSize().graphicsLayer { alpha = shown.value }.background(Color.Black)) {
+        // One call site for both, so a scene keeps its layer (and its settled fade) when it
+        // moves from current to leaving instead of being rebuilt for its last second on screen.
+        for (scene in listOfNotNull(stage.leaving, stage.current)) {
+            key(scene.id) { SceneLayer(c, scene, leaving = scene !== stage.current) }
         }
-        Veil(c.veil)
     }
 }
 
+/**
+ * One scene, fading in from the moment it appears. While it fades it is drawn once into its own
+ * layer and only that layer's alpha and scale change per frame (no redraw of the picture, the
+ * clock or the text); it settles from 2 % large as it arrives. Afterwards the layer is dropped.
+ */
+@Composable
+private fun SceneLayer(c: ScreensaverController, scene: Scene, leaving: Boolean) {
+    if (scene.kind == SceneKind.BLANK) {
+        LaunchedEffect(Unit) { scene.shown.complete(Unit) }
+        return
+    }
+    val t = remember { Animatable(if (scene.fadeMs <= 0) 1f else 0f) }
+    LaunchedEffect(Unit) {
+        try {
+            t.animateTo(1f, tween(scene.fadeMs, easing = Dissolve))
+        } finally {
+            scene.shown.complete(Unit)
+        }
+    }
+    // A scene on its way out keeps the notes it had: the next scene's notes belong to the layer
+    // fading in above it, not to this one for its last second.
+    val live by c.ctx.collectAsStateNoLifecycle()
+    val held = remember { arrayOf(live) }
+    if (!leaving) held[0] = live
+    CompositionLocalProvider(LocalSceneContext provides if (leaving) held[0] else live) {
+    Box(
+        Modifier.fillMaxSize().graphicsLayer {
+            val v = t.value
+            alpha = v
+            if (v < 1f) {
+                val s = 1.02f - 0.02f * Arrive.transform(v)
+                scaleX = s
+                scaleY = s
+                compositingStrategy = CompositingStrategy.Offscreen
+            } else {
+                compositingStrategy = CompositingStrategy.Auto
+            }
+        },
+    ) {
+        val l = scene.art
+        when {
+            scene.kind == SceneKind.SCORE -> ScoreboardLayout(c)
+            l != null -> when (l.plan.layout) {
+                ArtLayout.DEPTH -> if (l.depth) DepthLayout(c, l) else WindowLayout(c, l)
+                ArtLayout.DEPTH_WIDE -> if (l.depth) DepthWideLayout(c, l) else WindowLayout(c, l)
+                ArtLayout.GLASS -> GlassLayout(c, l)
+                ArtLayout.STACKED -> if (l.depth) StackedLayout(c, l) else WindowLayout(c, l)
+                ArtLayout.WINDOW -> WindowLayout(c, l)
+                ArtLayout.CLIP -> ClipLayout(c, l, l.plan.pos == 'L')
+                ArtLayout.COVER -> CoverLayout(c, l)
+                ArtLayout.ANALOG -> AnalogLayout(c, l)
+                ArtLayout.EXPRESSIVE -> if (l.depth || l.plan.pos == 'C') ExpressiveLayout(c, l) else WindowLayout(c, l)
+                ArtLayout.POSTER -> PosterLayout(c, l)
+            }
+            else -> ClockOnly(c)
+        }
+    }
+    }
+}
+
+/** The notes (score, next up, …) of the scene being composed. */
+private val LocalSceneContext = androidx.compose.runtime.compositionLocalOf { ScreensaverContext() }
+
 @Composable
 private fun <T> StateFlow<T>.collectAsStateNoLifecycle() = collectAsStateWithLifecycle()
-
-/** Black dip between two pieces of art; draws nothing when clear (read deferred to Draw phase). */
-@Composable
-private fun Veil(veil: StateFlow<Boolean>) {
-    val on by veil.collectAsStateWithLifecycle()
-    val alpha = animateFloatAsState(if (on) 1f else 0f, tween(ScreensaverController.FADE_MS), label = "veil")
-    Box(
-        Modifier.fillMaxSize().drawBehind {
-            val a = alpha.value
-            if (a > 0.004f) drawRect(Color.Black.copy(alpha = a))
-        },
-    )
-}
 
 /** Night (22:00-06:00): art dimmed to 60% with a colour filter, no extra layer (design 09). */
 private fun nightFilter(now: Long): ColorFilter? {
@@ -198,51 +262,94 @@ private fun Modifier.drift(c: ScreensaverController): Modifier {
     }
 }
 
+/**
+ * The one small note every layout carries (design "Live score"): the followed game that is on
+ * ("● LIVE  IND 245/6 42.3 ov"), its result for a while after, else what is coming up next
+ * ("TONIGHT 20:00 · S2 E4  Fallout"). Nothing when there is none.
+ */
 @Composable
-private fun BoxScope.BottomNotes(c: ScreensaverController, item: ArtItem) {
-    val ctx by c.ctx.collectAsStateNoLifecycle()
-    Row(
-        Modifier.align(Alignment.BottomStart).fillMaxWidth().padding(start = 58.dp, end = 58.dp, bottom = 36.dp).drift(c),
-        verticalAlignment = Alignment.Bottom,
-        horizontalArrangement = Arrangement.SpaceBetween,
-    ) {
-        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            ctx.left?.let { Note(it, alignEnd = false) }
-        }
-        Spacer(Modifier.width(32.dp))
-        Column(Modifier.widthIn(max = 420.dp), horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Note(ContextNote(item.caption().orEmpty(), item.title), alignEnd = true)
-        }
-    }
+private fun Glance(
+    c: ScreensaverController, modifier: Modifier = Modifier, ink: Color = Color.White, size: Int = 15,
+    shadow: Boolean = false, drift: Boolean = true,
+) {
+    val ctx = LocalSceneContext.current
+    val note = ctx.left ?: return
+    GlanceRow(note, if (drift) modifier.drift(c) else modifier, ink, size, shadow)
 }
 
 @Composable
-private fun Note(note: ContextNote, alignEnd: Boolean) {
-    if (note.eyebrow.isNotBlank()) Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        if (note.live) Box(Modifier.size(7.dp).background(Live, CircleShape))
-        BasicText(
-            buildAnnotatedString {
-                if (note.live && note.eyebrow.startsWith("Live · ")) {
-                    withStyle(SpanStyle(color = Live, fontWeight = FontWeight(600))) { append("LIVE") }
-                    append("  " + note.eyebrow.removePrefix("Live · ").uppercase())
-                } else append(note.eyebrow.uppercase())
-            },
-            style = TextStyle(
-                color = Color(0xB8FFFFFF), fontFamily = InterDisplay, fontWeight = FontWeight(500), fontSize = 12.dsp(),
-                lineHeight = 16.dsp(), letterSpacing = 0.12.em, textAlign = if (alignEnd) TextAlign.End else TextAlign.Start,
-            ),
-            maxLines = 1, overflow = TextOverflow.Ellipsis,
-        )
+private fun GlanceRow(note: ContextNote, modifier: Modifier, ink: Color, size: Int, shadow: Boolean) {
+    // A wicket or a goal: its word takes the label, in the text colour, for 8 s.
+    var flash by remember { mutableStateOf(false) }
+    LaunchedEffect(note.eventAt, note.eventTag) {
+        val left = 8_000L - (System.currentTimeMillis() - note.eventAt)
+        if (note.eventTag != null && left > 0) {
+            flash = true
+            delay(left)
+        }
+        flash = false
     }
-    BasicText(
-        note.line,
-        style = TextStyle(
-            color = Color.White, fontFamily = InterDisplay, fontWeight = FontWeight(500), fontSize = 20.dsp(),
-            lineHeight = 24.dsp(), letterSpacing = (-0.01).em, fontFeatureSettings = "tnum",
-            textAlign = if (alignEnd) TextAlign.End else TextAlign.Start,
-        ),
-        maxLines = 1, overflow = TextOverflow.Ellipsis,
-    )
+    val event = note.eventTag.takeIf { flash }
+    val liveNow = note.live && !note.stale
+    val label = (event ?: note.tag ?: if (note.live) "Live" else note.eyebrow).uppercase()
+    val soft = if (shadow) Shadow(Color(0x99000000), Offset(0f, 1f), 6f) else null
+    Row(modifier, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        if (note.live) {
+            Box(
+                Modifier.size(7.dp).then(
+                    when {
+                        event != null -> Modifier.background(ink, CircleShape)
+                        liveNow -> Modifier.background(Live, CircleShape)
+                        // Not updating (a break, or no fresh score): a hollow dot, no live colour.
+                        else -> Modifier.border(1.5.dp, ink.copy(alpha = 0.6f), CircleShape)
+                    },
+                ),
+            )
+        }
+        if (label.isNotBlank()) BasicText(
+            label,
+            style = TextStyle(
+                color = when { event != null -> ink; liveNow -> Live; else -> ink.copy(alpha = 0.62f) },
+                fontFamily = InterDisplay, fontWeight = FontWeight(600), fontSize = (size - 4).dsp(), lineHeight = (size + 1).dsp(),
+                letterSpacing = 0.14.em, shadow = soft,
+            ),
+            maxLines = 1, softWrap = false,
+        )
+        val line = TextStyle(
+            color = ink.copy(alpha = 0.92f), fontFamily = InterDisplay, fontWeight = FontWeight(500), fontSize = size.dsp(),
+            lineHeight = (size + 5).dsp(), fontFeatureSettings = "tnum", shadow = soft,
+        )
+        val text = note.short ?: note.line
+        if (note.live) RollingText(text, line)
+        else BasicText(text, Modifier.weight(1f, fill = false), style = line, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    }
+}
+
+private val ROLL_TOKENS = Regex("""\d|\D+""")
+
+/**
+ * A score that changes in place: each digit is its own piece, so when the score moves only the
+ * digits that changed roll up and fade (200 ms); the rest of the line, and the screen, stay put.
+ */
+@Composable
+private fun RollingText(text: String, style: TextStyle) {
+    // No-break spaces: a piece that ends in a plain space would be measured without it.
+    val tokens = remember(text) { ROLL_TOKENS.findAll(text.replace(' ', '\u00A0')).map { it.value }.toList() }
+    Row {
+        tokens.forEachIndexed { i, token ->
+            key(i) {
+                AnimatedContent(
+                    targetState = token,
+                    transitionSpec = {
+                        (slideInVertically(tween(200, easing = Arrive)) { it / 2 } + fadeIn(tween(200)))
+                            .togetherWith(slideOutVertically(tween(160)) { -it / 2 } + fadeOut(tween(120)))
+                            .using(SizeTransform(clip = false))
+                    },
+                    label = "score",
+                ) { BasicText(it, style = style, maxLines = 1, softWrap = false) }
+            }
+        }
+    }
 }
 
 // ---- shared ------------------------------------------------------------------------------
@@ -357,7 +464,7 @@ private fun ClipLayout(c: ScreensaverController, layers: ArtLayers, onLeft: Bool
     val now by c.now.collectAsStateNoLifecycle()
     val filter = remember(now / 3_600_000) { nightFilter(now) }
     val dim = remember(now / 3_600_000) { dimFilter(now) }
-    val ctx by c.ctx.collectAsStateNoLifecycle()
+    val ctx = LocalSceneContext.current
     val drift = c.drift.collectAsStateWithLifecycle()
     val density = LocalDensity.current
     val measurer = rememberTextMeasurer()
@@ -428,7 +535,10 @@ private fun ClipLayout(c: ScreensaverController, layers: ArtLayers, onLeft: Bool
 @Composable
 private fun ClockOnly(c: ScreensaverController) {
     val now by c.now.collectAsStateNoLifecycle()
-    Column(Modifier.fillMaxSize().drift(c), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
+    Column(
+        Modifier.fillMaxSize().background(Surface).drift(c),
+        horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center,
+    ) {
         BasicText(
             clockText(now),
             style = TextStyle(color = OnSurface.copy(alpha = 0.85f), fontFamily = InterDisplay, fontWeight = FontWeight(300), fontSize = 160.dsp(), lineHeight = 150.dsp(), fontFeatureSettings = "tnum"),
@@ -437,6 +547,7 @@ private fun ClockOnly(c: ScreensaverController) {
             dateText(now, "EEEE, d MMMM"),
             style = TextStyle(color = Color(0x99F5F6FA), fontFamily = InterDisplay, fontWeight = FontWeight(500), fontSize = 16.dsp(), lineHeight = 20.dsp()),
         )
+        Glance(c, Modifier.padding(top = 22.dp).widthIn(max = 520.dp), ink = OnSurface, drift = false)
     }
 }
 
@@ -444,9 +555,15 @@ private fun ClockOnly(c: ScreensaverController) {
 
 @Composable
 private fun ScoreboardLayout(c: ScreensaverController) {
-    val ctx by c.ctx.collectAsStateNoLifecycle()
+    val ctx = LocalSceneContext.current
     val game = ctx.live ?: return ClockOnly(c)
     val now by c.now.collectAsStateNoLifecycle()
+    // The big score rises 12 dp into place once the dark ground has mostly arrived.
+    val rise = remember { Animatable(0f) }
+    LaunchedEffect(Unit) {
+        delay(280)
+        rise.animateTo(1f, tween(380, easing = Arrive))
+    }
     Box(
         Modifier.fillMaxSize().background(ScoreInk).drawWithCache {
             val glow = Brush.radialGradient(
@@ -472,7 +589,13 @@ private fun ScoreboardLayout(c: ScreensaverController) {
                 )
                 BasicText(clockText(now), style = TextStyle(color = Color(0xDBF5F6FA), fontFamily = JetBrainsMonoFontFamily, fontWeight = FontWeight.Medium, fontSize = 24.dsp(), lineHeight = 28.dsp()))
             }
-            Row(Modifier.padding(start = 52.dp, top = 118.dp), verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(30.dp)) {
+            Row(
+                Modifier.padding(start = 52.dp, top = 118.dp).graphicsLayer {
+                    alpha = rise.value
+                    translationY = (1f - rise.value) * 12.dp.toPx()
+                },
+                verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(30.dp),
+            ) {
                 DotMatrix(game.bigScore, maxWidthDp = 560f, maxHeightDp = 146f)
                 Column(Modifier.padding(bottom = 22.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     TeamTag(game.leadName, game.leadColor, 20, game.leadTag)
@@ -602,8 +725,11 @@ private fun ArtLayers.hue(): Float = ana?.optDouble("hue", 220.0)?.toFloat() ?: 
 private fun ArtLayers.chroma(): Float = ((ana?.optDouble("sat", 0.4)?.toFloat() ?: 0.4f) * 2.5f).coerceIn(0.3f, 1f)
 
 /** The text pill of designs 07 / 07b: the next followed game or show, else what is pictured. */
-private fun pillText(note: ContextNote): String =
-    if (note.eyebrow.isBlank()) note.line else note.line + "  ·  " + note.eyebrow.removePrefix("Live · ")
+private fun pillText(note: ContextNote): String = when {
+    note.live || note.tag != null -> listOfNotNull(note.tag?.takeIf { !note.live }, note.short ?: note.line).joinToString("  ")
+    note.eyebrow.isBlank() -> note.line
+    else -> note.line + "  ·  " + note.eyebrow
+}
 
 @Composable
 private fun NextPill(note: ContextNote, bg: Color, dot: Color, ink: Color, height: Int) {
@@ -611,7 +737,7 @@ private fun NextPill(note: ContextNote, bg: Color, dot: Color, ink: Color, heigh
         Modifier.height(height.dp).background(bg, RoundedCornerShape(999.dp)).padding(start = 12.dp, end = 16.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        Box(Modifier.size(8.dp).background(if (note.live) Live else dot, CircleShape))
+        Box(Modifier.size(8.dp).background(if (note.live && !note.stale) Live else dot, CircleShape))
         BasicText(
             pillText(note), Modifier.widthIn(max = 420.dp),
             style = TextStyle(color = ink, fontFamily = GsfRound500, fontWeight = FontWeight(500), fontSize = 15.dsp(), lineHeight = 20.dsp(), fontFeatureSettings = "tnum"),
@@ -654,7 +780,7 @@ private fun AnalogLayout(c: ScreensaverController, layers: ArtLayers) {
     val bg = remember(layers) { layers.background.asImageBitmap() }
     val now by c.now.collectAsStateNoLifecycle()
     val filter = remember(now / 3_600_000) { nightFilter(now) }
-    val ctx by c.ctx.collectAsStateNoLifecycle()
+    val ctx = LocalSceneContext.current
     val drift = c.drift.collectAsStateWithLifecycle()
     val h = layers.hue()
     val k = layers.chroma()
@@ -878,7 +1004,7 @@ private val ALIGN_R = android.graphics.Paint.Align.RIGHT
 // ---- 01 Depth: the subject's head in front of a light clock ----------------------------------
 
 @Composable
-private fun DepthLayout(c: ScreensaverController, l: ArtLayers) {
+private fun BoxScope.DepthLayout(c: ScreensaverController, l: ArtLayers) {
     val fonts = ClockFonts.get(LocalContext.current)
     val bg = remember(l) { l.background.asImageBitmap() }
     val fg = remember(l) { l.foreground!!.asImageBitmap() }
@@ -907,12 +1033,14 @@ private fun DepthLayout(c: ScreensaverController, l: ArtLayers) {
             label(l.item.title, 902f + dx, 495f + dy, 20f, android.graphics.Color.WHITE, fonts.inter, INTER_500, ALIGN_R)
         }
     }
+    // Between the logo (left) and the title line (right).
+    Glance(c, Modifier.align(Alignment.BottomCenter).padding(bottom = 34.dp).widthIn(max = 340.dp))
 }
 
 // ---- 01 wide: masthead-wide digits, the head in the colon's gap ------------------------------
 
 @Composable
-private fun DepthWideLayout(c: ScreensaverController, l: ArtLayers) {
+private fun BoxScope.DepthWideLayout(c: ScreensaverController, l: ArtLayers) {
     val fonts = ClockFonts.get(LocalContext.current)
     val bg = remember(l) { l.background.asImageBitmap() }
     val fg = remember(l) { l.foreground!!.asImageBitmap() }
@@ -938,6 +1066,8 @@ private fun DepthWideLayout(c: ScreensaverController, l: ArtLayers) {
         if (logo != null) drawLogo(logo, l.fits, 260f, 75f, cx = 480f + dx, bottom = 40f - dy, filter = filter)
         label(date, colon + dx, 36f + dy, 15f, ink.toArgb(), fonts.inter, INTER_500, ALIGN_C)
     }
+    // The logo holds the centre of the foot; the note takes the left corner.
+    Glance(c, Modifier.align(Alignment.BottomStart).padding(start = 58.dp, bottom = 36.dp).widthIn(max = 260.dp))
 }
 
 // ---- 06 Glass: a tall condensed glass clock on the free side ---------------------------------
@@ -989,6 +1119,13 @@ private fun GlassLayout(c: ScreensaverController, l: ArtLayers) {
             }
             label(l.metaUpper(), cx, yb + 14f, 11f, 0xFFD2D2D2.toInt(), fonts.gsf, GSF_500, ALIGN_C, 0.1f)
         }
+        // The foot of the side the clock leaves free.
+        Glance(
+            c,
+            Modifier.align(if (left) Alignment.BottomEnd else Alignment.BottomStart)
+                .padding(start = 58.dp, end = 58.dp, bottom = 36.dp).widthIn(max = 380.dp),
+            shadow = true,
+        )
     }
 }
 
@@ -1052,6 +1189,14 @@ private fun StackedLayout(c: ScreensaverController, l: ArtLayers) {
                 label(listOfNotNull(l.item.title, l.year()).joinToString("  ·  "), xx + dx, 505f + dy, 15f, ink, fonts.gsf, GSF_500, al, atBaseline = true)
             }
         }
+        // The foot carries the date, the logo or the title: the note takes the top corner away from the clock.
+        val clockOnLeft = x0 + w2 / 2 < 480f
+        Glance(
+            c,
+            Modifier.align(if (clockOnLeft) Alignment.TopEnd else Alignment.TopStart)
+                .padding(start = 58.dp, end = 58.dp, top = 34.dp).widthIn(max = 380.dp),
+            shadow = true,
+        )
     }
 }
 
@@ -1087,13 +1232,15 @@ private fun WindowLayout(c: ScreensaverController, l: ArtLayers) {
             if (logo != null) drawLogo(logo, l.fits, 220f, 52f, cx = 480f + dx, bottom = 28f - dy)
             else label(l.item.title, 480f + dx, 505f + dy, 15f, android.graphics.Color.WHITE, fonts.inter, INTER_500, ALIGN_C)
         }
+        // Under the date, above the logo.
+        Glance(c, Modifier.align(Alignment.TopCenter).padding(top = 428.dp).widthIn(max = 520.dp))
     }
 }
 
 // ---- 03b Cover: the title behind the cast (logo, the art's own emblem, or typeset) ------------
 
 @Composable
-private fun CoverLayout(c: ScreensaverController, l: ArtLayers) {
+private fun BoxScope.CoverLayout(c: ScreensaverController, l: ArtLayers) {
     val fonts = ClockFonts.get(LocalContext.current)
     val f = l.plan.fit
     val kind = f.optString("kind", if (l.plan.pos == 'F') "fill" else "type")
@@ -1140,6 +1287,8 @@ private fun CoverLayout(c: ScreensaverController, l: ArtLayers) {
                 label(l.metaUpper(), 902f + dx, 504f + dy, 11f, 0xFFDCDCDC.toInt(), fonts.inter, INTER_500, ALIGN_R, trackEm = 0.08f, atBaseline = true)
             }
         }
+        // Under the clock, between the corner logo and the meta line.
+        Glance(c, Modifier.align(Alignment.BottomCenter).padding(bottom = 26.dp).widthIn(max = 360.dp), size = 14)
         return
     }
     // Typeset: the title's main part as a masthead, chunky and round for playful films.
@@ -1175,6 +1324,8 @@ private fun CoverLayout(c: ScreensaverController, l: ArtLayers) {
             label(l.item.meta.orEmpty(), 58f + dx, 495f + dy, 13f, 0xFFD2C8BE.toInt(), fonts.inter, INTER_500)
             label(time, 902f + dx, 510f + dy, 40f, android.graphics.Color.WHITE, fonts.gsf, "'wght' 400, 'opsz' 40", ALIGN_R, atBaseline = true)
         }
+        // Between the coverline (left) and the small clock (right).
+        Glance(c, Modifier.align(Alignment.BottomCenter).padding(bottom = 32.dp).widthIn(max = 360.dp))
     }
 }
 
@@ -1191,7 +1342,7 @@ private fun ExpressiveLayout(c: ScreensaverController, l: ArtLayers) {
     val tp = remember { TypePaint(fonts.expressive) }
     val now by c.now.collectAsStateNoLifecycle()
     val driftState = c.drift.collectAsStateWithLifecycle()
-    val ctx by c.ctx.collectAsStateNoLifecycle()
+    val ctx = LocalSceneContext.current
     val filter = remember(now / 3_600_000) { nightFilter(now) }
     val f = l.plan.fit
     val h = f.optDouble("hue", l.hue().toDouble()).toFloat()
@@ -1258,7 +1409,7 @@ private fun ExpressiveLayout(c: ScreensaverController, l: ArtLayers) {
         val px0 = right - pw
         val r = 17f * k
         drawRoundRect(c0, Offset((px0 + dx) * k, (py + dy) * k), androidx.compose.ui.geometry.Size(pw * k, 34f * k), androidx.compose.ui.geometry.CornerRadius(r))
-        drawCircle(if (note.live) Live else if (deep) tone(h, 0.8f, 0.8f) else tone(h, 0.8f, 0.3f), 4f * k, Offset((px0 + 16f + dx) * k, (py + 17f + dy) * k))
+        drawCircle(if (note.live && !note.stale) Live else if (deep) tone(h, 0.8f, 0.8f) else tone(h, 0.8f, 0.3f), 4f * k, Offset((px0 + 16f + dx) * k, (py + 17f + dy) * k))
         val pillInk = (if (deep) tone(h, 0.8f, 0.9f) else tone(h, 0.8f, 0.15f)).toArgb()
         label(pill, px0 + 26f + dx, py + 22f + dy, 15f, pillInk, fonts.gsf, GSF_500, atBaseline = true)
         label(date, px0 - 14f + dx, py + 26f + dy, 24f, c0.toArgb(), fonts.gsf, GSF_600, ALIGN_R, atBaseline = true)
@@ -1268,7 +1419,7 @@ private fun ExpressiveLayout(c: ScreensaverController, l: ArtLayers) {
 // ---- Poster: the title is painted into the art; a small clock in its quiet corner --------------
 
 @Composable
-private fun PosterLayout(c: ScreensaverController, l: ArtLayers) {
+private fun BoxScope.PosterLayout(c: ScreensaverController, l: ArtLayers) {
     val fonts = ClockFonts.get(LocalContext.current)
     val bg = remember(l) { l.background.asImageBitmap() }
     val tp = remember { TypePaint(fonts.poster) }
@@ -1304,4 +1455,5 @@ private fun PosterLayout(c: ScreensaverController, l: ArtLayers) {
             }
         },
     )
+    Glance(c, Modifier.align(Alignment.BottomStart).padding(start = 58.dp, bottom = 30.dp).widthIn(max = 420.dp), shadow = true)
 }

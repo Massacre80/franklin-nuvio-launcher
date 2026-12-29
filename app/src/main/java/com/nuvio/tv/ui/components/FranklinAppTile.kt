@@ -1,9 +1,13 @@
 package com.nuvio.tv.ui.components
 
+import com.jio.franklin.ui.components.LocalFranklinSlideIndicator
+import com.jio.franklin.ui.components.franklinSlideItem
 import com.jio.franklin.ui.components.tvPointerClick
+import com.jio.franklin.ui.motion.franklinFocusLift
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.material.icons.Icons
@@ -104,13 +108,38 @@ fun FranklinAppTile(
 ) {
     val colors = FranklinTheme.colors
     var focused by remember { mutableStateOf(false) }
-    val shape = RoundedCornerShape(FranklinAppTileDefaults.Radius)
-    val gradient = rememberTint(visual)
+    val interactionSource = remember { MutableInteractionSource() }
+    val shape = remember { RoundedCornerShape(FranklinAppTileDefaults.Radius) }
+    val base = colors.surfaceContainer
+    val tint = visual?.tintColor?.let { Color(it) } ?: base
+    val slideIndicator = LocalFranklinSlideIndicator.current
+    val gradient = if (slideIndicator == null) rememberTint(visual) else null
+    val slideModifier = if (slideIndicator != null) {
+        Modifier.franklinSlideItem(
+            state = slideIndicator,
+            selected = false,
+            focused = focused,
+            restingColor = tint,
+            restingGradientEnd = base,
+            restingBorder = TileHairline,
+            focusColor = colors.primary,
+            topStart = FranklinAppTileDefaults.Radius,
+        )
+    } else {
+        Modifier
+    }
     Surface(
         onClick = onClick,
         onLongClick = onLongClick,
+        interactionSource = interactionSource,
         modifier = modifier
+            .then(slideModifier)
             .height(FranklinAppTileDefaults.Height)
+            .franklinFocusLift(
+                interactionSource = interactionSource,
+                shape = shape,
+                focusedScale = if (slideIndicator != null) 1.045f else 1.055f,
+            )
             .onFocusChanged {
                 focused = it.isFocused
                 if (it.isFocused) onFocused()
@@ -120,17 +149,21 @@ fun FranklinAppTile(
         shape = ClickableSurfaceDefaults.shape(shape),
         colors = ClickableSurfaceDefaults.colors(
             containerColor = Color.Transparent,
-            focusedContainerColor = colors.primary,
+            focusedContainerColor = if (slideIndicator != null) Color.Transparent else colors.primary,
             contentColor = colors.onSurface,
             focusedContentColor = colors.onPrimary
         ),
         border = ClickableSurfaceDefaults.border(
-            border = Border(BorderStroke(1.dp, TileHairline), shape = shape),
+            border = if (slideIndicator != null) Border.None else Border(BorderStroke(1.dp, TileHairline), shape = shape),
             focusedBorder = if (moving) Border(BorderStroke(2.dp, colors.onSurfaceVariant), inset = 3.dp, shape = shape) else Border.None
         ),
         scale = ClickableSurfaceDefaults.scale(focusedScale = 1.0f)
     ) {
-        Box(Modifier.fillMaxSize().then(if (focused) Modifier else Modifier.background(gradient, shape))) {
+        Box(
+            Modifier
+                .fillMaxSize()
+                .then(if (focused || gradient == null) Modifier else Modifier.background(gradient, shape))
+        ) {
             Row(
                 modifier = Modifier.fillMaxSize().padding(horizontal = 14.dp),
                 verticalAlignment = Alignment.CenterVertically,

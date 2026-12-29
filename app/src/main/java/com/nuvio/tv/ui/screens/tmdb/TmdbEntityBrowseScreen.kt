@@ -24,10 +24,10 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyListPrefetchStrategy
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.layout.LazyLayoutCacheWindow
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -267,9 +267,13 @@ private fun TmdbEntityBrowseContent(
                         .padding(bottom = NuvioTheme.spacing.md)
                 )
 
+                val railsCacheWindow = remember {
+                    LazyLayoutCacheWindow(aheadFraction = 0.5f, behindFraction = 0.5f)
+                }
                 CompositionLocalProvider(LocalBringIntoViewSpec provides railsBringIntoViewSpec) {
                     LazyColumn(
                         state = railsListState,
+                        cacheWindow = railsCacheWindow,
                         modifier = Modifier
                             .fillMaxWidth()
                             .weight(1f),
@@ -278,7 +282,8 @@ private fun TmdbEntityBrowseContent(
                     ) {
                         itemsIndexed(
                             items = data.rails,
-                            key = { _, rail -> "${rail.mediaType.value}_${rail.railType.value}" }
+                            key = { _, rail -> "${rail.mediaType.value}_${rail.railType.value}" },
+                            contentType = { _, _ -> "entity_rail" }
                         ) { railIndex, rail ->
                             val railKey = "${rail.mediaType.value}_${rail.railType.value}"
                             val rememberedFocusedIndex = focusedItemIndexByRail[railKey] ?: 0
@@ -288,10 +293,7 @@ private fun TmdbEntityBrowseContent(
                                 initialFocusRequester = if (railIndex == 0) firstCardFocusRequester else null,
                                 shouldRequestInitialFocus = railIndex == 0 && !initialFocusRequested && pendingRestoreItemId == null,
                                 rowListState = railListStates.getOrPut(railKey) {
-                                    LazyListState(
-                                        firstVisibleItemIndex = rememberedFocusedIndex,
-                                        prefetchStrategy = LazyListPrefetchStrategy(nestedPrefetchItemCount = 2)
-                                    )
+                                    LazyListState(firstVisibleItemIndex = rememberedFocusedIndex)
                                 },
                                 itemFocusRequesters = railFocusRequesters.getOrPut(railKey) { mutableMapOf() },
                                 rememberedFocusedIndex = rememberedFocusedIndex,
@@ -566,27 +568,24 @@ private fun EntityRailRow(
                 }
             }
         }
+        val rowCacheWindow = remember {
+            LazyLayoutCacheWindow(aheadFraction = 0.5f, behindFraction = 0.5f)
+        }
         CompositionLocalProvider(LocalBringIntoViewSpec provides rowBringIntoViewSpec) {
             LazyRow(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .focusRestorer {
-                        if (restorePending) {
-                            restoreFocusRequester
-                        } else {
-                            itemFocusRequesters[rememberedFocusedIndex]
-                                ?: itemFocusRequesters[0]
-                                ?: firstItemFocusRequester
-                        }
-                    }
+                    .focusRestorer()
                     .focusGroup(),
                 state = rowListState,
+                cacheWindow = rowCacheWindow,
                 contentPadding = PaddingValues(horizontal = NuvioTheme.spacing.xxxl),
                 horizontalArrangement = Arrangement.spacedBy(NuvioTheme.spacing.md)
             ) {
                 itemsIndexed(
                     items = rail.items,
-                    key = { _, item -> item.id }
+                    key = { _, item -> item.id },
+                    contentType = { _, _ -> "entity_card" }
                 ) { itemIndex, item ->
                     val isRestoreTarget = item.id == restoreItemId
                     val requester = when {

@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.layout.LazyLayoutCacheWindow
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -52,6 +53,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.nuvio.tv.livetv.home.HomeRowScroll
 import com.nuvio.tv.livetv.multiview.MultiviewNeutralTag
 import com.nuvio.tv.livetv.multiview.multiviewPanel
 import com.nuvio.tv.livetv.ui.ChannelLogo
@@ -89,6 +91,8 @@ internal fun SportsGameStrip(
     val rowGamePositions = remember { mutableMapOf<String, Int>() }
     val rowGameIds = remember { mutableMapOf<String, String>() }
     val streamListState = rememberLazyListState()
+    // Cards half a row ahead and behind are put together between frames, not as they slide in.
+    val railCacheWindow = remember { LazyLayoutCacheWindow(aheadFraction = 0.5f, behindFraction = 0.5f) }
     val scope = rememberCoroutineScope()
     val inputModeManager = LocalInputModeManager.current
     val focusGeneration = remember { intArrayOf(0) }
@@ -405,13 +409,16 @@ internal fun SportsGameStrip(
                         size = 12.sp, color = NuvioTheme.colors.TextSecondary)
                 }
             } else {
+                // The launcher's shelf rule: the highlighted card glides to the row's start.
+                HomeRowScroll(3.dp) {
                 LazyRow(
                     Modifier.fillMaxWidth().weight(1f),
                     state = streamListState,
+                    cacheWindow = railCacheWindow,
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                     contentPadding = PaddingValues(horizontal = 3.dp, vertical = 3.dp),
                 ) {
-                    itemsIndexed(streams, key = { _, match -> match.channel.key }) { index, match ->
+                    itemsIndexed(streams, key = { _, match -> match.channel.key }, contentType = { _, _ -> "strip_stream_card" }) { index, match ->
                         StripStreamCard(
                             game = streamGame,
                             match = match,
@@ -450,6 +457,7 @@ internal fun SportsGameStrip(
                         )
                     }
                 }
+                }
             }
         } else if (rowGames.isEmpty()) {
             Column(Modifier.fillMaxWidth().weight(1f), verticalArrangement = Arrangement.Center) {
@@ -458,13 +466,15 @@ internal fun SportsGameStrip(
                     size = 12.sp, color = NuvioTheme.colors.TextSecondary)
             }
         } else {
+            HomeRowScroll(3.dp) {
             LazyRow(
                 Modifier.fillMaxWidth().weight(1f),
                 state = listState,
+                cacheWindow = railCacheWindow,
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
                 contentPadding = PaddingValues(horizontal = 3.dp, vertical = 3.dp),
             ) {
-                itemsIndexed(rowGames, key = { _, game -> game.event.id }) { index, game ->
+                itemsIndexed(rowGames, key = { _, game -> game.event.id }, contentType = { _, _ -> "strip_game_card" }) { index, game ->
                     StripGameCard(
                         game = game,
                         selected = game.event.id == targetGameId,
@@ -538,6 +548,7 @@ internal fun SportsGameStrip(
                             },
                     )
                 }
+            }
             }
         }
         Spacer(Modifier.height(3.dp))

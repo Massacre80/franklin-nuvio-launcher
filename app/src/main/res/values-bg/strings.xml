@@ -361,8 +361,6 @@
     <string name="appearance_amoled_mode_subtitle">Използване на чисто черно за фонове на приложения</string>
     <string name="appearance_amoled_surfaces_mode">Чисто черни повърхности</string>
     <string name="appearance_amoled_surfaces_mode_subtitle">Също така, картите, панелите и контейнерите да са чисто черни</string>
-    <string name="appearance_startup_splash">Първоначално меню при стартиране</string>
-    <string name="appearance_startup_splash_subtitle">Показване на лого и индикатор за зареждане след избиране на профил</string>
     <string name="ambient_mode_title">Режим на околната среда</string>
     <string name="ambient_mode_subtitle">Показвайте произведения на изкуството от вашите каталози, докато телевизорът е неактивен</string>
     <string name="ambient_mode_enabled_subtitle">Запълване на екрана с фонове след период без дистанционно управление</string>

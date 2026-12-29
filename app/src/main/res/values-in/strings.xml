@@ -2385,8 +2385,6 @@
     <string name="custom_theme_remote_hint">← → Sesuaikan   ·   ↑ ↓ Pindah   ·   Tahan untuk menyesuaikan lebih cepat</string>
     <string name="custom_theme_preview">PRATINJAU</string>
     <string name="custom_theme_preview_ring">Item Terfokus</string>
-    <string name="appearance_startup_splash">Splash Saat Mulai</string>
-    <string name="appearance_startup_splash_subtitle">Tampilkan logo dan indikator pemuatan setelah memilih profil</string>
     <string name="ambient_mode_title">Mode Ambien</string>
     <string name="ambient_mode_subtitle">Tampilkan gambar dari katalog Anda saat TV sedang tidak digunakan</string>
     <string name="ambient_mode_enabled_subtitle">Isi layar dengan latar belakang setelah beberapa saat tanpa input remote</string>

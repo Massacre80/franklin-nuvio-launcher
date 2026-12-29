@@ -72,7 +72,9 @@ internal fun ClassicFocusGradientBackdrop(
     var activeSlot by remember { mutableIntStateOf(0) }
     // crossfadeProgress: 0 = slot 0 fully visible, 1 = slot 1 fully visible
     var crossfadeTarget by remember { mutableFloatStateOf(0f) }
-    val crossfadeProgress by animateFloatAsState(
+    // Kept as State and read only in the layers below, so the fade re-records two layer alphas
+    // per frame instead of recomposing this backdrop.
+    val crossfadeProgress = animateFloatAsState(
         targetValue = crossfadeTarget,
         animationSpec = tween(durationMillis = overlayDuration),
         label = "classicFocusGradientCrossfade"
@@ -122,34 +124,32 @@ internal fun ClassicFocusGradientBackdrop(
 
     val color0 = slotColors.first
     val color1 = slotColors.second
-    val alpha0 = 1f - crossfadeProgress
-    val alpha1 = crossfadeProgress
 
-    // Skip compositing entirely when both layers are invisible.
-    if ((color0 == Color.Transparent || alpha0 < 0.005f) &&
-        (color1 == Color.Transparent || alpha1 < 0.005f)
-    ) return
+    // Nothing to draw while both slots are empty.
+    if (color0 == Color.Transparent && color1 == Color.Transparent) return
 
     Box(modifier = modifier.fillMaxSize()) {
-        if (color0 != Color.Transparent && alpha0 >= 0.005f) {
+        if (color0 != Color.Transparent) {
             Canvas(
                 modifier = Modifier
                     .fillMaxSize()
                     .graphicsLayer {
-                        alpha = alpha0
-                        compositingStrategy = CompositingStrategy.Offscreen
+                        alpha = 1f - crossfadeProgress.value
+                        // One gradient rect per layer: its alpha can be applied to the draw
+                        // itself, no full-screen offscreen buffer needed.
+                        compositingStrategy = CompositingStrategy.ModulateAlpha
                     }
             ) {
                 drawFocusGradient(color0)
             }
         }
-        if (color1 != Color.Transparent && alpha1 >= 0.005f) {
+        if (color1 != Color.Transparent) {
             Canvas(
                 modifier = Modifier
                     .fillMaxSize()
                     .graphicsLayer {
-                        alpha = alpha1
-                        compositingStrategy = CompositingStrategy.Offscreen
+                        alpha = crossfadeProgress.value
+                        compositingStrategy = CompositingStrategy.ModulateAlpha
                     }
             ) {
                 drawFocusGradient(color1)

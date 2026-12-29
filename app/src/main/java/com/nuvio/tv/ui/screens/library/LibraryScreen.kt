@@ -3,6 +3,7 @@ package com.nuvio.tv.ui.screens.library
 import com.jio.franklin.ui.components.FranklinButtonGroup
 import com.jio.franklin.ui.components.FranklinDropdownOption
 import com.jio.franklin.ui.components.FranklinFilterDropdown
+import com.jio.franklin.ui.components.FranklinFilterRow
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.horizontalScroll
@@ -44,14 +45,13 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.BookmarkBorder
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.MenuDefaults
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -61,6 +61,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
+import coil3.request.allowHardware
+import coil3.request.crossfade
+import androidx.compose.foundation.layout.size
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.focusRestorer
 import androidx.compose.ui.focus.onFocusChanged
@@ -118,6 +121,8 @@ import com.nuvio.tv.domain.model.localizedTitle
 import com.nuvio.tv.ui.components.LoadingIndicator
 import com.nuvio.tv.ui.components.NuvioDialog
 import com.nuvio.tv.ui.theme.NuvioTheme
+import com.nuvio.tv.ui.util.FocusNeighborAfterRemoval
+import com.nuvio.tv.ui.util.PendingRemovalFocus
 import com.nuvio.tv.ui.util.localizedContentType
 import com.nuvio.tv.ui.util.localizedGenreLabel
 import kotlinx.coroutines.delay
@@ -140,7 +145,7 @@ private fun localizedTypeLabel(key: String): String = when (key.lowercase()) {
     else -> localizedContentType(key)
 }
 
-@OptIn(ExperimentalTvMaterial3Api::class, ExperimentalComposeUiApi::class)
+@OptIn(ExperimentalTvMaterial3Api::class, ExperimentalComposeUiApi::class, androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
 fun LibraryScreen(
     viewModel: LibraryViewModel = hiltViewModel(),
@@ -168,21 +173,27 @@ fun LibraryScreen(
     var showCloudPlayerChoice by remember { mutableStateOf(false) }
     val primaryFocusRequester = remember { FocusRequester() }
     val selectorFocusRequester = remember { FocusRequester() }
+    val gridCacheWindow = remember {
+        androidx.compose.foundation.lazy.layout.LazyLayoutCacheWindow(aheadFraction = 0.5f, behindFraction = 0.5f)
+    }
     val gridState = rememberLazyGridState()
     var pendingPrimaryFocus by remember { mutableStateOf(true) }
     var serverFocusTarget by remember {
         mutableStateOf(serversViewModel.focusedShelfKey?.let { key -> serversViewModel.focusedIndexes[key]?.let { key to it } })
     }
     var lastFocusedPosterKey by rememberSaveable { mutableStateOf<String?>(null) }
+    var lastFocusedPosterIndex by rememberSaveable { mutableStateOf(0) }
+    val pendingRemovalFocus = remember { mutableStateOf<PendingRemovalFocus?>(null) }
     val visibleItemKeys = remember(uiState.visibleItems) {
         uiState.visibleItems.map { "${it.type}:${it.id}" }
     }
     val visibleItemIndexByKey = remember(visibleItemKeys) {
         visibleItemKeys.withIndex().associate { (index, key) -> key to index }
     }
-    val posterFocusRequesters = remember(visibleItemKeys) {
-        visibleItemKeys.associateWith { FocusRequester() }
-    }
+    // Only two FocusRequesters (first card + restore target) instead of allocating one per item
+    // across a large library grid.
+    val firstCardFocusRequester = remember { FocusRequester() }
+    val restoreCardFocusRequester = remember { FocusRequester() }
     val layoutDirection = LocalLayoutDirection.current
     val firstVisiblePosterKey = visibleItemKeys.firstOrNull()
     val firstVisibleCardKey = visibleItemKeys.let { keys ->
@@ -191,6 +202,11 @@ fun LibraryScreen(
         } else {
             keys.firstOrNull() // First in logical order = leftmost in LTR
         }
+    }
+    fun focusRequesterForKey(key: String): FocusRequester? = when {
+        key == firstVisibleCardKey -> firstCardFocusRequester
+        key == lastFocusedPosterKey -> restoreCardFocusRequester
+        else -> null
     }
     val posterCardStyle = PosterCardDefaults.Style.copy(
         width = uiState.posterCardWidthDp.dp,
@@ -238,9 +254,16 @@ fun LibraryScreen(
             if (topBarHasFocus) {
                 pendingPrimaryFocus = false
             } else {
+            // Removed from its details page: the poster that took its place gets the focus.
+            if (lastFocusedPosterKey != null && lastFocusedPosterKey !in visibleItemIndexByKey) {
+                visibleItemKeys.getOrNull(lastFocusedPosterIndex.coerceAtMost(visibleItemKeys.lastIndex))?.let {
+                    lastFocusedPosterKey = it
+                    withFrameNanos { }
+                }
+            }
             val restoreKey = lastFocusedPosterKey
             val restoreIndex = restoreKey?.let { visibleItemIndexByKey[it] }
-            val restoreRequester = restoreKey?.let { posterFocusRequesters[it] }
+            val restoreRequester = restoreKey?.let { focusRequesterForKey(it) }
 
             var focused = false
             if (restoreIndex != null && restoreRequester != null) {
@@ -249,7 +272,7 @@ fun LibraryScreen(
                 }
                 focused = runCatching { restoreRequester.requestFocus() }.isSuccess
                 if (!focused) {
-                    delay(16)
+                    withFrameNanos { }
                     focused = runCatching { restoreRequester.requestFocus() }.isSuccess
                 }
             }
@@ -258,7 +281,7 @@ fun LibraryScreen(
                 focused = runCatching { primaryFocusRequester.requestFocus() }.isSuccess
             }
             if (!focused) {
-                delay(16)
+                withFrameNanos { }
                 runCatching { primaryFocusRequester.requestFocus() }
             }
             pendingPrimaryFocus = false
@@ -270,13 +293,10 @@ fun LibraryScreen(
         if (uiState.sortSelectionVersion <= 0L) return@LaunchedEffect
         val targetKey = firstVisiblePosterKey ?: return@LaunchedEffect
         runCatching { gridState.scrollToItem(0) }
-        var focused = false
-        repeat(6) {
-            focused = posterFocusRequesters[targetKey]
-                ?.let { requester -> runCatching { requester.requestFocus() }.isSuccess }
-                ?: false
-            if (focused) return@LaunchedEffect
-            delay(24)
+        val targetRequester = focusRequesterForKey(targetKey) ?: firstCardFocusRequester
+        repeat(4) {
+            if (runCatching { targetRequester.requestFocus() }.isSuccess) return@LaunchedEffect
+            withFrameNanos { }
         }
     }
 
@@ -321,20 +341,22 @@ fun LibraryScreen(
     val globalLandscape = com.nuvio.tv.ui.components.LocalLandscapePosterMode.current
 
     LazyVerticalGrid(
-        columns = GridCells.Adaptive(
-            minSize = if (globalLandscape) posterCardStyle.height else posterCardStyle.width
-        ),
+        // The same poster grid as Discover (Paper "Discover"): six portrait tiles to a line, four
+        // when posters are landscape. Every other entry of this grid spans the whole line.
+        columns = GridCells.Fixed(if (globalLandscape) 4 else 6),
         state = gridState,
+        cacheWindow = gridCacheWindow,
         modifier = Modifier
             .fillMaxSize()
             .background(NuvioTheme.colors.Background)
             .focusRestorer {
                 val lastKey = lastFocusedPosterKey
-                (if (lastKey != null && lastKey in posterFocusRequesters) {
-                    posterFocusRequesters[lastKey]
-                } else {
-                    posterFocusRequesters[firstVisibleCardKey]
-                }) ?: FocusRequester()
+                when {
+                    lastKey != null && lastKey in visibleItemIndexByKey ->
+                        if (lastKey == firstVisibleCardKey) firstCardFocusRequester else restoreCardFocusRequester
+                    firstVisibleCardKey != null -> firstCardFocusRequester
+                    else -> FocusRequester.Default
+                }
             }
             .onPreviewKeyEvent { event ->
                 val native = event.nativeKeyEvent
@@ -348,10 +370,10 @@ fun LibraryScreen(
                 false
             },
         contentPadding = com.nuvio.tv.LocalLauncherScreenPadding.current,
-        horizontalArrangement = Arrangement.spacedBy(NuvioTheme.spacing.md),
-        verticalArrangement = Arrangement.spacedBy(NuvioTheme.spacing.lg)
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        item(span = { GridItemSpan(maxLineSpan) }) {
+        item(key = "library_controls", span = { GridItemSpan(maxLineSpan) }, contentType = "library_controls") {
             LibraryViewModeRow(
                 modes = viewModes,
                 selectedMode = viewMode,
@@ -447,7 +469,7 @@ fun LibraryScreen(
         if (viewMode == LibraryViewMode.Saved) {
 
             if (uiState.listManagement != null && uiState.isTrackingAuthenticated) {
-                item(span = { GridItemSpan(maxLineSpan) }) {
+                item(key = "library_actions", span = { GridItemSpan(maxLineSpan) }, contentType = "library_actions") {
                     LibraryActionsRow(
                         pending = uiState.pendingOperation,
                         isSyncing = uiState.isSyncing,
@@ -459,7 +481,7 @@ fun LibraryScreen(
             }
 
             if (uiState.visibleItems.isEmpty()) {
-                item(span = { GridItemSpan(maxLineSpan) }) {
+                item(key = "library_empty", span = { GridItemSpan(maxLineSpan) }, contentType = "library_empty") {
                     val title = when {
                         uiState.sourceMode == LibrarySourceMode.TRAKT && !uiState.isTrackingAuthenticated -> stringResource(R.string.library_empty_trakt_not_auth_title)
                         uiState.sourceMode == LibrarySourceMode.SIMKL && !uiState.isTrackingAuthenticated -> stringResource(R.string.library_empty_simkl_not_auth_title)
@@ -492,27 +514,67 @@ fun LibraryScreen(
                 val previewForLongPress = remember(item) {
                     item.toMetaPreview().copy(posterShape = PosterShape.POSTER)
                 }
-                GridContentCard(
-                    item = previewForLongPress,
-                    posterCardStyle = posterCardStyle,
-                    isWatched = if (isSeries) item.id in watchedSeriesIds else item.id in watchedMovieIds,
-                    focusRequester = posterFocusRequesters[focusKey],
-                    showLabel = true,
-                    onFocused = {
-                        lastFocusedPosterKey = focusKey
-                        viewModel.prefetchMetaOnFocus(item.id, item.type)
-                    },
+                val libraryContext = androidx.compose.ui.platform.LocalContext.current
+                // Derived per tile: moving the focus changes lastFocusedPosterKey on every step, and
+                // read directly here it recomposed every visible poster instead of the two whose
+                // requester actually changes.
+                val tileRequester by remember(focusKey, firstVisibleCardKey) {
+                    derivedStateOf { focusRequesterForKey(focusKey) }
+                }
+                val imageUrl = if (globalLandscape) item.landscapePoster ?: item.background ?: item.poster else item.poster
+                // The Discover poster tile (Paper): title and "year · type" inside the art's lower
+                // fade, IMDb chip at the top right, a check when watched.
+                com.jio.franklin.ui.components.FranklinPosterCard(
+                    title = item.name,
+                    caption = listOfNotNull(
+                        item.releaseInfo?.takeIf { it.isNotBlank() },
+                        com.nuvio.tv.ui.util.localizedContentType(libraryContext, item.type).takeIf { it.isNotBlank() }
+                    ).joinToString(" · "),
+                    rating = item.imdbRating?.takeIf { it > 0f }?.let { String.format(java.util.Locale.ROOT, "%.1f", it) },
+                    aspectRatio = if (globalLandscape) com.jio.franklin.ui.components.FranklinPosterAspect.Landscape
+                    else com.jio.franklin.ui.components.FranklinPosterAspect.Portrait,
                     onClick = {
                         lastFocusedPosterKey = focusKey
                         val backdrop = viewModel.getCachedBackdrop(item.id, item.type)
                         HeroBackdropState.update(backdrop)
                         onNavigateToDetail(item.id, item.type, item.addonBaseUrl)
                     },
-                    onLongPress = {
+                    onLongClick = {
                         lastFocusedPosterKey = focusKey
+                        visibleItemIndexByKey[focusKey]?.let {
+                            pendingRemovalFocus.value = PendingRemovalFocus(focusKey, it)
+                        }
                         viewModel.posterOptions.show(previewForLongPress, item.addonBaseUrl)
+                    },
+                    modifier = Modifier
+                        .then(tileRequester?.let { Modifier.focusRequester(it) } ?: Modifier)
+                        .onFocusChanged {
+                            if (it.isFocused) {
+                                lastFocusedPosterKey = focusKey
+                                visibleItemIndexByKey[focusKey]?.let { index -> lastFocusedPosterIndex = index }
+                                viewModel.prefetchMetaOnFocus(item.id, item.type)
+                            }
+                        },
+                    badge = if (if (isSeries) item.id in watchedSeriesIds else item.id in watchedMovieIds) {
+                        { LibraryWatchedBadge() }
+                    } else null
+                ) {
+                    val request = remember(imageUrl, globalLandscape) {
+                        coil3.request.ImageRequest.Builder(libraryContext)
+                            .data(imageUrl)
+                            .apply { if (globalLandscape) size(480, 270) else size(300, 450) }
+                            .precision(coil3.size.Precision.INEXACT)
+                            .allowHardware(true)
+                            .crossfade(false)
+                            .build()
                     }
-                )
+                    coil3.compose.AsyncImage(
+                        model = request,
+                        contentDescription = item.name,
+                        contentScale = androidx.compose.ui.layout.ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                }
             }
         } else if (viewMode == LibraryViewMode.Servers) {
             libraryServerContent(
@@ -538,7 +600,7 @@ fun LibraryScreen(
             )
         } else {
 
-            item(span = { GridItemSpan(maxLineSpan) }) {
+            item(key = "cloud_search", span = { GridItemSpan(maxLineSpan) }, contentType = "cloud_search") {
                 CloudLibrarySearchRow(
                     query = uiState.cloudSearchQuery,
                     onQueryChange = viewModel::onCloudSearchQueryChange
@@ -546,11 +608,11 @@ fun LibraryScreen(
             }
 
             if (uiState.cloudLibrary.isRefreshing && uiState.visibleCloudItems.isEmpty()) {
-                item(span = { GridItemSpan(maxLineSpan) }) {
+                item(key = "cloud_loading", span = { GridItemSpan(maxLineSpan) }, contentType = "cloud_loading") {
                     CloudLibraryLoadingState()
                 }
             } else if (!uiState.cloudLibrary.isEnabled) {
-                item(span = { GridItemSpan(maxLineSpan) }) {
+                item(key = "cloud_disabled", span = { GridItemSpan(maxLineSpan) }, contentType = "library_empty") {
                     EmptyScreenState(
                         title = stringResource(R.string.cloud_library_disabled_title),
                         subtitle = stringResource(R.string.cloud_library_disabled_message),
@@ -559,7 +621,7 @@ fun LibraryScreen(
                     )
                 }
             } else if (!uiState.cloudLibrary.hasConnectedProvider) {
-                item(span = { GridItemSpan(maxLineSpan) }) {
+                item(key = "cloud_connect", span = { GridItemSpan(maxLineSpan) }, contentType = "library_empty") {
                     EmptyScreenState(
                         title = stringResource(R.string.cloud_library_connect_title),
                         subtitle = stringResource(R.string.cloud_library_connect_message),
@@ -568,7 +630,7 @@ fun LibraryScreen(
                     )
                 }
             } else if (uiState.visibleCloudItems.isEmpty()) {
-                item(span = { GridItemSpan(maxLineSpan) }) {
+                item(key = "cloud_empty", span = { GridItemSpan(maxLineSpan) }, contentType = "library_empty") {
                     EmptyScreenState(
                         title = stringResource(R.string.cloud_library_empty_title),
                         subtitle = stringResource(R.string.cloud_library_empty_message),
@@ -581,7 +643,8 @@ fun LibraryScreen(
             items(
                 items = uiState.visibleCloudItems,
                 key = { it.stableKey },
-                span = { GridItemSpan(maxLineSpan) }
+                span = { GridItemSpan(maxLineSpan) },
+                contentType = { "cloud_item" },
             ) { item ->
                 CloudLibraryCard(
                     item = item,
@@ -598,7 +661,7 @@ fun LibraryScreen(
             }
         }
 
-        item(span = { GridItemSpan(maxLineSpan) }) { Spacer(modifier = Modifier.height(NuvioTheme.spacing.sm)) }
+        item(key = "library_bottom_spacer", span = { GridItemSpan(maxLineSpan) }, contentType = "spacer") { Spacer(modifier = Modifier.height(NuvioTheme.spacing.sm)) }
     }
 
     if (uiState.showManageDialog && uiState.listManagement != null) {
@@ -699,6 +762,18 @@ fun LibraryScreen(
     }
 
     val posterOptionsState by viewModel.posterOptions.state.collectAsState()
+    FocusNeighborAfterRemoval(
+        pending = pendingRemovalFocus,
+        keys = visibleItemKeys,
+        hold = posterOptionsState.target != null || posterOptionsState.listPickerActive ||
+            posterOptionsState.removalConfirmations.isNotEmpty(),
+        onEmpty = { primaryFocusRequester.requestFocusAfterFrames(1) }
+    ) { target ->
+        // Naming the poster is what gives it the restore requester.
+        lastFocusedPosterKey = visibleItemKeys[target]
+        withFrameNanos { }
+        focusRequesterForKey(visibleItemKeys[target])?.requestFocusAfterFrames(1)
+    }
     com.nuvio.tv.ui.components.posteroptions.PosterOptionsHost(
         state = posterOptionsState,
         controller = viewModel.posterOptions,
@@ -725,6 +800,7 @@ private fun LibraryViewModeRow(
         horizontalArrangement = Arrangement.spacedBy(24.dp),
         verticalAlignment = androidx.compose.ui.Alignment.CenterVertically
     ) {
+        val contentFocus = com.nuvio.tv.LocalContentFocusRequester.current
         val groupSize = modes.size + 1
         FranklinButtonGroup {
             modes.forEachIndexed { index, mode ->
@@ -740,7 +816,12 @@ private fun LibraryViewModeRow(
                     size = FranklinButtonSize.Compact,
                     onClick = { onSelected(mode) },
                     modifier = Modifier
-                        .then(if (selected) Modifier.focusRequester(primaryFocusRequester) else Modifier)
+                        .then(
+                            if (selected) Modifier
+                                .focusRequester(primaryFocusRequester)
+                                .focusRequester(contentFocus)
+                            else Modifier
+                        )
                         .semantics {
                             role = Role.Tab
                             this.selected = selected
@@ -783,10 +864,7 @@ private fun CloudLibrarySelectorsRow(
     val selectedProviderLabel = providerOptions.firstOrNull { it.key == selectedProviderId }?.label ?: allLabel
     val selectedTypeLabel = selectedType?.localizedLabel() ?: typeAllLabel
 
-    Row(
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-        verticalAlignment = androidx.compose.ui.Alignment.CenterVertically
-    ) {
+    FranklinFilterRow {
         FranklinFilterDropdown(
             label = stringResource(R.string.cloud_library_select_provider),
             value = selectedProviderLabel,
@@ -1175,10 +1253,7 @@ private fun LibrarySelectorsRow(
     val selectedGenreLabel = selectedGenre?.let { localizedGenreLabel(it) } ?: allLabel
     val selectedYearLabel = selectedYear ?: allLabel
 
-    Row(
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-        verticalAlignment = androidx.compose.ui.Alignment.CenterVertically
-    ) {
+    FranklinFilterRow {
         if (sourceMode != LibrarySourceMode.LOCAL) {
             FranklinFilterDropdown(
                 modifier = Modifier.focusRequester(primaryFocusRequester),
@@ -1342,5 +1417,23 @@ private fun ConfirmDeleteDialog(
         ) {
             Text(stringResource(R.string.library_list_delete))
         }
+    }
+}
+
+/** "Watched" mark on a Library tile (the Discover tile's). */
+@Composable
+private fun LibraryWatchedBadge() {
+    androidx.compose.foundation.layout.Box(
+        modifier = Modifier
+            .size(20.dp)
+            .background(com.jio.franklin.ui.theme.FranklinTheme.colors.primary, androidx.compose.foundation.shape.CircleShape),
+        contentAlignment = androidx.compose.ui.Alignment.Center
+    ) {
+        androidx.tv.material3.Icon(
+            imageVector = com.jio.franklin.ui.icons.FranklinHugeIcons.Check,
+            contentDescription = null,
+            tint = com.jio.franklin.ui.theme.FranklinTheme.colors.onPrimary,
+            modifier = Modifier.size(12.dp)
+        )
     }
 }

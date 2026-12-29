@@ -8,9 +8,12 @@ import com.nuvio.tv.livetv.data.LiveTvRepository
 import com.nuvio.tv.livetv.model.LiveChannel
 import com.nuvio.tv.livetv.ui.LiveTvFullscreen
 import com.nuvio.tv.livetv.ui.backupName
+import com.nuvio.tv.livetv.ui.plainStationLabel
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.collectLatest
@@ -52,7 +55,7 @@ class LiveTvPlayerHooks @Inject constructor(
     private val owners = ArrayList<Owner>()
 
     /** Channels by backup name (see [backupName]), worked out once for every screen; null until first worked out. */
-    @Volatile var backupIndex: Map<String, List<LiveChannel>>? = null
+    @Volatile internal var backupIndex: BackupIndex? = null
         private set
 
     /** Playlist id -> the kind of catch-up link that last worked there (this session only). */
@@ -163,19 +166,20 @@ class LiveTvPlayerHooks @Inject constructor(
                 prefs.updatePlaylists { l -> l.map { if (it.id == sourceId) it.copy(catchupNoHlsSince = 0L) else it } }
             }
         }
-        // Channels by their "backup name", worked out away from the screen whenever the list
-        // changes: looking through every channel when one failed ran on the main thread and,
-        // with a big playlist, froze the app until Android closed it.
-        scope.launch(Dispatchers.Default) {
-            // Matched by the provider's own names (so the same copies are found as before), then
-            // each shown as it is everywhere else: the logo setting (playlist or EPG), picked
-            // logos and your names.
-            kotlinx.coroutines.flow.combine(repository.channels, channelStore.displayChannels) { raw, shown -> raw to shown }
-                .collectLatest { (raw, shown) ->
-                    val byKey = shown.associateBy { it.key }
-                    backupIndex = raw.groupBy { backupName(it.name) }
-                        .mapValues { (_, list) -> list.map { byKey[it.key] ?: it } }
+        // Index provider names once per playlist snapshot on the serialized low-RAM indexer.
+        // A rename, number or logo change only affects the handful of matching channels shown.
+        scope.launch(com.nuvio.tv.livetv.data.BackgroundWork.channelIndexing) {
+            repository.channels.collectLatest { channels ->
+                val context = currentCoroutineContext()
+                val index = BackupIndex(channels)
+                // Prepending in reverse keeps the original playlist order within each bucket.
+                for (position in channels.indices.reversed()) {
+                    if (position % 64 == 0) context.ensureActive()
+                    index.add(position, ::backupName)
                 }
+                context.ensureActive()
+                backupIndex = index
+            }
         }
         scope.launch { prefs.userState.collect { playback.channelAudio = it.channelAudio; playback.channelCaptions = it.channelCaptions } }
         // Playback settings > decoder priority ("Prefer app decoder"…): Live TV used to always
@@ -200,6 +204,44 @@ class LiveTvPlayerHooks @Inject constructor(
                 playback.setBufferStorage(it.recordingStorage)
                 playback.captionsByDefault = it.captionsByDefault
             }
+        }
+    }
+}
+
+/**
+ * Compact open-chained backup index: two IntArrays (8 bytes/feed) instead of retaining every
+ * normalized String key and singleton List across tens of thousands of channels.
+ */
+internal class BackupIndex(val source: List<LiveChannel>) {
+    private val heads = IntArray(source.size.coerceAtLeast(1))
+    private val next = IntArray(source.size)
+
+    private fun bucket(hash: Int) = (hash and Int.MAX_VALUE) % heads.size
+
+    fun add(position: Int, normalize: (String) -> String) {
+        val name = source[position].name
+        val hash = if (plainStationLabel(name)) {
+            if (name.length < 2) return
+            var value = 0
+            for (c in name) if (c != ' ') value = 31 * value + c.lowercaseChar().code
+            value
+        } else {
+            val key = normalize(name)
+            if (key.length < 2) return
+            key.hashCode()
+        }
+        val slot = bucket(hash)
+        next[position] = heads[slot]
+        heads[slot] = position + 1
+    }
+
+    fun find(name: String): List<LiveChannel> = buildList {
+        var link = heads[bucket(name.hashCode())]
+        while (link != 0) {
+            val position = link - 1
+            val channel = source[position]
+            if (backupName(channel.name) == name) add(channel)
+            link = next[position]
         }
     }
 }

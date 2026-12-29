@@ -1,6 +1,6 @@
 package com.nuvio.tv.livetv.ui
 
-import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.History
@@ -8,6 +8,7 @@ import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -16,8 +17,10 @@ import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.translate
+import androidx.compose.ui.graphics.vector.VectorPainter
 import androidx.compose.ui.graphics.vector.rememberVectorPainter
 import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.text.TextMeasurer
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.font.FontStyle
@@ -59,26 +62,25 @@ internal class StripItem(
 )
 
 /**
- * A whole guide row's shows painted in one go, instead of each show being its own set of boxes,
- * columns and texts that all had to be measured and laid out whenever the guide moved (the
- * heaviest part of scrolling the guide on slower boxes). Text is measured once and kept, and
- * shows off the edge of the row are skipped. Looks the same as before.
+ * Shared drawing resources hoisted once above the guide's `LazyColumn` so scrolling rows never
+ * allocate a new 256-entry [TextMeasurer], vector painters, or [StripStyles] per recycled row.
  */
+internal class GuideStripResources(
+    val measurer: TextMeasurer,
+    val bell: VectorPainter,
+    val replay: VectorPainter,
+    val secondary: Color,
+    val onSecondary: Color,
+    val styles: StripStyles,
+)
+
 @Composable
-internal fun GuideRowStrip(
-    items: List<StripItem>,
+internal fun rememberGuideStripResources(
     titleSize: TextUnit,
     smallSize: TextUnit,
-    dotSize: Dp,
-    iconSize: Dp,
-    /** The tiles' corner (Paper: 10dp). */
-    corner: Dp,
-    /** The inline progress bar: filled part and the rest (Paper: on-surface-variant on 12% white). */
-    progressFill: Color,
-    progressTrack: Color
-) {
-    val measurer = rememberTextMeasurer(cacheSize = 256)
-    val base = androidx.compose.material3.LocalTextStyle.current
+): GuideStripResources {
+    val measurer = rememberTextMeasurer(cacheSize = 512)
+    val base = androidx.tv.material3.LocalTextStyle.current
     val bell = rememberVectorPainter(Icons.Default.Notifications)
     val replay = rememberVectorPainter(Icons.Default.History)
     val secondary = NuvioTheme.colors.Secondary
@@ -96,7 +98,30 @@ internal fun GuideRowStrip(
             tag = base.copy(fontFamily = inter, fontSize = 9.sp, fontWeight = FontWeight.ExtraBold)
         )
     }
-    Canvas(Modifier.fillMaxSize()) {
+    return remember(measurer, bell, replay, secondary, onSecondary, styles) {
+        GuideStripResources(measurer, bell, replay, secondary, onSecondary, styles)
+    }
+}
+
+/**
+ * A whole guide row's shows painted in one go, instead of each show being its own set of boxes,
+ * columns and texts that all had to be measured and laid out whenever the guide moved (the
+ * heaviest part of scrolling the guide on slower boxes). Text is measured once and kept in the
+ * shared [resources] measurer, and shows off the edge of the row are skipped.
+ */
+@Composable
+internal fun GuideRowStrip(
+    items: List<StripItem>,
+    resources: GuideStripResources,
+    dotSize: Dp,
+    iconSize: Dp,
+    /** The tiles' corner (Paper: 10dp). */
+    corner: Dp,
+    /** The inline progress bar: filled part and the rest (Paper: on-surface-variant on 12% white). */
+    progressFill: Color,
+    progressTrack: Color
+) {
+    Spacer(Modifier.fillMaxSize().drawBehind {
         // Paper "Live TV v3 · Guide": 4dp between tiles, 10dp inside them, a 1dp edge.
         val outer = 2.dp.toPx()
         val pad = 10.dp.toPx()
@@ -105,21 +130,24 @@ internal fun GuideRowStrip(
         val stroke = 1.dp.toPx()
         val r = corner.toPx()
         val h = size.height
-        for (item in items) {
+        val dotPx = dotSize.toPx()
+        val iconPx = iconSize.toPx()
+        for (i in items.indices) {
+            val item = items[i]
             val left = item.x.toPx() + outer
             val w = item.width.toPx() - outer * 2
             if (w <= 0f || left > size.width || left + w < 0f) continue
             drawTile(item, left, w, h, r, stroke)
             val inner = (w - pad * 2).toInt()
             if (inner > 8) drawContent(
-                item, left + pad, inner, h, padY, measurer, styles, gap,
-                dotSize.toPx(), iconSize.toPx(), bell, replay, secondary, onSecondary, progressFill, progressTrack
+                item, left + pad, inner, h, padY, resources.measurer, resources.styles, gap,
+                dotPx, iconPx, resources.bell, resources.replay, resources.secondary, resources.onSecondary, progressFill, progressTrack
             )
         }
-    }
+    })
 }
 
-private class StripStyles(
+internal class StripStyles(
     val title: TextStyle, val bold: TextStyle, val italic: TextStyle,
     val small: TextStyle, val episode: TextStyle, val tag: TextStyle
 )

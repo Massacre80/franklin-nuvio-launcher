@@ -228,6 +228,7 @@ private fun WatchStatsForAccount(
         }
         ProfileUnlockDialog(
             profile = openPin,
+            pinOnThisTv = viewModel.keepsPinOnThisTv(openPin.id),
             isWorking = verifying,
             errorMessage = pinError,
             onClearError = { pinError = null },

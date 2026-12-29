@@ -117,7 +117,11 @@ internal object GuideFacets {
             ?: backupQuality(channel.name) ?: channel.tvgName?.let(::backupQuality) ?: parts?.let { backupQuality(channel.group) }
 
     fun countryOf(channel: LiveChannel, parts: GroupParts): String? =
-        parts.country ?: channel.name.split(separator).takeIf { it.size > 1 }?.first()?.let { countryCode(it) }
+        parts.country ?: channel.name.takeIf { n -> n.any { it in separatorChars } }
+            ?.split(separator)?.takeIf { it.size > 1 }?.first()?.let { countryCode(it) }
+
+    /** Every character [separator] can start a match on: a name with none of them isn't split. */
+    private const val separatorChars = "|:»›║┃-–—/"
 
     /** Whether [channel] passes [f] (languages and listings are checked by the caller). */
     fun matches(
@@ -168,12 +172,13 @@ internal object GuideFacets {
         val languages = HashMap<String, Int>()
         val groups = LinkedHashMap<String, Triple<String, String, Int>>() // id -> family, title, count
         var catchup = 0
+        val groupLanguages = HashMap<String, Set<String>>()
         for (ch in channels) {
             val p = cache.getOrPut(ch.groupId) { parts(ch.group) }
             p.categoryKey?.let { k -> categories[k] = (categories[k]?.first ?: p.categoryLabel!!) to ((categories[k]?.second ?: 0) + 1) }
             countryOf(ch, p)?.let { countries[it] = (countries[it] ?: 0) + 1 }
             qualityOf(ch, p)?.let { qualities[it] = (qualities[it] ?: 0) + 1 }
-            GuideChannelLanguages.forFeed(ch.name, ch.group, ch.guideLanguage).forEach { languages[it] = (languages[it] ?: 0) + 1 }
+            GuideChannelLanguages.forFeed(ch.name, ch.group, ch.guideLanguage, groupLanguages).forEach { languages[it] = (languages[it] ?: 0) + 1 }
             if (ch.catchup != null) catchup++
             val g = groups[ch.groupId]
             groups[ch.groupId] = if (g != null) g.copy(third = g.third + 1)

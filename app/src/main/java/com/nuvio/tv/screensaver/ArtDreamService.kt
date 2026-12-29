@@ -58,6 +58,7 @@ class ArtDreamService : DreamService(), LifecycleOwner, SavedStateRegistryOwner 
         isInteractive = true
         isFullscreen = true
         isScreenBright = true
+        waking = false
         val c = ScreensaverController(this, lifecycleScope).also { controller = it }
         val view = ComposeView(this).apply {
             setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnDetachedFromWindow)
@@ -71,6 +72,25 @@ class ArtDreamService : DreamService(), LifecycleOwner, SavedStateRegistryOwner 
             w.decorView.setViewTreeLifecycleOwner(this)
             w.decorView.setViewTreeSavedStateRegistryOwner(this)
         }
+    }
+
+    private var waking = false
+
+    /**
+     * Waking: the art fades away over the app underneath (the system makes the dream see-through
+     * for exactly this and allows about five seconds), then the dream ends. Without this it was a
+     * hard cut.
+     */
+    override fun onWakeUp() {
+        val c = controller
+        val view = composeView
+        if (waking || c == null || view == null) {
+            if (!waking) finish()
+            return
+        }
+        waking = true
+        c.fadeOut()
+        view.postDelayed({ finish() }, ScreensaverController.WAKE_FADE_MS + 40L)
     }
 
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {

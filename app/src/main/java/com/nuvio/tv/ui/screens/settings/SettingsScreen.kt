@@ -72,6 +72,7 @@ import com.jio.franklin.ui.theme.FranklinShapes
 import com.jio.franklin.ui.icons.FranklinHugeIcons
 import com.jio.franklin.ui.icons.FranklinSettingsIcons
 import com.jio.franklin.ui.motion.FranklinMotion
+import com.jio.franklin.ui.motion.FranklinStaggerHost
 import com.jio.franklin.ui.theme.FranklinLayout
 import com.jio.franklin.ui.theme.FranklinTheme
 import com.nuvio.tv.BuildConfig
@@ -388,17 +389,21 @@ fun SettingsScreen(
                 targetState = selectedCategory,
                 modifier = Modifier.fillMaxSize(),
                 transitionSpec = {
-                    // The page slides the way focus moved along the tabs.
+                    // The page slides the way focus moved along the tabs. `using null`: both pages
+                    // fill the same box, so nothing sizes or clips the swap per frame.
                     val forward = targetState.ordinal >= initialState.ordinal
                     (slideInHorizontally(FranklinMotion.defaultSpatial()) { width -> if (forward) width / 8 else -width / 8 } +
                         fadeIn(FranklinMotion.defaultEffects()))
                         .togetherWith(
                             slideOutHorizontally(FranklinMotion.fastSpatial()) { width -> if (forward) -width / 8 else width / 8 } +
                                 fadeOut(FranklinMotion.fastEffects())
-                        )
+                        ) using null
                 },
                 label = "settingsSection"
             ) { category ->
+                // One stagger host per open page: its sections (FranklinSection) rise in one
+                // after another while the page slides in.
+                FranklinStaggerHost {
                 SettingsDetailPane(
                     selectedCategory = category,
                     isEssentialMode = isEssentialMode,
@@ -425,6 +430,7 @@ fun SettingsScreen(
                     onNavigateToLicensesAttributions = onNavigateToLicensesAttributions,
                     onNavigateToWatchParty = onNavigateToWatchParty,
                 )
+                }
             }
         }
     }

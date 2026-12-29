@@ -1,9 +1,7 @@
 package com.nuvio.tv.livetv.ui
 
-import androidx.compose.animation.core.animateDpAsState
-import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
@@ -12,7 +10,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -26,7 +23,6 @@ import com.jio.franklin.ui.components.FranklinDropdownOption
 import com.jio.franklin.ui.components.FranklinFilterDropdown
 import com.jio.franklin.ui.components.FranklinTextField
 import com.jio.franklin.ui.icons.FranklinHugeIcons
-import com.jio.franklin.ui.motion.FranklinMotion
 import com.jio.franklin.ui.theme.FranklinShapes
 import com.nuvio.tv.livetv.model.ChannelGroup
 
@@ -141,8 +137,10 @@ internal fun LiveTvGroupPicker(
  * The guide's channel search, in the header row beside the guide actions. A core-ui text field,
  * so the remote works as the Android TV text-input guidance describes: focusing it opens the
  * keyboard (placed on the right, under the field), Back closes the keyboard, a second Back leaves.
- * Wider while in use. The keyboard's search key calls [onDone] (go to the results). Not
- * [enabled] (shown, but not focusable) while there is nothing to search.
+ * One fixed width ([GuideSearchFieldWidth]): it used to grow while in use, and each frame of that
+ * measured the whole header row again (the tabs are fitted to the room the field leaves). The
+ * keyboard's search key calls [onDone] (go to the results). Not [enabled] (shown, but not
+ * focusable) while there is nothing to search.
  */
 @Composable
 internal fun GuideSearchField(
@@ -152,17 +150,14 @@ internal fun GuideSearchField(
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
 ) {
-    val interactionSource = remember { MutableInteractionSource() }
-    val focused by interactionSource.collectIsFocusedAsState()
-    val width by animateDpAsState(
-        targetValue = if (focused || value.isNotEmpty()) 240.dp else 200.dp,
-        animationSpec = FranklinMotion.fastSpatial(),
-        label = "guideSearchWidth"
-    )
+    // The width is held by this box, whatever the field does with its own modifier: the header
+    // measures its right side with no width limit, and a field left to fill that took the whole
+    // row (the buttons after it went off screen, and every tab folded into More).
+    Box(Modifier.width(GuideSearchFieldWidth)) {
     FranklinTextField(
         value = value,
         onValueChange = onValueChange,
-        modifier = modifier.width(width),
+        modifier = modifier.fillMaxWidth(),
         placeholder = "Search channels",
         enabled = enabled,
         keyboardOptions = KeyboardOptions(
@@ -170,8 +165,12 @@ internal fun GuideSearchField(
             platformImeOptions = PlatformImeOptions("horizontalAlignment=right")
         ),
         keyboardActions = KeyboardActions(onSearch = { onDone() }),
-        interactionSource = interactionSource,
         leadingIcon = FranklinHugeIcons.Search,
         compact = true,
+        requireOkToEdit = true,
     )
+    }
 }
+
+/** The guide header's search field: wide enough for "Search channels", the same focused or not. */
+private val GuideSearchFieldWidth = 196.dp

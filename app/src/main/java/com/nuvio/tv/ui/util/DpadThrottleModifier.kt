@@ -1,21 +1,26 @@
 package com.nuvio.tv.ui.util
 
 import android.os.SystemClock
-import android.view.KeyEvent
 import androidx.compose.runtime.compositionLocalOf
-import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.composed
 import androidx.compose.ui.focus.FocusDirection
-import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEvent
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.KeyInputModifierNode
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.type
+import androidx.compose.ui.node.CompositionLocalConsumerModifierNode
+import androidx.compose.ui.node.ModifierNodeElement
+import androidx.compose.ui.node.currentValueOf
+import androidx.compose.ui.platform.InspectorInfo
 import androidx.compose.ui.platform.LocalFocusManager
 
 val LocalFastHorizontalNavigationEnabled = compositionLocalOf { false }
 
 /**
- * Throttles D-pad key repeats to prevent HWUI overload and focus jank
- * when a directional key is held down.  Consumes rapid repeats and
- * manually moves focus at a controlled rate.
+ * Throttles D-pad key repeats to prevent HWUI overload and focus jank when a directional key is
+ * held down. Implemented as a [Modifier.Node] (zero `Modifier.composed` subcomposition overhead).
  *
  * @param horizontalGateMs minimum interval between horizontal repeats
  * @param verticalGateMs   minimum interval between vertical repeats
@@ -23,44 +28,65 @@ val LocalFastHorizontalNavigationEnabled = compositionLocalOf { false }
 fun Modifier.dpadRepeatThrottle(
     horizontalGateMs: Long = 80L,
     verticalGateMs: Long = 112L
-): Modifier = composed {
-    val focusManager = LocalFocusManager.current
-    val fastHorizontalNavigationEnabled = LocalFastHorizontalNavigationEnabled.current
-    val lastRepeatTime = remember { longArrayOf(0L) }
+): Modifier = this then DpadThrottleElement(
+    horizontalGateMs = horizontalGateMs,
+    verticalGateMs = verticalGateMs,
+)
 
-    onPreviewKeyEvent { event ->
-        val native = event.nativeKeyEvent
-        if (native.action == KeyEvent.ACTION_DOWN &&
-            native.repeatCount > 0 &&
-            (native.keyCode == KeyEvent.KEYCODE_DPAD_DOWN ||
-                native.keyCode == KeyEvent.KEYCODE_DPAD_UP ||
-                native.keyCode == KeyEvent.KEYCODE_DPAD_LEFT ||
-                native.keyCode == KeyEvent.KEYCODE_DPAD_RIGHT)
-        ) {
-            val isVertical = native.keyCode == KeyEvent.KEYCODE_DPAD_DOWN ||
-                native.keyCode == KeyEvent.KEYCODE_DPAD_UP
-            val gateMs = if (isVertical) {
-                verticalGateMs
-            } else if (fastHorizontalNavigationEnabled) {
-                48L
-            } else {
-                horizontalGateMs
-            }
-            val now = SystemClock.uptimeMillis()
-            if (now - lastRepeatTime[0] < gateMs) {
-                return@onPreviewKeyEvent true
-            }
-            lastRepeatTime[0] = now
-            val direction = when (native.keyCode) {
-                KeyEvent.KEYCODE_DPAD_DOWN -> FocusDirection.Down
-                KeyEvent.KEYCODE_DPAD_UP -> FocusDirection.Up
-                KeyEvent.KEYCODE_DPAD_LEFT -> FocusDirection.Left
-                KeyEvent.KEYCODE_DPAD_RIGHT -> FocusDirection.Right
-                else -> null
-            }
-            if (direction != null) focusManager.moveFocus(direction)
-            return@onPreviewKeyEvent true
-        }
-        false
+private data class DpadThrottleElement(
+    val horizontalGateMs: Long,
+    val verticalGateMs: Long,
+) : ModifierNodeElement<DpadThrottleNode>() {
+    override fun create() = DpadThrottleNode(horizontalGateMs, verticalGateMs)
+
+    override fun update(node: DpadThrottleNode) {
+        node.horizontalGateMs = horizontalGateMs
+        node.verticalGateMs = verticalGateMs
     }
+
+    override fun InspectorInfo.inspectableProperties() {
+        name = "dpadRepeatThrottle"
+        properties["horizontalGateMs"] = horizontalGateMs
+        properties["verticalGateMs"] = verticalGateMs
+    }
+}
+
+private class DpadThrottleNode(
+    var horizontalGateMs: Long,
+    var verticalGateMs: Long,
+) : Modifier.Node(), KeyInputModifierNode, CompositionLocalConsumerModifierNode {
+
+    private var lastRepeatTimeMs: Long = 0L
+
+    override fun onReset() {
+        lastRepeatTimeMs = 0L
+    }
+
+    override fun onPreKeyEvent(event: KeyEvent): Boolean {
+        if (event.type != KeyEventType.KeyDown || event.nativeKeyEvent.repeatCount <= 0) {
+            return false
+        }
+        val direction = when (event.key) {
+            Key.DirectionDown -> FocusDirection.Down
+            Key.DirectionUp -> FocusDirection.Up
+            Key.DirectionLeft -> FocusDirection.Left
+            Key.DirectionRight -> FocusDirection.Right
+            else -> return false
+        }
+        val isVertical = direction == FocusDirection.Down || direction == FocusDirection.Up
+        val gateMs = when {
+            isVertical -> verticalGateMs
+            currentValueOf(LocalFastHorizontalNavigationEnabled) -> 48L
+            else -> horizontalGateMs
+        }
+        val now = SystemClock.uptimeMillis()
+        if (now - lastRepeatTimeMs < gateMs) {
+            return true
+        }
+        lastRepeatTimeMs = now
+        currentValueOf(LocalFocusManager).moveFocus(direction)
+        return true
+    }
+
+    override fun onKeyEvent(event: KeyEvent): Boolean = false
 }

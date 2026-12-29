@@ -2,7 +2,7 @@ package com.nuvio.tv.livetv.multiview
 
 import kotlinx.coroutines.delay
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.tween
+import com.jio.franklin.ui.motion.FranklinMotion
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -164,7 +164,12 @@ internal fun MultiviewPane(
     val empty = pane.channelKey == null && pane.error == null
     val keepLabel = multiviewPaneKeepsLabel(pane.isBuffering, pane.error != null)
     // Same fade as the top bar. Read in the draw phase, so fading does not rebuild the pane.
-    val overlay = animateFloatAsState(if (overlaysShown || keepLabel) 1f else 0f, tween(450), label = "multiviewPaneOverlay")
+    val overlayOn = overlaysShown || keepLabel
+    val overlay = animateFloatAsState(
+        if (overlayOn) 1f else 0f,
+        if (overlayOn) FranklinMotion.surfaceEnter<Float>() else FranklinMotion.surfaceExit<Float>(),
+        label = "multiviewPaneOverlay"
+    )
     val overlayVisible by remember { derivedStateOf { overlay.value > 0f } }
     val overlayGone by remember { derivedStateOf { overlay.value < 1f } }
     Box(

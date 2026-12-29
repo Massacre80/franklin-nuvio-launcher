@@ -1,6 +1,5 @@
 package com.nuvio.tv.livetv.sports
 
-import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsFocusedAsState
@@ -47,7 +46,6 @@ import com.jio.franklin.ui.components.FranklinLiveDot
 import com.jio.franklin.ui.components.onDpadHorizontal
 import com.jio.franklin.ui.components.tvPointerClick
 import com.jio.franklin.ui.icons.FranklinIcons
-import com.jio.franklin.ui.motion.FranklinMotion
 import com.jio.franklin.ui.theme.FranklinShapes
 import com.jio.franklin.ui.theme.FranklinTheme
 import com.jio.franklin.ui.theme.JetBrainsMonoFontFamily
@@ -282,16 +280,9 @@ internal fun SportsLiveHeroCard(
     val focused by interactionSource.collectIsFocusedAsState()
     val cardShape = FranklinShapes.Card
 
-    val containerColor by animateColorAsState(
-        targetValue = if (focused) colors.primary else colors.surfaceContainerLow,
-        animationSpec = FranklinMotion.fastEffects(),
-        label = "sportsLiveHeroContainer",
-    )
-    val contentColor by animateColorAsState(
-        targetValue = if (focused) colors.onPrimary else colors.onSurface,
-        animationSpec = FranklinMotion.fastEffects(),
-        label = "sportsLiveHeroContent",
-    )
+    // Set straight per state: a fade read here recomposed the whole card on every frame of it.
+    val containerColor = if (focused) colors.primary else colors.surfaceContainerLow
+    val contentColor = if (focused) colors.onPrimary else colors.onSurface
     val secondaryInk = if (focused) {
         colors.onPrimary.copy(alpha = SportsLiveHeroDefaults.FocusedSecondaryAlpha)
     } else {

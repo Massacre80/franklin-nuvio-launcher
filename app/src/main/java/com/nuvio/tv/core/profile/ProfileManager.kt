@@ -55,9 +55,6 @@ class ProfileManager @Inject constructor(
     val confirmExitEnabled: StateFlow<Boolean> = profileDataStore.confirmExitEnabled
         .stateIn(scope, SharingStarted.Eagerly, false)
 
-    val startupSplashEnabled: StateFlow<Boolean> = profileDataStore.startupSplashEnabled
-        .stateIn(scope, SharingStarted.Eagerly, false)
-
     val profiles: StateFlow<List<UserProfile>> = profileDataStore.profilesList
         .stateIn(scope, SharingStarted.Eagerly, listOf(
             UserProfile(id = 1, name = context.getString(R.string.profile_default_name, 1), avatarColorHex = "#1E88E5")
@@ -85,10 +82,6 @@ class ProfileManager @Inject constructor(
 
     suspend fun setConfirmExitEnabled(enabled: Boolean) {
         profileDataStore.setConfirmExitEnabled(enabled)
-    }
-
-    suspend fun setStartupSplashEnabled(enabled: Boolean) {
-        profileDataStore.setStartupSplashEnabled(enabled)
     }
 
     suspend fun createProfile(
@@ -191,7 +184,9 @@ class ProfileManager @Inject constructor(
         if (dataStoreDir.exists()) {
             dataStoreDir.listFiles()?.forEach { file ->
                 // Shadow copies too: a store that fails to parse is restored from its .bak.
-                if (file.name.endsWith(suffixWithExtension) || file.name.endsWith("$suffixWithExtension.bak")) {
+                if (file.name.endsWith(suffixWithExtension) ||
+                    file.name.endsWith("$suffixWithExtension.bak") ||
+                    file.name.endsWith("$suffixWithExtension.bak.tmp")) {
                     file.delete()
                 }
             }

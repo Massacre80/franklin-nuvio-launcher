@@ -607,7 +607,7 @@ dependencies {
     implementation(project(":vpn-core"))
     implementation(files(sherpaOnnxAar).builtBy(downloadAudioSyncRuntime))
     coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.1.4")
-    val composeBom = platform("androidx.compose:compose-bom:2026.05.01")
+    val composeBom = platform(libs.androidx.compose.bom)
 
     // Source-retention nullness annotations (MonotonicNonNull / RequiresNonNull /
     // EnsuresNonNull) used by the vendored Matroska extractor in
@@ -618,14 +618,12 @@ dependencies {
     baselineProfile(project(":baselineprofile"))
     implementation(libs.androidx.core.ktx)
     implementation("androidx.core:core-splashscreen:1.0.1")
-    implementation(libs.androidx.appcompat)
     implementation(libs.androidx.profileinstaller)
-    implementation("androidx.recyclerview:recyclerview:1.4.0")
     implementation(composeBom)
     implementation(libs.androidx.compose.ui)
     implementation(libs.androidx.compose.ui.graphics)
     implementation("androidx.compose.ui:ui-tooling-preview")
-    implementation("androidx.compose.material3:material3")
+    // Compose for TV only — mobile androidx.compose.material3 is intentionally excluded.
     implementation("androidx.compose.foundation:foundation")
     implementation("androidx.compose.material:material-icons-extended")
     implementation(libs.androidx.tv.material)
@@ -729,10 +727,6 @@ dependencies {
     // Local nextlib-mediainfo fork (static FFmpeg; no libav*.so in final AAR)
     implementation(files("libs/nextlib-mediainfo-local.aar"))
     implementation("io.github.abdallahmehiz:mpv-android-lib:$dvrMpvVersion")
-    implementation("dev.chrisbanes.haze:haze-android:1.7.2") {
-        exclude(group = "org.jetbrains.compose.ui")
-        exclude(group = "org.jetbrains.compose.foundation")
-    }
 
     implementation(libs.gson)
 
@@ -749,9 +743,6 @@ dependencies {
         exclude(group = "com.github.AmaryllisVFX.newpipeextractor")
         exclude(group = "info.debatty", module = "java-string-similarity")
     }
-
-    // Markdown rendering
-    implementation(libs.markdown.renderer.m3)
 
     add("fullImplementation", libs.crypto.js)
     // QR code + local server for addon management

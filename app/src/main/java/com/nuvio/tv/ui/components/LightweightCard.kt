@@ -53,6 +53,7 @@ import androidx.tv.material3.LocalContentColor
 import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.contentColorFor
 import androidx.tv.material3.surfaceColorAtElevation
+import com.jio.franklin.ui.motion.FranklinMotion
 import kotlinx.coroutines.launch
 
 /**
@@ -90,10 +91,12 @@ fun LightweightCard(
     )
     val scale = animateFloatAsState(
         targetValue = if (focused && !pressed) focusedScale else 1f,
-        animationSpec = tween(
-            durationMillis = if (focused && !pressed) FOCUS_SCALE_DURATION_MS else UNFOCUS_SCALE_DURATION_MS,
-            easing = SCALE_EASING
-        ),
+        // Shared card timing: quick lift, slow settle, short dip while OK is held.
+        animationSpec = when {
+            focused && !pressed -> tween(FranklinMotion.Duration.FocusIn, easing = FranklinMotion.Ease.FocusIn)
+            focused -> tween(FranklinMotion.Duration.CardPress, easing = FranklinMotion.Ease.Press)
+            else -> tween(FranklinMotion.Duration.FocusOut, easing = FranklinMotion.Ease.FocusOut)
+        },
         label = "scale"
     )
     val border = if (focused || pressed) focusedBorder else Border.None
@@ -181,9 +184,6 @@ fun LightweightCard(
 }
 
 private const val FOCUSED_Z_INDEX = 0.5f
-private const val FOCUS_SCALE_DURATION_MS = 300
-private const val UNFOCUS_SCALE_DURATION_MS = 150
-private val SCALE_EASING = CubicBezierEasing(0f, 0f, 0.2f, 1f)
 private const val NON_FOCUSED_Z_INDEX = 0f
 
 private val SELECT_KEY_CODES = intArrayOf(

@@ -1,7 +1,7 @@
 package com.nuvio.tv.ui.navigation
 
 import kotlinx.coroutines.launch
-import com.nuvio.tv.ui.theme.NuvioMotion
+import com.jio.franklin.ui.motion.FranklinMotion
 import com.nuvio.tv.ui.components.PlaybackAvailabilityProvider
 import com.nuvio.tv.ui.components.LocalPlaybackAvailability
 import com.nuvio.tv.ui.components.canStream
@@ -22,8 +22,9 @@ import androidx.navigation.NavGraphBuilder
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
-import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.runtime.remember
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
@@ -190,6 +191,75 @@ private fun RecordingsRoute(navController: NavHostController, route: String) {
     )
 }
 
+private val TopLevelTabOrder = listOf(
+    Screen.Home.route,
+    Screen.Discover.route,
+    Screen.Library.route,
+    Screen.Calendar.route,
+    Screen.LiveTv.route,
+    Screen.Sports.route,
+    Screen.Apps.route,
+    Screen.OnDemand.route,
+    Screen.Recordings.route,
+    Screen.DownloadsPage.route,
+    Screen.Search.route,
+)
+
+private val TopLevelTabRoutes = TopLevelTabOrder.toSet()
+
+/**
+ * The direction of the tab switch that is bringing a page in, left by the NavHost's transition
+ * for the page to pick up as it composes (null: the page is arriving some other way).
+ */
+private var pendingTabReveal: Int? = null
+
+/** A top-level tab's page: on a tab switch it fades and settles in by itself (see [TabReveal]). */
+private fun androidx.navigation.NavGraphBuilder.tabComposable(
+    route: String,
+    content: @Composable androidx.compose.animation.AnimatedContentScope.(androidx.navigation.NavBackStackEntry) -> Unit
+) = composable(route) { entry ->
+    TabReveal { content(entry) }
+}
+
+/**
+ * The entrance of a tab's page, started on the frame AFTER the page was composed.
+ *
+ * Composing a tab's page takes 100-250 ms on franklin (measured), all inside the first frame of
+ * the switch. A NavHost enter transition starts its clock on that same frame, so by the next
+ * frame a 200 ms fade was already over: the page just appeared, with no motion at all. Run from
+ * here, the same fade and settle play in full.
+ */
+@Composable
+private fun TabReveal(content: @Composable () -> Unit) {
+    val direction = remember { pendingTabReveal.also { pendingTabReveal = null } }
+    if (direction == null) {
+        content()
+        return
+    }
+    val shown = remember { androidx.compose.animation.core.Animatable(0f) }
+    androidx.compose.runtime.LaunchedEffect(Unit) {
+        androidx.compose.runtime.withFrameNanos { }
+        shown.animateTo(1f, tween(FranklinMotion.Duration.Quick, easing = FranklinMotion.Ease.Entrance))
+    }
+    androidx.compose.foundation.layout.Box(
+        modifier = androidx.compose.ui.Modifier
+            .fillMaxSize()
+            .graphicsLayer {
+                val t = shown.value
+                alpha = t
+                translationX = (1f - t) * (size.width / 28f) * direction
+            }
+    ) { content() }
+}
+
+private fun peerTabDirection(from: String, to: String): Int {
+    val fromIdx = TopLevelTabOrder.indexOf(from)
+    val toIdx = TopLevelTabOrder.indexOf(to)
+    return if (fromIdx >= 0 && toIdx >= 0 && fromIdx != toIdx) {
+        if (toIdx > fromIdx) 1 else -1
+    } else 0
+}
+
 @Composable
 private fun PlaybackNavHost(
     navController: NavHostController,
@@ -203,14 +273,6 @@ private fun PlaybackNavHost(
         return controller.activeRequest?.bounds != null &&
             controller.isRenderingFor(HOME_HERO_TRAILER_OWNER) &&
             !controller.isPinned(HOME_HERO_TRAILER_OWNER)
-    }
-
-    fun isStreamToPlayer(from: String, to: String): Boolean {
-        return from.startsWith("stream/") && to.startsWith("player/")
-    }
-
-    fun isPlayerToStream(from: String, to: String): Boolean {
-        return from.startsWith("player/") && to.startsWith("stream/")
     }
 
     fun openPartyMedia(media: PartyMedia) {
@@ -233,57 +295,57 @@ private fun PlaybackNavHost(
         )
     }
 
+    fun isVideoTransition(from: String, to: String): Boolean {
+        fun isVideo(route: String): Boolean =
+            route.startsWith("player/") ||
+                route == Screen.LiveTvPlayer.route ||
+                route == Screen.LiveTvMultiview.route ||
+                route == Screen.SportsMultiview.route
+        return isVideo(from) || isVideo(to)
+    }
+
+    fun isPeerTabSwitch(from: String, to: String): Boolean =
+        from != to && from in TopLevelTabRoutes && to in TopLevelTabRoutes
+
     NavHost(
         navController = navController,
         startDestination = startDestination,
         enterTransition = {
             val from = initialState.destination.route.orEmpty()
             val to = targetState.destination.route.orEmpty()
-            val isAutoPlayNav = targetState.arguments
-                ?.getString("autoPlayNav")
-                ?.toBooleanStrictOrNull() == true
-            if (isStreamToPlayer(from, to) && isAutoPlayNav) {
-                EnterTransition.None
-            } else {
-                fadeIn(animationSpec = tween(NuvioMotion.tokens.durations.medium))
+            when {
+                isVideoTransition(from, to) -> EnterTransition.None
+                isPeerTabSwitch(from, to) -> { pendingTabReveal = peerTabDirection(from, to); EnterTransition.None }
+                else -> FranklinMotion.screenPushEnter()
             }
         },
         exitTransition = {
             val from = initialState.destination.route.orEmpty()
             val to = targetState.destination.route.orEmpty()
-            val isAutoPlayNav = targetState.arguments
-                ?.getString("autoPlayNav")
-                ?.toBooleanStrictOrNull() == true
-            if (isStreamToPlayer(from, to) && isAutoPlayNav) {
-                ExitTransition.None
-            } else if (isLeavingFramedHeroTrailer()) {
-                fadeOut(animationSpec = tween(NuvioMotion.tokens.durations.medium), targetAlpha = 1f)
-            } else {
-                fadeOut(animationSpec = tween(NuvioMotion.tokens.durations.medium))
+            when {
+                isVideoTransition(from, to) -> ExitTransition.None
+                isLeavingFramedHeroTrailer() ->
+                    fadeOut(animationSpec = tween(FranklinMotion.Duration.ExitFast), targetAlpha = 1f)
+                isPeerTabSwitch(from, to) -> FranklinMotion.tabExit(peerTabDirection(from, to))
+                else -> FranklinMotion.screenPushExit()
             }
         },
         popEnterTransition = {
             val from = initialState.destination.route.orEmpty()
             val to = targetState.destination.route.orEmpty()
-            val isAutoPlayNav = initialState.arguments
-                ?.getString("autoPlayNav")
-                ?.toBooleanStrictOrNull() == true
-            if (isPlayerToStream(from, to) && isAutoPlayNav) {
-                EnterTransition.None
-            } else {
-                fadeIn(animationSpec = tween(NuvioMotion.tokens.durations.medium))
+            when {
+                isVideoTransition(from, to) -> EnterTransition.None
+                isPeerTabSwitch(from, to) -> { pendingTabReveal = peerTabDirection(from, to); EnterTransition.None }
+                else -> FranklinMotion.screenPopEnter()
             }
         },
         popExitTransition = {
             val from = initialState.destination.route.orEmpty()
             val to = targetState.destination.route.orEmpty()
-            val isAutoPlayNav = initialState.arguments
-                ?.getString("autoPlayNav")
-                ?.toBooleanStrictOrNull() == true
-            if (isPlayerToStream(from, to) && isAutoPlayNav) {
-                ExitTransition.None
-            } else {
-                fadeOut(animationSpec = tween(NuvioMotion.tokens.durations.medium))
+            when {
+                isVideoTransition(from, to) -> ExitTransition.None
+                isPeerTabSwitch(from, to) -> FranklinMotion.tabExit(peerTabDirection(from, to))
+                else -> FranklinMotion.screenPopExit()
             }
         }
     ) {
@@ -312,7 +374,7 @@ private fun PlaybackNavHost(
             )
         }
 
-        composable(Screen.Home.route) {
+        tabComposable(Screen.Home.route) {
             // Live TV fork: back from On Demand, Home starts from its own hero backdrop.
             com.nuvio.tv.livetv.ondemand.OnDemandBackdropGuard.restoreForHome()
             // Live TV fork: keep Home's latest layout settings for the On Demand page.
@@ -1582,8 +1644,9 @@ private fun PlaybackNavHost(
                     )
                 },
                 onOpenLiveTv = {
-                    // Put the guide underneath, so Back from full screen lands on the guide
-                    // with this channel highlighted (not back in search).
+                    // Preserve Search state and mark return so Back from fullscreen lands straight
+                    // back on these Search results (TV Guide button still opens the guide).
+                    com.nuvio.tv.livetv.ui.LiveTvSearchBridge.returnToSearchRoute = true
                     navController.navigate(Screen.LiveTv.route) {
                         popUpTo(navController.graph.startDestinationId) { saveState = true }
                         launchSingleTop = true
@@ -1611,7 +1674,7 @@ private fun PlaybackNavHost(
             )
         }
 
-        composable(Screen.Discover.route) {
+        tabComposable(Screen.Discover.route) {
             DiscoverScreen(
                 onNavigateToDetail = { itemId, itemType, addonBaseUrl ->
                     val heroBackdrop = HeroBackdropState.consumeAndClear()
@@ -1638,7 +1701,7 @@ private fun PlaybackNavHost(
             com.nuvio.tv.livetv.ondemand.PlaylistDownloadsScreen { play -> playDownload(navController, play) }
         }
 
-        composable(Screen.Library.route) {
+        tabComposable(Screen.Library.route) {
             LibraryScreen(
                 onOpenDownloads = { navController.navigate(Screen.PlaylistDownloads.route) },
                 onNavigateToDetail = { itemId, itemType, addonBaseUrl ->
@@ -1671,11 +1734,11 @@ private fun PlaybackNavHost(
             )
         }
 
-        composable(Screen.Apps.route) {
+        tabComposable(Screen.Apps.route) {
             com.nuvio.tv.ui.screens.apps.AppsScreen()
         }
 
-        composable(Screen.LiveTv.route) { liveEntry ->
+        tabComposable(Screen.LiveTv.route) { liveEntry ->
             val lifecycleState by liveEntry.lifecycle.currentStateAsState()
             val isResumed = lifecycleState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED)
             com.nuvio.tv.livetv.ui.LiveTvGuideScreen(
@@ -1733,10 +1796,14 @@ private fun PlaybackNavHost(
                         restoreState = true
                     }
                 },
-                // A recording played full screen: Back goes to the screen it was picked on.
+                // A recording or search-launched channel played full screen: Back returns to the screen it was picked on.
                 onReturnTo = { route ->
                     if (!navController.popBackStack(route, inclusive = false)) {
-                        navController.navigate(route) { launchSingleTop = true }
+                        navController.navigate(route) {
+                            popUpTo(navController.graph.startDestinationId) { saveState = true }
+                            launchSingleTop = true
+                            restoreState = true
+                        }
                     }
                 }
             )
@@ -1757,7 +1824,7 @@ private fun PlaybackNavHost(
             com.nuvio.tv.ui.screens.settings.RecordingSettingsScreen()
         }
 
-        composable(Screen.Calendar.route) {
+        tabComposable(Screen.Calendar.route) {
             // Live TV fork: when your shows' new episodes and your movies come out.
             com.nuvio.tv.livetv.calendar.CalendarScreen(
                 onOpenDetail = { id, type, addonBaseUrl, season, episode ->
@@ -1816,7 +1883,7 @@ private fun PlaybackNavHost(
 
         // Full screen like Live TV and the Calendar: the page paints its own backdrop behind the
         // top bar and starts its content below it.
-        composable(Screen.Sports.route) { sportsEntry ->
+        tabComposable(Screen.Sports.route) { sportsEntry ->
             // A Sports page that isn't the one on screen (left behind by a page switch that got
             // cut short) stays drawn and working out of sight, a second copy alongside the real one,
             // until Sports is picked again. Once it's been off screen longer than a page fade, it's

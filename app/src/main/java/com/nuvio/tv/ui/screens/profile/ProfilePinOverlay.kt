@@ -110,6 +110,7 @@ internal fun ProfileUnlockDialog(
     onClearError: () -> Unit,
     onDismiss: () -> Unit,
     onSubmit: (String) -> Unit,
+    pinOnThisTv: Boolean = false,
 ) {
     Dialog(
         onDismissRequest = onDismiss,
@@ -124,6 +125,7 @@ internal fun ProfileUnlockDialog(
                 onClearError = onClearError,
                 onDismiss = onDismiss,
                 onSubmit = onSubmit,
+                pinOnThisTv = pinOnThisTv,
             )
         }
     }
@@ -142,7 +144,8 @@ internal fun ProfilePinOverlay(
     errorMessage: String?,
     onClearError: () -> Unit,
     onDismiss: () -> Unit,
-    onSubmit: (String) -> Unit
+    onSubmit: (String) -> Unit,
+    pinOnThisTv: Boolean = false
 ) {
     val colors = FranklinTheme.colors
     val typography = FranklinTheme.typography
@@ -340,7 +343,9 @@ internal fun ProfilePinOverlay(
             if (isSingleEntryMode) {
                 Spacer(modifier = Modifier.height(28.dp))
                 Text(
-                    text = stringResource(R.string.profile_pin_overlay_forgot_hint),
+                    text = stringResource(
+                        if (pinOnThisTv) R.string.profile_pin_overlay_local_hint else R.string.profile_pin_overlay_forgot_hint
+                    ),
                     style = typography.caption,
                     color = colors.onSurfaceMuted,
                     textAlign = TextAlign.Center,

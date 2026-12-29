@@ -27,7 +27,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.Text
+import androidx.tv.material3.LocalTextStyle
+import androidx.tv.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
@@ -62,6 +63,8 @@ import androidx.media3.common.Player
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
 import coil3.compose.AsyncImage
+import coil3.request.ImageRequest
+import coil3.request.crossfade
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.Offset
@@ -103,7 +106,7 @@ internal fun LiveText(
     lineHeight: TextUnit = TextUnit.Unspecified
 ) {
     Text(
-        style = if (shadow) androidx.compose.material3.LocalTextStyle.current.copy(shadow = TEXT_OVER_PICTURE) else androidx.compose.material3.LocalTextStyle.current,
+        style = if (shadow) LocalTextStyle.current.copy(shadow = TEXT_OVER_PICTURE) else LocalTextStyle.current,
         text = text,
         modifier = if (marquee && maxLines == 1) {
             modifier.basicMarquee(
@@ -512,7 +515,17 @@ internal fun ChannelLogo(url: String?, size: Dp, modifier: Modifier = Modifier, 
  * has a recognisable mark. Same fallback rules as [ChannelLogo] (backup link, dead links skipped).
  */
 @Composable
-internal fun GuideLogoTile(name: String, url: String?, backup: String?, height: Dp, modifier: Modifier = Modifier) {
+internal fun GuideLogoTile(
+    name: String,
+    url: String?,
+    backup: String?,
+    height: Dp,
+    modifier: Modifier = Modifier,
+    initials: String? = null,
+    context: android.content.Context = androidx.compose.ui.platform.LocalContext.current,
+    density: androidx.compose.ui.unit.Density = androidx.compose.ui.platform.LocalDensity.current,
+    loadedBackground: Color = com.jio.franklin.ui.theme.FranklinTheme.colors.surfaceContainerHighest,
+) {
     var failed by remember(url) { mutableStateOf(false) }
     val shown = when {
         !url.isNullOrBlank() && !DeadLogos.isDead(url) && !failed -> url
@@ -520,18 +533,30 @@ internal fun GuideLogoTile(name: String, url: String?, backup: String?, height: 
         else -> null
     }
     var loaded by remember(shown) { mutableStateOf(false) }
-    val shape = RoundedCornerShape(height * (8f / 26f))
+    val resolvedInitials = initials ?: remember(name) { channelInitials(name) }
+    val fallbackBg = remember(name) { channelTileColor(name) }
+    val shape = remember(height) { RoundedCornerShape(height * (8f / 26f)) }
     if (shown != null) {
+        val widthDp = height * 1.4f
+        val request = remember(shown, widthDp, height, context, density) {
+            val wPx = with(density) { widthDp.roundToPx() }.coerceAtLeast(16)
+            val hPx = with(density) { height.roundToPx() }.coerceAtLeast(16)
+            ImageRequest.Builder(context)
+                .data(shown)
+                .size(wPx, hPx)
+                .crossfade(false)
+                .build()
+        }
         Box(
             modifier = modifier
-                .size(width = height * 1.4f, height = height)
+                .size(width = widthDp, height = height)
                 .clip(shape)
-                .background(if (loaded) com.jio.franklin.ui.theme.FranklinTheme.colors.surfaceContainerHighest else channelTileColor(name)),
+                .background(if (loaded) loadedBackground else fallbackBg),
             contentAlignment = Alignment.Center
         ) {
-            if (!loaded) ChannelInitials(name, height)
+            if (!loaded) ChannelInitials(resolvedInitials, height)
             AsyncImage(
-                model = shown,
+                model = request,
                 contentDescription = null,
                 contentScale = ContentScale.Fit,
                 modifier = Modifier.fillMaxSize().padding(3.dp),
@@ -544,16 +569,16 @@ internal fun GuideLogoTile(name: String, url: String?, backup: String?, height: 
         }
     } else {
         Box(
-            modifier = modifier.size(height).clip(shape).background(channelTileColor(name)),
+            modifier = modifier.size(height).clip(shape).background(fallbackBg),
             contentAlignment = Alignment.Center
-        ) { ChannelInitials(name, height) }
+        ) { ChannelInitials(resolvedInitials, height) }
     }
 }
 
 @Composable
-private fun ChannelInitials(name: String, height: Dp) {
+private fun ChannelInitials(initials: String, height: Dp) {
     Text(
-        channelInitials(name),
+        initials,
         color = Color.White,
         style = androidx.compose.ui.text.TextStyle(
             fontFamily = com.jio.franklin.ui.theme.InterFontFamily,
@@ -574,13 +599,15 @@ private val ChannelTileColors = listOf(
 internal fun channelTileColor(name: String): Color =
     ChannelTileColors[Math.floorMod(name.trim().lowercase().hashCode(), ChannelTileColors.size)]
 
+private val INITIALS_SPLIT_REGEX = Regex("[^\\p{L}\\p{N}]+")
+
 /**
  * Two or three letters for a channel: "BBC Sport" → BBC, "Sports 1 HD" → S1, "ESPN" → ES,
  * "ASIA-IN| STAR SPORTS 1 HINDI FHD" → SS (the provider's prefix before "|" is left out).
  */
 internal fun channelInitials(name: String): String {
     val clean = name.substringAfterLast('|').substringAfterLast(':').trim().ifBlank { name.trim() }
-    val words = clean.split(Regex("[^\\p{L}\\p{N}]+")).filter { it.isNotBlank() }
+    val words = clean.split(INITIALS_SPLIT_REGEX).filter { it.isNotBlank() }
     if (words.isEmpty()) return "TV"
     val first = words[0]
     if (first.length in 2..3 && first.all { !it.isLetter() || it.isUpperCase() } && first.any { it.isLetter() }) return first
@@ -957,7 +984,10 @@ internal fun rememberShowDetails(channelKey: String?, program: EpgProgram?): Epg
     val loader = LocalShowDetails.current
     val state = androidx.compose.runtime.produceState(initialValue = program, channelKey, program) {
         value = program
-        if (channelKey != null && program != null) value = loader(channelKey, program)
+        if (channelKey != null && program != null) {
+            if (program.description == null && program.people.isEmpty()) kotlinx.coroutines.delay(160L)
+            value = loader(channelKey, program)
+        }
     }
     return state.value
 }
@@ -974,7 +1004,12 @@ internal fun rememberChannelAbout(channel: com.nuvio.tv.livetv.model.LiveChannel
     val loader = LocalChannelAbout.current
     val noListing = channel != null && com.nuvio.tv.livetv.data.LiveTvPosterResolver.isChannelFiller(channel, program)
     val state = androidx.compose.runtime.produceState<com.nuvio.tv.domain.model.MetaPreview?>(null, channel?.key, noListing, program?.title) {
-        value = if (channel != null && noListing) loader(channel, program?.title) else null
+        if (channel != null && noListing) {
+            kotlinx.coroutines.delay(180L)
+            value = loader(channel, program?.title)
+        } else {
+            value = null
+        }
     }
     return state.value
 }

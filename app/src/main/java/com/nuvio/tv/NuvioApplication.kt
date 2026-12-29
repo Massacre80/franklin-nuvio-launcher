@@ -56,16 +56,28 @@ import javax.inject.Inject
 @HiltAndroidApp
 class NuvioApplication : Application(), SingletonImageLoader.Factory {
 
-    @Inject lateinit var sharingAuth: com.nuvio.tv.core.auth.AuthManager
-    @Inject lateinit var startupSyncService: StartupSyncService
-    @Inject lateinit var androidTvChannelSyncService: AndroidTvChannelSyncService
-    @Inject lateinit var sentrySettingsDataStore: SentrySettingsDataStore
-    @Inject lateinit var imagePerformancePreferences: ImagePerformancePreferences
-    @Inject lateinit var simklAnimeIdPreferenceHolder: SimklAnimeIdPreferenceHolder
-    @Inject lateinit var serverUserStateProjection: ServerUserStateProjection
-    @Inject lateinit var onDemandAdultGuard: com.nuvio.tv.livetv.ondemand.OnDemandAdultGuard
-    @Inject lateinit var plexArtworkSigner: PlexArtworkSigner
-    @Inject lateinit var siloArtworkRefresher: SiloArtworkRefresher
+    // Lazy, because Hilt fills these in every process: in ":restart" and ":wireguard_sdk" the
+    // account client can't be created and took the process down. onCreate() creates them all for
+    // the app's own process.
+    @Inject lateinit var sharingAuthLazy: dagger.Lazy<com.nuvio.tv.core.auth.AuthManager>
+    @Inject lateinit var startupSyncServiceLazy: dagger.Lazy<StartupSyncService>
+    @Inject lateinit var androidTvChannelSyncServiceLazy: dagger.Lazy<AndroidTvChannelSyncService>
+    @Inject lateinit var sentrySettingsDataStoreLazy: dagger.Lazy<SentrySettingsDataStore>
+    @Inject lateinit var imagePerformancePreferencesLazy: dagger.Lazy<ImagePerformancePreferences>
+    @Inject lateinit var simklAnimeIdPreferenceHolderLazy: dagger.Lazy<SimklAnimeIdPreferenceHolder>
+    @Inject lateinit var serverUserStateProjectionLazy: dagger.Lazy<ServerUserStateProjection>
+    @Inject lateinit var onDemandAdultGuardLazy: dagger.Lazy<com.nuvio.tv.livetv.ondemand.OnDemandAdultGuard>
+    @Inject lateinit var plexArtworkSignerLazy: dagger.Lazy<PlexArtworkSigner>
+    @Inject lateinit var siloArtworkRefresherLazy: dagger.Lazy<SiloArtworkRefresher>
+
+    private val sharingAuth get() = sharingAuthLazy.get()
+    private val androidTvChannelSyncService get() = androidTvChannelSyncServiceLazy.get()
+    private val sentrySettingsDataStore get() = sentrySettingsDataStoreLazy.get()
+    private val imagePerformancePreferences get() = imagePerformancePreferencesLazy.get()
+    private val serverUserStateProjection get() = serverUserStateProjectionLazy.get()
+    private val onDemandAdultGuard get() = onDemandAdultGuardLazy.get()
+    private val plexArtworkSigner get() = plexArtworkSignerLazy.get()
+    private val siloArtworkRefresher get() = siloArtworkRefresherLazy.get()
 
     companion object {
         /**
@@ -122,6 +134,18 @@ class NuvioApplication : Application(), SingletonImageLoader.Factory {
         MemoryBudget.init(this)
         com.nuvio.tv.core.player.PlaybackDeviceSupport.init(this)
         super.onCreate()
+        listOf(
+            sharingAuthLazy,
+            startupSyncServiceLazy,
+            androidTvChannelSyncServiceLazy,
+            sentrySettingsDataStoreLazy,
+            imagePerformancePreferencesLazy,
+            simklAnimeIdPreferenceHolderLazy,
+            serverUserStateProjectionLazy,
+            onDemandAdultGuardLazy,
+            plexArtworkSignerLazy,
+            siloArtworkRefresherLazy,
+        ).forEach { it.get() }
         com.nuvio.tv.settings.sharing.SharingPolicy.bindAccount(
             { sharingAuth.currentUserId.orEmpty() },
             { account -> sharingPrefs.getString(com.nuvio.tv.settings.sharing.SharingPolicy.KEY+"_"+account,null) },
@@ -167,9 +191,9 @@ class NuvioApplication : Application(), SingletonImageLoader.Factory {
                 .connectTimeout(4, TimeUnit.SECONDS)
                 .readTimeout(5, TimeUnit.SECONDS)
                 .callTimeout(8, TimeUnit.SECONDS)
-                .addInterceptor(PlexArtworkInterceptor { if (::plexArtworkSigner.isInitialized) plexArtworkSigner else null })
-                .addNetworkInterceptor(PlexArtworkInterceptor.Token { if (::plexArtworkSigner.isInitialized) plexArtworkSigner else null })
-                .addInterceptor(SiloArtworkInterceptor({ if (::siloArtworkRefresher.isInitialized) siloArtworkRefresher else null }))
+                .addInterceptor(PlexArtworkInterceptor { if (::plexArtworkSignerLazy.isInitialized) plexArtworkSigner else null })
+                .addNetworkInterceptor(PlexArtworkInterceptor.Token { if (::plexArtworkSignerLazy.isInitialized) plexArtworkSigner else null })
+                .addInterceptor(SiloArtworkInterceptor({ if (::siloArtworkRefresherLazy.isInitialized) siloArtworkRefresher else null }))
                 // Live TV fork: pictures asked for in the app's name. Some sites (Wikimedia, where many
                 // playlists and guides take channel logos) answer 403 to OkHttp's own user agent.
                 .addInterceptor { chain ->

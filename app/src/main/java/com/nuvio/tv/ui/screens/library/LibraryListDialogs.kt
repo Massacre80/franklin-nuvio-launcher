@@ -241,30 +241,16 @@ internal fun ListEditorDialog(
         title = if (state.mode == LibraryListEditorState.Mode.CREATE) stringResource(R.string.library_list_create_dialog_title) else stringResource(R.string.library_list_edit_dialog_title),
         width = 560.dp
     ) {
-        androidx.compose.material3.OutlinedTextField(
+        com.jio.franklin.ui.components.FranklinTextField(
             value = state.name,
             onValueChange = onNameChanged,
-            modifier = Modifier
-                .fillMaxWidth()
-                .focusRequester(nameFocusRequester)
-                .onFocusChanged {
-                    if (!it.isFocused) {
-                        nameEditing = false
-                    }
-                }
-                .onPreviewKeyEvent { event ->
-                    val native = event.nativeKeyEvent
-                    if (native.action == AndroidKeyEvent.ACTION_DOWN && isSelectKey(native.keyCode)) {
-                        nameEditing = true
-                        descriptionEditing = false
-                        keyboardController?.show()
-                    }
-                    false
-                },
+            label = stringResource(R.string.library_list_name_label),
             enabled = !pending,
-            readOnly = !nameEditing,
-            singleLine = true,
-            maxLines = 1,
+            requireOkToEdit = true,
+            onEditingChanged = { editing ->
+                nameEditing = editing
+                if (editing) descriptionEditing = false
+            },
             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
             keyboardActions = KeyboardActions(
                 onDone = {
@@ -272,63 +258,32 @@ internal fun ListEditorDialog(
                     keyboardController?.hide()
                 }
             ),
-            label = { androidx.compose.material3.Text(stringResource(R.string.library_list_name_label)) },
-            textStyle = androidx.compose.material3.LocalTextStyle.current.copy(
-                textDirection = TextDirection.Content
-            ),
-            colors = androidx.compose.material3.OutlinedTextFieldDefaults.colors(
-                focusedTextColor = NuvioTheme.colors.TextPrimary,
-                unfocusedTextColor = NuvioTheme.colors.TextPrimary,
-                focusedContainerColor = NuvioTheme.colors.BackgroundCard,
-                unfocusedContainerColor = NuvioTheme.colors.BackgroundCard,
-                focusedBorderColor = NuvioTheme.colors.FocusRing,
-                unfocusedBorderColor = NuvioTheme.colors.Border,
-                focusedLabelColor = NuvioTheme.colors.TextSecondary,
-                unfocusedLabelColor = NuvioTheme.colors.TextTertiary,
-                cursorColor = NuvioTheme.colors.FocusRing,
-            )
+            modifier = Modifier
+                .fillMaxWidth()
+                .focusRequester(nameFocusRequester),
         )
 
         if (capabilities.supportsDescription) {
-            androidx.compose.material3.OutlinedTextField(
+            com.jio.franklin.ui.components.FranklinTextField(
                 value = state.description,
                 onValueChange = onDescriptionChanged,
+                label = stringResource(R.string.library_list_description_label),
+                enabled = !pending,
+                requireOkToEdit = true,
+                onEditingChanged = { editing ->
+                    descriptionEditing = editing
+                    if (editing) nameEditing = false
+                },
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                keyboardActions = KeyboardActions(
+                    onDone = {
+                        descriptionEditing = false
+                        keyboardController?.hide()
+                    }
+                ),
                 modifier = Modifier
                     .fillMaxWidth()
-                    .focusRequester(descriptionFocusRequester)
-                    .onFocusChanged {
-                        if (!it.isFocused) {
-                            descriptionEditing = false
-                        }
-                    }
-                    .onPreviewKeyEvent { event ->
-                        val native = event.nativeKeyEvent
-                        if (native.action == AndroidKeyEvent.ACTION_DOWN && isSelectKey(native.keyCode)) {
-                            descriptionEditing = true
-                            nameEditing = false
-                            keyboardController?.show()
-                        }
-                        false
-                    },
-                enabled = !pending,
-                readOnly = !descriptionEditing,
-                minLines = 3,
-                maxLines = 5,
-                label = { androidx.compose.material3.Text(stringResource(R.string.library_list_description_label)) },
-                textStyle = androidx.compose.material3.LocalTextStyle.current.copy(
-                    textDirection = TextDirection.Content
-                ),
-                colors = androidx.compose.material3.OutlinedTextFieldDefaults.colors(
-                    focusedTextColor = NuvioTheme.colors.TextPrimary,
-                    unfocusedTextColor = NuvioTheme.colors.TextPrimary,
-                    focusedContainerColor = NuvioTheme.colors.BackgroundCard,
-                    unfocusedContainerColor = NuvioTheme.colors.BackgroundCard,
-                    focusedBorderColor = NuvioTheme.colors.FocusRing,
-                    unfocusedBorderColor = NuvioTheme.colors.Border,
-                    focusedLabelColor = NuvioTheme.colors.TextSecondary,
-                    unfocusedLabelColor = NuvioTheme.colors.TextTertiary,
-                    cursorColor = NuvioTheme.colors.FocusRing,
-                )
+                    .focusRequester(descriptionFocusRequester),
             )
         }
 

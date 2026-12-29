@@ -363,8 +363,6 @@
     <string name="appearance_amoled_mode_subtitle">Koristi čistu crnu boju za pozadine aplikacije</string>
     <string name="appearance_amoled_surfaces_mode">Potpuno crne površine</string>
     <string name="appearance_amoled_surfaces_mode_subtitle">Takođe postavi kartice, panele i kontejnere na čistu crnu boju</string>
-    <string name="appearance_startup_splash">Početni ekran</string>
-    <string name="appearance_startup_splash_subtitle">Prikaži logo i indikator učitavanja nakon izbora profila</string>
     <string name="appearance_font_and_language">Font i jezik</string>
     <string name="appearance_font_and_language_subtitle">Izaberite pismo i lokalitet koji se koriste u aplikaciji</string>
     <string name="cd_selected">Izabrano</string>

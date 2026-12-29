@@ -65,6 +65,15 @@ data class ContextNote(
     val eyebrow: String,
     val line: String,
     val live: Boolean = false,
+    /** The one-line form for the small note every layout carries ("IND 245/6 42.3 ov", "ARS 2 – 1 CHE"). */
+    val short: String? = null,
+    /** Its label when it isn't "LIVE" or the eyebrow: the game clock ("67'"), "RESULT". */
+    val tag: String? = null,
+    /** Live, but no fresh score has arrived for a few minutes: shown without the live colour. */
+    val stale: Boolean = false,
+    /** A wicket or a goal just now: [eventTag] takes the label's place for a few seconds from [eventAt]. */
+    val eventTag: String? = null,
+    val eventAt: Long = 0L,
 )
 
 /** A followed game that is on now, for the Scoreboard layout (design 08). */
@@ -98,3 +107,15 @@ data class ScreensaverContext(
     /** "NEXT LIVE  Arsenal v Chelsea  Premier League · Sat 21:00" under the scoreboard. */
     val nextLive: ContextNote? = null,
 )
+
+/** What a scene is: nothing yet (black), an artwork, the scoreboard, or the bare clock. */
+enum class SceneKind { BLANK, ART, SCORE, CLOCK }
+
+/** One thing on screen. [id] is new for every showing; [fadeMs] is how long it takes to fade in. */
+class Scene(val id: Int, val kind: SceneKind, val art: ArtLayers?, val fadeMs: Int) {
+    /** Completed by the UI when this scene's fade-in has really finished on screen. */
+    val shown = kotlinx.coroutines.CompletableDeferred<Unit>()
+}
+
+/** [current] on top; [leaving] underneath it for as long as [current] is fading in. */
+class Stage(val current: Scene, val leaving: Scene?)

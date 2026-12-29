@@ -364,8 +364,6 @@
     <string name="appearance_amoled_mode_subtitle">Tamamen siyah arka plan kullan (OLED ekranlar için önerilir)</string>
     <string name="appearance_amoled_surfaces_mode">AMOLED Yüzeyler</string>
     <string name="appearance_amoled_surfaces_mode_subtitle">Kartlar ve paneller için de tamamen siyah arka plan kullan</string>
-    <string name="appearance_startup_splash">Açılış Ekranı</string>
-    <string name="appearance_startup_splash_subtitle">Profil seçildikten sonra logoyu ve yükleme göstergesini göster</string>
     <string name="ambient_mode_title">Ortam Modu</string>
     <string name="ambient_mode_subtitle">TV boştayken kataloglarınızdan görseller gösterin</string>
     <string name="ambient_mode_enabled_subtitle">Kumanda girişi olmadan geçen bir sürenin ardından ekranı arka plan görselleriyle doldurun</string>
@@ -2325,7 +2323,6 @@
     <string name="update_release_notes">Sürüm notları</string>
     <string name="update_no_release_notes">Sürüm notu paylaşılmamış.</string>
     <string name="update_latest_version">En güncel sürümü kullanıyorsun.</string>
-    <string name="update_unknown_sources">Nuvio\'nun indirdiği eklentileri yüklayabilmek adına `Bilinmeyen kaynaklar` veya `Dışarıdan yükleme` iznine ihtiyaç var.</string>
     <!-- AccountScreen -->
     <string name="account_title">Hesap</string>
     <string name="account_sync_code_title">Eşleştirme Kodu</string>

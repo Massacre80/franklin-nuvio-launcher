@@ -30,7 +30,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.ui.focus.focusRequester
-import kotlinx.coroutines.launch
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.compositionLocalOf
@@ -51,6 +50,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.jio.franklin.ui.motion.FranklinMotion
 import com.nuvio.tv.livetv.model.LiveChannel
 import com.nuvio.tv.livetv.ui.ChannelLogo
 import com.nuvio.tv.livetv.ui.LiveText
@@ -215,7 +215,10 @@ private fun LiveTvHomeRowContent(
     viewModel: LiveTvHomeRowViewModel = hiltViewModel()
 ) {
     val listState = androidx.compose.foundation.lazy.rememberLazyListState()
-    val scope = androidx.compose.runtime.rememberCoroutineScope()
+    // Cards half a row ahead and behind are put together between frames, not as they slide in.
+    val rowCacheWindow = remember {
+        androidx.compose.foundation.lazy.layout.LazyLayoutCacheWindow(aheadFraction = 0.5f, behindFraction = 0.5f)
+    }
     val firstCard = remember { androidx.compose.ui.focus.FocusRequester() }
     // Each card's focus handle, and the one you were last on (to come back to it).
     val cardFocus = remember { mutableMapOf<String, androidx.compose.ui.focus.FocusRequester>() }
@@ -232,8 +235,8 @@ private fun LiveTvHomeRowContent(
     if (entries.isEmpty()) return
     val open by LiveTvHomeReveal.open.collectAsStateWithLifecycle()
     // A one-pixel spot above the top row (always there): Up from the top row lands here, which
-    // opens the row. The highlight stays here while the row slides open, then moves onto the
-    // first channel, so the page doesn't lurch while the row is still growing.
+    // opens the row. The highlight stays here while the row fades in, then moves onto the
+    // first channel.
     var catcherFocused by remember { mutableStateOf(false) }
     var rowHasFocus by remember { mutableStateOf(false) }
     // With an update banner above the page, Up from the Live TV row goes on to the banner: the
@@ -253,24 +256,26 @@ private fun LiveTvHomeRowContent(
     )
     androidx.compose.runtime.LaunchedEffect(open, catcherFocused) {
         if (!open || !catcherFocused) return@LaunchedEffect
-        kotlinx.coroutines.delay(OPEN_MS.toLong())
+        kotlinx.coroutines.delay(FranklinMotion.Duration.Base.toLong())
         runCatching { listState.scrollToItem(0) }
         runCatching { firstCard.requestFocus() }
     }
-    val alpha by androidx.compose.animation.core.animateFloatAsState(
-        1f, label = "liveRowAlpha"
-    )
-    androidx.compose.animation.AnimatedVisibility(
-        visible = open,
-        enter = androidx.compose.animation.expandVertically(
-            animationSpec = androidx.compose.animation.core.tween(OPEN_MS, easing = androidx.compose.animation.core.FastOutSlowInEasing),
-            expandFrom = Alignment.Bottom
-        ) + androidx.compose.animation.fadeIn(androidx.compose.animation.core.tween(OPEN_MS)),
-        exit = androidx.compose.animation.shrinkVertically(
-            animationSpec = androidx.compose.animation.core.tween(CLOSE_MS, easing = androidx.compose.animation.core.FastOutSlowInEasing),
-            shrinkTowards = Alignment.Bottom
-        ) + androidx.compose.animation.fadeOut(androidx.compose.animation.core.tween(CLOSE_MS))
-    ) {
+    // The row takes its full height in one step when it opens and gives it back in one step once
+    // it has faded out; in between only its own layer fades and slides. (Growing it frame by frame
+    // measured the whole Home list again on every frame.) The rows below move in that one step.
+    var shown by remember { mutableStateOf(open) }
+    val reveal = remember { androidx.compose.animation.core.Animatable(if (open) 1f else 0f) }
+    androidx.compose.runtime.LaunchedEffect(open) {
+        if (open) {
+            shown = true
+            reveal.animateTo(1f, FranklinMotion.entrance())
+        } else {
+            reveal.animateTo(0f, FranklinMotion.surfaceExit())
+            shown = false
+        }
+    }
+    val slidePx = with(androidx.compose.ui.platform.LocalDensity.current) { REVEAL_SLIDE.toPx() }
+    if (open || shown) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -285,10 +290,18 @@ private fun LiveTvHomeRowContent(
                     if (rowHasFocus && !it.hasFocus) {
                         // Highlight gone back into your rows (or anywhere else): tuck the row away.
                         LiveTvHomeReveal.open.value = false
+                    } else if (it.hasFocus && !rowHasFocus) {
+                        // Came back in while it was fading out: it stays.
+                        LiveTvHomeReveal.open.value = true
                     }
                     rowHasFocus = it.hasFocus
                 }
-                .graphicsLayer { this.alpha = alpha }
+                // Read in the layer only: nothing is composed or measured while it runs.
+                .graphicsLayer {
+                    val t = reveal.value
+                    alpha = t
+                    translationY = (1f - t) * slidePx
+                }
                 .padding(vertical = 6.dp)
         ) {
             Row(modifier = Modifier.padding(start = startPadding, end = startPadding, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -302,31 +315,24 @@ private fun LiveTvHomeRowContent(
             HomeRowScroll(startPadding) {
             LazyRow(
                 state = listState,
+                cacheWindow = rowCacheWindow,
                 contentPadding = PaddingValues(start = startPadding, end = maxOf(startPadding, 24.dp)),
                 horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                itemsIndexed(entries, key = { _, it -> it.channel.key }) { index, e ->
+                itemsIndexed(
+                    entries,
+                    key = { _, it -> it.channel.key },
+                    contentType = { _, _ -> "home_live_tv_card" }
+                ) { index, e ->
                     val requester = cardFocus.getOrPut(e.channel.key) { androidx.compose.ui.focus.FocusRequester() }
                     HomeCard(
                         modifier = (if (index == 0) Modifier.focusRequester(firstCard) else Modifier).focusRequester(requester),
-                        // Keep the highlighted card fully on screen, and the very start of the row
-                        // in view at the first card.
-                        onFocused = {
-                            lastFocusedKey = e.channel.key
-                            scope.launch {
-                                val info = listState.layoutInfo
-                                val visible = info.visibleItemsInfo
-                                val fullyVisible = visible.filter {
-                                    it.offset >= 0 && it.offset + it.size <= info.viewportEndOffset - info.afterContentPadding
-                                }.map { it.index }
-                                when {
-                                    index == 0 -> listState.animateScrollToItem(0)
-                                    fullyVisible.isEmpty() || index < fullyVisible.first() -> listState.animateScrollToItem(index)
-                                    index > fullyVisible.last() ->
-                                        listState.animateScrollToItem((index - (fullyVisible.size - 1).coerceAtLeast(0)).coerceAtLeast(0))
-                                }
-                            }
-                        },
+                        // The highlighted card is brought to the row's start by [HomeRowScroll] (the
+                        // list's own focus scrolling, the first card back to the very start). A
+                        // second scroll started here on every move ran against that one: two
+                        // animations on one list, each cancelling the other, which is the stutter
+                        // when holding Left / Right.
+                        onFocused = { lastFocusedKey = e.channel.key },
                         entry = e,
                         now = now,
                         playing = e.channel.key == playback.channelKey,
@@ -427,6 +433,5 @@ private fun HomeCard(
     }
 }
 
-/** How long the Live TV row takes to slide open / closed on the home screen. */
-private const val OPEN_MS = 280
-private const val CLOSE_MS = 220
+/** How far the Live TV row's content rises as it fades in on the home screen (and drops as it fades out). */
+private val REVEAL_SLIDE = 12.dp

@@ -49,11 +49,32 @@ internal data class AssistantRow(
     val nowEndMs: Long? = null,
     val progress: Int? = null,
     val airMs: Long? = null,
-    val source: String? = null
+    val source: String? = null,
+    val rating: String? = null,
+    val genres: String? = null,
+    val overview: String? = null,
+    val nowStartMs: Long? = null,
+    val mediaType: String? = null
 )
 
 /** The counts in the status row. */
 internal data class AssistantStatus(val addonCount: Int, val channelCount: Int)
+
+/** Pre-indexed visible Live TV channels so 50k+ playlists search in <15 ms without GC storms. */
+private class IndexedChannel(
+    val channel: LiveChannel,
+    val normName: String,
+    val cleanName: String,
+    val normGroup: String
+)
+
+private class ChannelSearchIndex(
+    val sourceChannelsRef: List<LiveChannel>,
+    val userState: Any?,
+    val settings: LiveTvSettings,
+    val entries: List<IndexedChannel>,
+    val byKey: Map<String, IndexedChannel>
+)
 
 /**
  * Reads each source for [AssistantSearchProvider]. Live TV, Calendar and Continue Watching only
@@ -64,8 +85,8 @@ internal class AssistantSearchSources(
     private val context: Context,
     private val entry: AssistantEntryPoint
 ) {
-    /** Normalised channel names, kept while the channel list stays the same object. */
-    @Volatile private var nameIndex: Pair<List<LiveChannel>, Map<String, String>>? = null
+    /** Cached visible + pre-normalized channel index; rebuilt only when playlist/user state changes. */
+    @Volatile private var channelIndex: ChannelSearchIndex? = null
 
     suspend fun settings(): AssistantSettings = entry.assistantSettings().current()
 
@@ -89,51 +110,60 @@ internal class AssistantSearchSources(
         return store.displayChannels.first { it.isNotEmpty() }
     }
 
-    /** Channels the guide would show: hidden channels, groups and playlists left out, and locked groups. */
-    private suspend fun visibleChannels(settings: LiveTvSettings): List<LiveChannel> {
+    /** Cached visible + pre-normalized channel index keyed by displayChannels identity + userState + settings. */
+    private suspend fun channelIndex(settings: LiveTvSettings): ChannelSearchIndex? {
         val channels = displayChannels(settings)
-        if (channels.isEmpty()) return emptyList()
+        if (channels.isEmpty()) return null
         val user = entry.liveTvPreferences().userState.first()
-        return liveTvChannelVisibility(channels, user, settings).visible.distinctBy { it.key }
-    }
-
-    private fun normalizedNames(channels: List<LiveChannel>): Map<String, String> {
-        nameIndex?.let { (list, names) -> if (list === channels) return names }
-        val names = HashMap<String, String>(channels.size * 2)
-        channels.forEach { names[it.key] = it.name.normalizeForMatching() }
-        nameIndex = channels to names
-        return names
+        channelIndex?.let { cached ->
+            if (cached.sourceChannelsRef === channels && cached.userState == user && cached.settings == settings) {
+                return cached
+            }
+        }
+        val visible = liveTvChannelVisibility(channels, user, settings).visible
+        val seen = HashSet<String>(visible.size * 2)
+        val entries = ArrayList<IndexedChannel>(visible.size)
+        val byKey = HashMap<String, IndexedChannel>(visible.size * 2)
+        for (ch in visible) {
+            if (!seen.add(ch.key)) continue
+            val normName = ch.name.normalizeForMatching()
+            val cleanName = cleanChannelName(ch.name).normalizeForMatching().ifEmpty { normName }
+            val normGroup = ch.group.normalizeForMatching()
+            val entryItem = IndexedChannel(ch, normName, cleanName, normGroup)
+            entries += entryItem
+            byKey[ch.key] = entryItem
+        }
+        return ChannelSearchIndex(channels, user, settings, entries, byKey).also { channelIndex = it }
     }
 
     /**
-     * Channels matching [query] (name, number or the show on now), in [group], and with
-     * [nowOnly] only those with a show on now. Exact name (or number) matches first, then by
-     * number. Rows are added to [sink] as they are worked out, so a caller that stops waiting
-     * still has the first ones.
+     * Channels matching [query] (clean name, number, or EPG show in [fromMs]..[toMs]), in [group],
+     * and with [nowOnly] only those with a show airing now. Uses the cached channel index (<15 ms)
+     * plus direct SQLite `listings JOIN chan` (<30 ms) so 50k+ channel playlists never time out.
      */
     suspend fun live(
         query: String?,
         group: String?,
         nowOnly: Boolean,
+        fromMs: Long?,
+        toMs: Long?,
         limit: Int,
         sink: MutableList<AssistantRow>
     ) {
         val job = currentCoroutineContext()[Job]
         val checkpoint: () -> Unit = { job?.ensureActive() }
         val settings = entry.liveTvPreferences().settings.first()
-        val all = visibleChannels(settings)
-        if (all.isEmpty()) return
+        val idx = channelIndex(settings) ?: return
         val shift = settings.epgOffsetMinutes * 60_000L
         val guideNow = System.currentTimeMillis() - shift
-        val names = normalizedNames(all)
+        val epgFrom = (fromMs?.let { it - shift } ?: guideNow)
+        val epgTo = (toMs?.let { it - shift } ?: (guideNow + 1L)).coerceAtLeast(epgFrom + 1L)
         val wantedGroup = group?.normalizeForMatching()?.takeIf { it.isNotEmpty() }
-        val pool = if (wantedGroup == null) all else all.filter { it.group.normalizeForMatching().contains(wantedGroup) }
-        if (pool.isEmpty()) return
 
-        // What's on now: the listings Live TV keeps in memory first, the stored guide for the rest.
         val memory = entry.liveTvRepository().programs.value
         fun fromMemory(ch: LiveChannel): EpgProgram? =
             (memory[ch.key] ?: memory[ChannelPlacement.baseKeyOf(ch.key)])?.firstOrNull { it.isLive(guideNow) }
+
         val nowOn = HashMap<String, EpgProgram?>()
         fun fillNow(chunk: List<LiveChannel>) {
             val missing = chunk.filter { ch ->
@@ -150,73 +180,149 @@ internal class AssistantSearchSources(
             missing.forEach { ch -> nowOn[ch.key] = listings[ch.key]?.firstOrNull { it.isLive(guideNow) } }
         }
 
-        val ordered: List<LiveChannel> = if (query.isNullOrBlank()) {
-            pool.sortedBy { it.number }
-        } else {
-            val q = query.trim()
-            val nq = q.normalizeForMatching()
-            val number = q.takeIf { s -> s.all { it.isDigit() } }?.toIntOrNull()
-            fun nameOf(ch: LiveChannel) = names[ch.key] ?: ch.name.normalizeForMatching()
-            fun exact(ch: LiveChannel) = (nq.isNotEmpty() && nameOf(ch) == nq) || (number != null && ch.number == number)
-            val matched = LinkedHashSet<String>()
-            pool.forEach { ch ->
-                if (exact(ch) || (nq.isNotEmpty() && nameOf(ch).contains(nq))) matched += ch.key
-            }
-            // The show on now: from memory (accents ignored), then the stored guide for channels
-            // memory has nothing current for (letter case ignored).
-            if (nq.isNotEmpty()) {
-                val askGuide = ArrayList<String>()
-                pool.forEach { ch ->
-                    if (ch.key in matched) return@forEach
-                    val p = fromMemory(ch)
-                    if (p == null) askGuide += ch.key
-                    else if (p.title.normalizeForMatching().contains(nq)) {
-                        matched += ch.key
-                        nowOn[ch.key] = p
-                    }
+        // Fast path: "What's on now?" (no query, no group, nowOnly=true) — query SQLite listings JOIN chan directly!
+        if (query.isNullOrBlank() && wantedGroup == null && nowOnly) {
+            val picked = ArrayList<Pair<LiveChannel, EpgProgram>>(limit)
+            val seenKeys = HashSet<String>(limit * 2)
+            for (item in idx.entries) {
+                val p = fromMemory(item.channel) ?: continue
+                if (seenKeys.add(item.channel.key)) {
+                    picked += item.channel to p
+                    if (picked.size >= limit) break
                 }
-                if (askGuide.isNotEmpty()) {
-                    checkpoint()
-                    val hits = runCatching {
-                        entry.epgDatabase().titleMatches(guideNow, guideNow + 1, q, askGuide, checkpoint)
-                    }.getOrDefault(emptyMap())
-                    hits.forEach { (key, p) ->
-                        if (p.isLive(guideNow)) {
-                            matched += key
-                            nowOn[key] = p
-                        }
+            }
+            if (picked.size < limit) {
+                checkpoint()
+                val dbNow = runCatching {
+                    entry.epgDatabase().liveNowSample(guideNow, limit = limit * 2, checkpoint = checkpoint)
+                }.getOrDefault(emptyList())
+                for ((key, prog) in dbNow) {
+                    val item = idx.byKey[key] ?: continue
+                    if (seenKeys.add(item.channel.key)) {
+                        picked += item.channel to prog
+                        if (picked.size >= limit) break
                     }
                 }
             }
-            pool.filter { it.key in matched }
-                .sortedWith(compareBy<LiveChannel>({ if (exact(it)) 0 else 1 }, { it.number }))
+            picked.sortBy { it.first.number }
+            for ((ch, prog) in picked) {
+                sink += liveRow(ch, prog, shift, guideNow)
+            }
+            return
         }
+
+        val pool = if (wantedGroup == null) {
+            idx.entries
+        } else {
+            idx.entries.filter { it.normGroup.contains(wantedGroup) }
+        }
+        if (pool.isEmpty()) return
+
+        if (query.isNullOrBlank()) {
+            val ordered = pool.map { it.channel }.sortedBy { it.number }
+            var added = 0
+            for (chunk in ordered.chunked(LIVE_CHUNK)) {
+                fillNow(chunk)
+                for (ch in chunk) {
+                    val p = nowOn[ch.key]
+                    if (nowOnly && p == null) continue
+                    sink += liveRow(ch, p, shift, guideNow)
+                    if (++added >= limit) return
+                }
+            }
+            return
+        }
+
+        val q = query.trim()
+        val nq = q.normalizeForMatching()
+        val tokens = nq.split(' ').filter { it.isNotEmpty() }
+        val number = q.takeIf { s -> s.all { it.isDigit() } }?.toIntOrNull()
+
+        // Score every matching channel in a single linear pass over pre-normalized strings (<15 ms for 57k channels).
+        val scored = ArrayList<Pair<Int, LiveChannel>>()
+        val matchedKeys = HashSet<String>()
+        for (item in pool) {
+            val ch = item.channel
+            val rank = when {
+                number != null && ch.number == number -> 0
+                nq.isNotEmpty() && (item.cleanName == nq || item.normName == nq) -> 1
+                nq.isNotEmpty() && (item.cleanName.startsWith(nq) || item.normName.startsWith(nq)) -> 2
+                tokens.size > 1 && tokens.all { tok -> item.cleanName.contains(tok) } -> 3
+                nq.isNotEmpty() && (item.cleanName.contains(nq) || item.normName.contains(nq)) -> 4
+                else -> -1
+            }
+            if (rank >= 0) {
+                matchedKeys += ch.key
+                scored += rank to ch
+            }
+        }
+
+        // Direct EPG title search (in-memory live first, then 1 direct SQLite JOIN across epgFrom..epgTo).
+        if (nq.isNotEmpty()) {
+            val allowedPoolKeys = if (wantedGroup == null) null else pool.mapTo(HashSet(pool.size * 2)) { it.channel.key }
+            for (item in pool) {
+                if (item.channel.key in matchedKeys) continue
+                val p = fromMemory(item.channel) ?: continue
+                if (p.title.normalizeForMatching().contains(nq)) {
+                    matchedKeys += item.channel.key
+                    nowOn[item.channel.key] = p
+                    scored += 5 to item.channel
+                }
+            }
+            checkpoint()
+            val dbHits = runCatching {
+                entry.epgDatabase().searchListingsByTitle(epgFrom, epgTo, q, limit = (limit * 2).coerceAtLeast(32), checkpoint = checkpoint)
+            }.getOrDefault(emptyList())
+            for ((key, prog) in dbHits) {
+                if (allowedPoolKeys != null && key !in allowedPoolKeys) continue
+                val item = idx.byKey[key] ?: continue
+                if (nowOnly && !prog.isLive(guideNow)) continue
+                if (key !in nowOn) nowOn[key] = prog
+                if (matchedKeys.add(key)) {
+                    scored += (if (prog.isLive(guideNow)) 5 else 6) to item.channel
+                }
+            }
+        }
+
+        if (scored.isEmpty()) return
+        scored.sortWith(compareBy<Pair<Int, LiveChannel>>({ it.first }, { it.second.number }))
+        val ordered = scored.take((limit * 3).coerceAtLeast(36)).map { it.second }
 
         var added = 0
         for (chunk in ordered.chunked(LIVE_CHUNK)) {
             fillNow(chunk)
             for (ch in chunk) {
                 val p = nowOn[ch.key]
-                if (nowOnly && p == null) continue
-                sink += liveRow(ch, p, shift)
+                if (nowOnly && (p == null || !p.isLive(guideNow))) continue
+                sink += liveRow(ch, p, shift, guideNow)
                 if (++added >= limit) return
             }
         }
     }
 
-    private fun liveRow(ch: LiveChannel, program: EpgProgram?, shift: Long): AssistantRow {
+    private fun liveRow(ch: LiveChannel, program: EpgProgram?, shift: Long, guideNow: Long): AssistantRow {
         val link = LIVE_CHANNEL_LINK + Uri.encode(ch.key)
         val shown = program?.let { if (shift == 0L) it else it.copy(startMs = it.startMs + shift, stopMs = it.stopMs + shift) }
+        val isAiringNow = program?.isLive(guideNow) == true
+        val progressPct = if (isAiringNow && program != null && program.stopMs > program.startMs) {
+            (((guideNow - program.startMs).toDouble() / (program.stopMs - program.startMs)) * 100.0)
+                .roundToInt().coerceIn(0, 100)
+        } else null
         val logo = httpUrl(ch.logo) ?: httpUrl(ch.logoBackup)
+        val subtitle = when {
+            shown != null && isAiringNow -> "Now: ${shown.title}"
+            shown != null -> shown.title
+            else -> ch.group.takeIf { it.isNotBlank() }
+        }
         return AssistantRow(
             title = ch.name,
-            subtitle = shown?.let { "Now: ${it.title}" } ?: ch.group.takeIf { it.isNotBlank() },
+            subtitle = subtitle,
             image = logo,
             data = link,
             contentType = AssistantSearchContract.CONTENT_TYPE_LIVE,
             isLive = true,
             year = null,
-            durationMs = null,
+            durationMs = shown?.let { (it.stopMs - it.startMs).takeIf { d -> d > 0 } },
             kind = AssistantSearchContract.KIND_LIVE,
             intentUri = viewIntent(link),
             backdrop = httpUrl(shown?.icon),
@@ -225,7 +331,11 @@ internal class AssistantSearchSources(
             group = ch.group.takeIf { it.isNotBlank() },
             nowTitle = shown?.title,
             nowEndMs = shown?.stopMs,
-            source = ch.sourceName.takeIf { it.isNotBlank() }
+            progress = progressPct,
+            airMs = if (!isAiringNow) shown?.startMs else null,
+            source = ch.sourceName.takeIf { it.isNotBlank() },
+            nowStartMs = shown?.startMs,
+            mediaType = "Live"
         )
     }
 
@@ -234,7 +344,7 @@ internal class AssistantSearchSources(
         val channels = entry.channelStore().displayChannels.value
         if (channels.isEmpty()) return 0
         val prefs = entry.liveTvPreferences()
-        return liveTvChannelVisibility(channels, prefs.userState.first(), prefs.settings.first()).visible.size
+        return channelIndex(prefs.settings.first())?.entries?.size ?: 0
     }
 
     // ------------------------------------------------------------------ Continue Watching
@@ -409,46 +519,160 @@ internal class AssistantSearchSources(
 
     // ------------------------------------------------------------------ Add-on catalogs
 
-    /** Add-on search results, one row per title (the first add-on that returned it). */
+    private class MergedCatalogHit(
+        var primary: AddonSearchHit,
+        val canonicalType: String,
+        val normTitle: String,
+        var imdbId: String?,
+        var year: Int?,
+        var durationMs: Long?,
+        var poster: String?,
+        var backdrop: String?,
+        var logo: String?,
+        var imdbRating: Float?,
+        var genres: List<String>,
+        var description: String?,
+        var releaseInfo: String?
+    ) {
+        fun merge(other: AddonSearchHit, otherImdb: String?, otherYear: Int?, otherDuration: Long?) {
+            val o = other.item
+            // Prefer IMDb-backed (tt...) detail link when merging Cinemeta + TMDB add-ons.
+            if (primary.item.id.startsWith("tmdb:", ignoreCase = true) && o.id.startsWith("tt", ignoreCase = true)) {
+                primary = other
+            }
+            if (imdbId == null && otherImdb != null) imdbId = otherImdb
+            if (year == null && otherYear != null) year = otherYear
+            if (durationMs == null && otherDuration != null) durationMs = otherDuration
+            if (poster == null) poster = httpUrl(o.poster) ?: httpUrl(o.landscapePoster)
+            if (backdrop == null) backdrop = httpUrl(o.background) ?: httpUrl(o.landscapePoster)
+            if (logo == null) logo = httpUrl(o.logo)
+            if (imdbRating == null && o.imdbRating != null && o.imdbRating > 0f) imdbRating = o.imdbRating
+            if (genres.isEmpty() && o.genres.isNotEmpty()) genres = o.genres
+            if (description.isNullOrBlank() && !o.description.isNullOrBlank()) description = o.description
+            if (releaseInfo.isNullOrBlank() && !o.releaseInfo.isNullOrBlank()) releaseInfo = o.releaseInfo
+        }
+    }
+
+    /**
+     * Add-on search results: cross-addon deduplicated (IMDb ID + canonical type/title/year),
+     * metadata-merged across Cinemeta & TMDB/AIOStreams, collections filtered unless requested,
+     * and ranked by relevance + rating.
+     */
     suspend fun catalog(query: String, type: String?, homeCatalogsOnly: Boolean, limit: Int, timeoutMs: Long): List<AssistantRow> {
         val hits = entry.addonSearchEngine().search(query, type, homeCatalogsOnly, timeoutMs)
-        val seen = HashSet<String>()
-        return hits.asSequence()
-            .filter { seen.add("${it.item.apiType}:${it.item.id}") }
-            .filter { it.item.id.isNotBlank() && it.item.name.isNotBlank() }
+        val nq = query.normalizeForMatching()
+        val qTokens = nq.split(' ').filter { it.isNotEmpty() }
+        val wantsCollections = nq.contains("collection")
+
+        val merged = ArrayList<MergedCatalogHit>()
+        val byImdb = HashMap<String, MergedCatalogHit>()
+        val byTitleYear = HashMap<String, MergedCatalogHit>()
+        val byTitleOnly = HashMap<String, MergedCatalogHit>()
+
+        for (hit in hits) {
+            val item = hit.item
+            if (item.id.isBlank() || item.name.isBlank()) continue
+            val rawType = item.apiType.lowercase(Locale.ROOT)
+            if (!wantsCollections && (rawType == "collections" || rawType == "collection")) continue
+            val canonicalType = if (isSeriesLikeType(rawType)) "series" else "movie"
+            val normTitle = item.name.normalizeForMatching()
+            val imdb = extractImdbId(item.imdbId) ?: extractImdbId(item.id)
+            val year = yearOf(item.releaseInfo) ?: yearOf(item.released)
+            val durationMs = runtimeMs(item.runtime)
+
+            val imdbKey = imdb?.let { "$canonicalType|$it" }
+            val titleYearKey = if (year != null) "$canonicalType|$normTitle|$year" else null
+            val titleOnlyKey = "$canonicalType|$normTitle"
+
+            val existing = imdbKey?.let { byImdb[it] }
+                ?: titleYearKey?.let { byTitleYear[it] }
+                ?: if (year == null) byTitleOnly[titleOnlyKey] else byTitleOnly[titleOnlyKey]?.takeIf { it.year == null }
+
+            if (existing != null) {
+                existing.merge(hit, imdb, year, durationMs)
+                if (imdbKey != null) byImdb.putIfAbsent(imdbKey, existing)
+                val mergedYear = existing.year
+                if (mergedYear != null) byTitleYear.putIfAbsent("$canonicalType|$normTitle|$mergedYear", existing)
+                continue
+            }
+
+            val entryHit = MergedCatalogHit(
+                primary = hit,
+                canonicalType = canonicalType,
+                normTitle = normTitle,
+                imdbId = imdb,
+                year = year,
+                durationMs = durationMs,
+                poster = httpUrl(item.poster) ?: httpUrl(item.landscapePoster) ?: httpUrl(item.background),
+                backdrop = httpUrl(item.background) ?: httpUrl(item.landscapePoster),
+                logo = httpUrl(item.logo),
+                imdbRating = item.imdbRating?.takeIf { it > 0f },
+                genres = item.genres,
+                description = item.description?.trim()?.takeIf { it.isNotEmpty() },
+                releaseInfo = item.releaseInfo?.trim()?.takeIf { it.isNotEmpty() }
+            )
+            merged += entryHit
+            if (imdbKey != null) byImdb[imdbKey] = entryHit
+            if (titleYearKey != null) byTitleYear[titleYearKey] = entryHit
+            byTitleOnly.putIfAbsent(titleOnlyKey, entryHit)
+        }
+
+        fun score(m: MergedCatalogHit): Double {
+            var s = 0.0
+            when {
+                m.normTitle == nq -> s += 1000.0
+                m.normTitle.startsWith(nq) -> s += 620.0
+                qTokens.size > 1 && qTokens.all { m.normTitle.contains(it) } -> s += 420.0
+                nq.isNotEmpty() && m.normTitle.contains(nq) -> s += 200.0
+            }
+            m.imdbRating?.let { s += it * 12.0 }
+            if (m.poster != null) s += 40.0
+            if (m.description != null) s += 20.0
+            if (m.genres.isNotEmpty()) s += 10.0
+            if (m.imdbId != null) s += 15.0
+            return s
+        }
+
+        return merged
+            .sortedByDescending(::score)
             .take(limit)
-            .map(::catalogRow)
-            .toList()
+            .map(::mergedCatalogRow)
     }
 
     suspend fun addonCount(): Int = entry.addonSearchEngine().searchAddons().size
 
-    private fun catalogRow(hit: AddonSearchHit): AssistantRow {
+    private fun mergedCatalogRow(m: MergedCatalogHit): AssistantRow {
+        val hit = m.primary
         val item = hit.item
         val type = item.apiType
-        val series = isSeriesLikeType(type)
-        val year = yearOf(item.releaseInfo) ?: yearOf(item.released)
-        val durationMs = runtimeMs(item.runtime)
+        val series = m.canonicalType == "series"
+        val ratingStr = m.imdbRating?.let { String.format(Locale.US, "%.1f", it) }
+        val genresStr = m.genres.asSequence().map { it.trim() }.filter { it.isNotEmpty() }.take(3).joinToString(" · ").ifBlank { null }
+        val overview = m.description?.replace(WHITESPACE, " ")?.take(220)
         val subtitle = if (series) {
-            listOfNotNull(item.releaseInfo?.trim()?.takeIf { it.isNotEmpty() } ?: year?.toString())
+            listOfNotNull(m.releaseInfo ?: m.year?.toString(), ratingStr?.let { "★ $it" }, genresStr?.substringBefore(" · "))
         } else {
-            listOfNotNull(year?.toString(), durationMs?.let { formatMinutes(it / 60_000) })
+            listOfNotNull(m.year?.toString(), m.durationMs?.let { formatMinutes(it / 60_000) }, ratingStr?.let { "★ $it" })
         }.joinToString(" · ").ifBlank { null }
         val link = detailLink(type, item.id, hit.addonBaseUrl)
         return AssistantRow(
             title = item.name,
             subtitle = subtitle,
-            image = httpUrl(item.poster) ?: httpUrl(item.landscapePoster) ?: httpUrl(item.background),
+            image = m.poster ?: m.backdrop,
             data = link,
             contentType = if (series) AssistantSearchContract.CONTENT_TYPE_SERIES else AssistantSearchContract.CONTENT_TYPE_MOVIE,
             isLive = false,
-            year = year,
-            durationMs = durationMs,
+            year = m.year,
+            durationMs = m.durationMs,
             kind = if (series) AssistantSearchContract.KIND_SERIES else AssistantSearchContract.KIND_MOVIE,
             intentUri = viewIntent(link),
-            backdrop = httpUrl(item.background) ?: httpUrl(item.landscapePoster),
-            logo = httpUrl(item.logo),
-            source = hit.addonName.takeIf { it.isNotBlank() }
+            backdrop = m.backdrop,
+            logo = m.logo,
+            source = hit.addonName.takeIf { it.isNotBlank() },
+            rating = ratingStr,
+            genres = genresStr,
+            overview = overview,
+            mediaType = if (series) "Series" else "Movie"
         )
     }
 
@@ -514,6 +738,21 @@ internal class AssistantSearchSources(
         private val HOURS = Regex("""(\d+)\s*h""")
         private val MINUTES = Regex("""(\d+)\s*m""")
         private val LEADING_NUMBER = Regex("""^(\d+)""")
+        private val IMDB_ID = Regex("""\b(tt\d{5,10})\b""", RegexOption.IGNORE_CASE)
+        private val WHITESPACE = Regex("""\s+""")
+        private val CHANNEL_PREFIX = Regex("""^(?:[A-Z]{2,3}\s*[:|\-/]\s*|\|[A-Z]{2,3}\|\s*|\[[^\]]+\]\s*)+""")
+        private val CHANNEL_BRACKETS = Regex("""\[[^\]]*]|\([^)]*\)""")
+        private val CHANNEL_TAGS = Regex("""\b(?:UHD|FHD|QHD|HD|SD|4K|8K|HEVC|H\.?265|H\.?264|RAW|VIP|BACKUP|BK|50FPS|60FPS|25FPS|MULTI|AUDIO)\b""", RegexOption.IGNORE_CASE)
+
+        fun cleanChannelName(raw: String): String = raw
+            .replace(CHANNEL_PREFIX, "")
+            .replace(CHANNEL_BRACKETS, " ")
+            .replace(CHANNEL_TAGS, " ")
+            .replace(WHITESPACE, " ")
+            .trim()
+
+        fun extractImdbId(raw: String?): String? =
+            raw?.let { IMDB_ID.find(it)?.groupValues?.get(1)?.lowercase(Locale.ROOT) }
 
         /** `nuvio://detail/<type>/<id>`, with `?addon=` when the add-on that serves it is known. */
         fun detailLink(type: String, id: String, addonBaseUrl: String?): String = buildString {

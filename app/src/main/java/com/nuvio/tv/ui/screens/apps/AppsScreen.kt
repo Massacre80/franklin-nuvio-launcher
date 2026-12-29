@@ -14,8 +14,12 @@ import android.content.pm.ApplicationInfo
 import android.os.Environment
 import android.os.StatFs
 import android.widget.Toast
+import androidx.compose.animation.Animatable as ColorAnimatable
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
 import com.nuvio.tv.core.apps.AppTileVisual
 import androidx.compose.foundation.layout.Column
@@ -29,8 +33,9 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
-import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.grid.itemsIndexed
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
+import androidx.compose.foundation.lazy.layout.LazyLayoutCacheWindow
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -42,9 +47,19 @@ import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.focusRestorer
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import com.jio.franklin.ui.motion.FranklinMotion
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -58,6 +73,9 @@ import com.nuvio.tv.core.apps.InstalledAppsViewModel
 import com.jio.franklin.ui.components.FranklinButtonGroup
 import com.jio.franklin.ui.components.FranklinButtonSize
 import com.jio.franklin.ui.components.FranklinConnectedButton
+import com.jio.franklin.ui.components.LocalFranklinSlideIndicator
+import com.jio.franklin.ui.components.franklinSlideIndicatorHost
+import com.jio.franklin.ui.components.rememberFranklinSlideIndicator
 import com.jio.franklin.ui.theme.FranklinShapes
 import com.nuvio.tv.ui.components.InstalledAppActionsDialog
 import com.nuvio.tv.ui.components.appMoveKeys
@@ -88,7 +106,7 @@ private data class StorageSummary(
  * - long-press opens the app's menu right beside its tile (open, pin to / unpin from Home, move,
  *   rename, icon, hide from this page, uninstall, app info).
  */
-@OptIn(ExperimentalTvMaterial3Api::class)
+@OptIn(ExperimentalTvMaterial3Api::class, ExperimentalFoundationApi::class)
 @Composable
 fun AppsScreen(
     viewModel: InstalledAppsViewModel = hiltViewModel()
@@ -99,6 +117,7 @@ fun AppsScreen(
     var actionsFor by remember { mutableStateOf<InstalledApp?>(null) }
     val move = rememberAppMoveState()
     val gridState = rememberLazyGridState()
+    val gridCacheWindow = remember { LazyLayoutCacheWindow(aheadFraction = 0.5f, behindFraction = 0.5f) }
     val first = remember { FocusRequester() }
     var refocus by remember { mutableIntStateOf(0) }
 
@@ -111,7 +130,10 @@ fun AppsScreen(
         else apps.filter { categorized[it] == selectedCategory }
     }
 
-    val storage = remember { readStorageSummary() }
+    // Offload StatFs disk I/O off the main thread.
+    val storage by produceState<StorageSummary?>(initialValue = null) {
+        value = withContext(Dispatchers.IO) { readStorageSummary() }
+    }
 
     // Paper Apps Hub: All + one tab per category that has apps (no "0" tabs).
     val categoryCounts = remember(apps, categorized) {
@@ -135,10 +157,39 @@ fun AppsScreen(
         runCatching { first.requestFocus() }
     }
 
+    val surfaceColor = FranklinTheme.colors.surface
+    var focusedTint by remember { mutableStateOf<Color?>(null) }
+    val ambientColor = remember(surfaceColor) { ColorAnimatable(surfaceColor) }
+    LaunchedEffect(focusedTint, surfaceColor) {
+        delay(80L)
+        ambientColor.animateTo(
+            targetValue = focusedTint ?: surfaceColor,
+            animationSpec = FranklinMotion.tween(FranklinMotion.Duration.Slow, FranklinMotion.Ease.Standard)
+        )
+    }
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(surfaceColor)
+            .drawBehind {
+                // Draw-phase ambient tint wash behind the Apps Hub matching the focused app's
+                // brand colour (0 recompositions per frame).
+                val tint = ambientColor.value
+                if (tint != surfaceColor) {
+                    drawRect(
+                        brush = Brush.radialGradient(
+                            colors = listOf(tint.copy(alpha = 0.34f), Color.Transparent),
+                            center = Offset(size.width * 0.5f, 0f),
+                            radius = size.width * 0.75f
+                        )
+                    )
+                }
+            }
+    ) {
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .background(FranklinTheme.colors.surface)
             .padding(com.nuvio.tv.LocalLauncherScreenPadding.current)
     ) {
         // Filter bar + compact 34.dp Settings-style storage bar
@@ -165,7 +216,7 @@ fun AppsScreen(
                 }
             }
 
-            CompactStorageBar(storage = storage)
+            storage?.let { CompactStorageBar(storage = it) }
         }
 
         Spacer(modifier = Modifier.height(FranklinLayout.SectionGap))
@@ -177,14 +228,26 @@ fun AppsScreen(
                 modifier = Modifier.fillMaxSize()
             )
         } else {
+            val appsIndicator = rememberFranklinSlideIndicator(
+                selectedColor = Color.Transparent,
+                focusScale = 1.045f,
+            )
+            androidx.compose.runtime.CompositionLocalProvider(
+                LocalFranklinSlideIndicator provides appsIndicator
+            ) {
             LazyVerticalGrid(
                 columns = GridCells.Fixed(FranklinAppTileDefaults.Columns),
                 state = gridState,
-                contentPadding = PaddingValues(bottom = FranklinLayout.ScreenMarginBottom),
+                cacheWindow = gridCacheWindow,
+                contentPadding = PaddingValues(start = 6.dp, end = 6.dp, top = 8.dp, bottom = FranklinLayout.ScreenMarginBottom),
                 horizontalArrangement = Arrangement.spacedBy(FranklinAppTileDefaults.Gap),
                 verticalArrangement = Arrangement.spacedBy(FranklinAppTileDefaults.Gap),
                 modifier = Modifier
                     .fillMaxSize()
+                    .clipToBounds()
+                    .franklinSlideIndicatorHost(appsIndicator)
+                    .focusGroup()
+                    .focusRestorer()
                     .appMoveKeys(
                         state = move,
                         rowSize = { FranklinAppTileDefaults.Columns },
@@ -197,18 +260,27 @@ fun AppsScreen(
                         }
                     )
             ) {
-                items(visibleApps, key = { it.packageName }) { app ->
-                    val index = visibleApps.indexOfFirst { it.packageName == app.packageName }
+                itemsIndexed(
+                    items = visibleApps,
+                    key = { _, app -> app.packageName },
+                    contentType = { _, _ -> "app_tile" }
+                ) { index, app ->
                     val isCarried = move.carrying == app.packageName
                     val visual by produceState<AppTileVisual?>(initialValue = null, app.packageName, app.iconKey) {
                         value = viewModel.tileVisual(app)
                     }
+                    // No animateItem(): the tile's resting fill and the focus highlight are drawn by
+                    // the grid's slide-indicator host from layout bounds, which a layer-only item
+                    // animation does not move, so the fill and the logo would come apart.
                     androidx.compose.foundation.layout.Box {
                         FranklinAppTile(
                             app = app,
                             visual = visual,
                             onClick = {
                                 if (move.carrying != null) move.drop() else viewModel.launch(app)
+                            },
+                            onFocused = {
+                                focusedTint = visual?.tintColor?.let { Color(it) }
                             },
                             onLongClick = { if (move.carrying == null) actionsFor = app },
                             moving = isCarried,
@@ -240,7 +312,9 @@ fun AppsScreen(
                     }
                 }
             }
+            }
         }
+    }
     }
 
 }

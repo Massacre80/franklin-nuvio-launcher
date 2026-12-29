@@ -122,6 +122,10 @@ fun MoreLikeThisSection(
             .padding(top = NuvioTheme.spacing.sm, bottom = NuvioTheme.spacing.sm)
     ) {
         LazyRow(
+            // Cards half a screen either side stay composed: a step along the row composes nothing.
+            cacheWindow = remember {
+                androidx.compose.foundation.lazy.layout.LazyLayoutCacheWindow(aheadFraction = 0.5f, behindFraction = 0.5f)
+            },
             state = listState,
             modifier = Modifier
                 .fillMaxWidth()
@@ -168,7 +172,7 @@ fun MoreLikeThisSection(
                         onLongPress = { onItemLongPress(item) },
                         posterCardStyle = landscapeStyle,
                         showLabel = true,
-                        imageCrossfade = true,
+                        imageCrossfade = false,
                         isWatched = isItemWatched(item),
                         focusRequester = focusRequester,
                         upFocusRequester = upFocusRequester,

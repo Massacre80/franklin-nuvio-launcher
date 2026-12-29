@@ -1,7 +1,6 @@
 package com.nuvio.tv.livetv.ui
 
 import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -112,14 +111,13 @@ internal fun GuideMenuPill(
     val focused by interactionSource.collectIsFocusedAsState()
     val anchorFocus = remember { FocusRequester() }
     var anchorWidth by remember { mutableIntStateOf(0) }
-    val container by animateColorAsState(
-        when {
-            focused -> colors.primary
-            selected || badge > 0 -> colors.surfaceContainerHighest
-            else -> colors.surfaceContainerHigh
-        },
-        label = "guideMenuPill"
-    )
+    // Set straight, like the text on it: fading it meant drawing the whole pill again (and the
+    // header row around it) on every frame of the fade, each time the highlight moved along.
+    val container = when {
+        focused -> colors.primary
+        selected || badge > 0 -> colors.surfaceContainerHighest
+        else -> colors.surfaceContainerHigh
+    }
     val content = if (focused) colors.onPrimary else colors.onSurface
     val chevronTurn by animateFloatAsState(if (expanded) 180f else 0f, label = "guideMenuChevron")
     var wasExpanded by remember { mutableStateOf(false) }
@@ -266,7 +264,8 @@ internal fun GuideMenuRow(
     val colors = FranklinTheme.colors
     val interactionSource = remember { MutableInteractionSource() }
     val focused by interactionSource.collectIsFocusedAsState()
-    val container by animateColorAsState(if (focused) colors.primary else Color.Transparent, label = "guideMenuRow")
+    // Set straight, like the text on it (see GuideMenuPill).
+    val container = if (focused) colors.primary else Color.Transparent
     val content = when {
         focused -> colors.onPrimary
         destructive -> colors.error
@@ -556,7 +555,7 @@ private fun LazyListScope.guideFacetRows(
     onPick: (Set<String>) -> Unit,
     onLongClick: ((String) -> Unit)?,
 ) {
-    items(shown.size, key = { "f:" + shown[it].key }) { i ->
+    items(shown.size, key = { "f:" + shown[it].key }, contentType = { "facet_row" }) { i ->
         val f = shown[i]
         val on = f.key in picked
         GuideMenuRow(
@@ -609,7 +608,7 @@ private fun GroupFamiliesPage(
                 )
             }
             item { GuideMenuDivider() }
-            items(facets.families.size, key = { "fam:" + facets.families[it].key }) { i ->
+            items(facets.families.size, key = { "fam:" + facets.families[it].key }, contentType = { "family_row" }) { i ->
                 val f = facets.families[i]
                 val mine = f.groups.count { it.key in filters.groups }
                 GuideMenuRow(
@@ -653,7 +652,7 @@ internal fun GuideMoreMenu(
         val shown = if (query.isBlank()) entries else entries.filter { it.label.contains(query.trim(), ignoreCase = true) }
         LazyColumn(verticalArrangement = Arrangement.spacedBy(2.dp)) {
             if (entries.size > 8) item { GuideMenuSearch(query, { query = it }) }
-            items(shown.size, key = { "m:" + shown[it].key }) { i ->
+            items(shown.size, key = { "m:" + shown[it].key }, contentType = { "more_row" }) { i ->
                 val e = shown[i]
                 GuideMenuRow(
                     e.label,

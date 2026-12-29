@@ -1,3 +1,5 @@
+@file:OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
+
 package com.nuvio.tv.livetv.calendar
 
 import androidx.activity.compose.BackHandler
@@ -90,6 +92,7 @@ import com.jio.franklin.ui.components.FranklinChip
 import com.jio.franklin.ui.components.FranklinConnectedButton
 import com.jio.franklin.ui.components.FranklinDropdownOption
 import com.jio.franklin.ui.components.FranklinFilterDropdown
+import com.jio.franklin.ui.components.FranklinFilterRow
 import com.jio.franklin.ui.icons.FranklinIcons
 import com.jio.franklin.ui.components.FranklinBadge
 import com.jio.franklin.ui.components.FranklinBadgeTone
@@ -136,6 +139,8 @@ private val CARD_GAP = 14.dp
 /** Paper Calendar agenda: 14dp from the date column to the first card, 16dp between cards. */
 private val CARD_LEAD = 14.dp
 private val AGENDA_CARD_GAP = 16.dp
+/** Above the agenda's first row: room for a highlighted card's lift (a few dp at this card size). */
+private val AGENDA_LIFT_ROOM = 8.dp
 /** The agenda's date column. */
 private val DATE_COL_W = 64.dp
 /** Airing today and Following: posters across. */
@@ -470,10 +475,11 @@ fun CalendarScreen(
                 }
                 Spacer(Modifier.weight(1f))
                 // Right-aligned by the weighted space before it; never wraps (scrolls if ever too wide).
-                Row(
-                    Modifier.horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(HEADER_GAP),
-                    verticalAlignment = Alignment.CenterVertically
+                // The launcher's filter row: the highlight glides between its pills, as on
+                // Library and Discover (its items are centred, as they were).
+                FranklinFilterRow(
+                    modifier = Modifier.horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(HEADER_GAP)
                 ) {
                     fun toggle(id: String, open: Boolean) { openDropdown = if (open) id else null }
                     when (tab) {
@@ -902,9 +908,19 @@ private fun AgendaRows(
         val e = resting ?: return@LaunchedEffect
         if (!held) onFocus(e)
     }
+    val agendaCacheWindow = remember {
+        androidx.compose.foundation.lazy.layout.LazyLayoutCacheWindow(aheadFraction = 0.5f, behindFraction = 0.5f)
+    }
+    // Sideways, each day's row is a launcher shelf: the highlighted card glides to the row's
+    // start. Without its own rule a row took this list's up-and-down one for its sideways moves.
+    val shelfSpec = com.jio.franklin.ui.motion.rememberFranklinHorizontalShelfSpec(CARD_LEAD)
     LazyColumn(
         state = listState,
-        contentPadding = PaddingValues(bottom = FranklinLayout.ScreenMarginBottom),
+        cacheWindow = agendaCacheWindow,
+        // Room above the first row for a highlighted card's lift: a list cuts its content off at
+        // its own top and bottom edges (never at a row's sides), so with the first day flush at
+        // the top, the top of its lifted card was cut.
+        contentPadding = PaddingValues(top = AGENDA_LIFT_ROOM, bottom = FranklinLayout.ScreenMarginBottom),
         verticalArrangement = Arrangement.spacedBy(FranklinLayout.SectionGap),
         modifier = Modifier.onPreviewKeyEvent { k ->
             val code = k.nativeKeyEvent.keyCode
@@ -926,26 +942,31 @@ private fun AgendaRows(
             }
         }
     ) {
-        itemsIndexed(rows, key = { _, r -> r.day.toString() }) { rowIndex, r ->
+        itemsIndexed(rows, key = { _, r -> r.day.toString() }, contentType = { _, _ -> "agenda_day" }) { rowIndex, r ->
             val rowKey = r.day.toString()
             Row(verticalAlignment = Alignment.CenterVertically) {
                 AgendaDate(r.day, today, Modifier.padding(start = EDGE).width(DATE_COL_W))
+                androidx.compose.runtime.CompositionLocalProvider(
+                    androidx.compose.foundation.gestures.LocalBringIntoViewSpec provides shelfSpec
+                ) {
                 LazyRow(
                     // Right at the end of a row stays there (no jumping to a card in the next row).
                     modifier = Modifier.weight(1f).keepFocusIn(right = true),
+                    cacheWindow = agendaCacheWindow,
                     state = rowStates.getOrPut(rowKey) {
                         LazyListState(restoreAt?.takeIf { it.second == rowKey }?.let { (it.third - 1).coerceAtLeast(0) } ?: 0)
                     },
                     contentPadding = PaddingValues(start = CARD_LEAD, end = EDGE),
                     horizontalArrangement = Arrangement.spacedBy(AGENDA_CARD_GAP)
                 ) {
-                    itemsIndexed(r.list, key = { _, e -> e.key }) { i, e ->
+                    itemsIndexed(r.list, key = { _, e -> e.key }, contentType = { _, _ -> "agenda_entry" }) { i, e ->
                         EntryCard(
                             e = e, use24h = use24h, now = now, st = status(e),
                             modifier = (if (rowIndex == 0 && i == 0) Modifier.focusRequester(firstFocus).homeMark() else Modifier).cardFocus(e.key),
                             onFocus = { resting = e }, onClick = { onOpen(e) }, onLongClick = { onOptions(e) }
                         )
                     }
+                }
                 }
             }
         }
@@ -983,18 +1004,24 @@ private fun PosterGrid(
     val gridState = rememberLazyGridState()
     LaunchedEffect(reset) {
         if (reset == 0) return@LaunchedEffect
-        gridState.scrollToItem(0); delay(80); runCatching { firstFocus.requestFocus() }
+        gridState.scrollToItem(0)
+        repeat(2) { androidx.compose.runtime.withFrameNanos { } }
+        runCatching { firstFocus.requestFocus() }
+    }
+    val dayCacheWindow = remember {
+        androidx.compose.foundation.lazy.layout.LazyLayoutCacheWindow(aheadFraction = 0.5f, behindFraction = 0.5f)
     }
     Column(Modifier.fillMaxSize().padding(horizontal = EDGE)) {
         SectionHeader(title, showCount(list.size), inset = 0.dp)
         LazyVerticalGrid(
             state = gridState,
             columns = GridCells.Fixed(POSTER_COLUMNS),
+            cacheWindow = dayCacheWindow,
             contentPadding = PaddingValues(bottom = FranklinLayout.ScreenMarginBottom),
             horizontalArrangement = Arrangement.spacedBy(CARD_GAP),
             verticalArrangement = Arrangement.spacedBy(CARD_GAP)
         ) {
-            itemsIndexed(list, key = { _, e -> e.key }) { i, e ->
+            itemsIndexed(list, key = { _, e -> e.key }, contentType = { _, _ -> "calendar_poster" }) { i, e ->
                 val st = status(e)
                 PosterTile(
                     title = e.title,
@@ -1034,22 +1061,38 @@ private fun FollowingGrid(
 ) {
     val today = LocalDate.now()
     val gridState = rememberLazyGridState()
+    val followCacheWindow = remember {
+        androidx.compose.foundation.lazy.layout.LazyLayoutCacheWindow(aheadFraction = 0.5f, behindFraction = 0.5f)
+    }
+    // Pre-index upcoming entries once so per-item lookup is O(1) instead of O(N*M) while scrolling.
+    val nextEntryById = remember(entries, now) {
+        val map = HashMap<String, CalendarEntry>(entries.size)
+        for (entry in entries) {
+            if (whenOf(entry) <= now) continue
+            entry.contentId?.let { map.putIfAbsent(it, entry) }
+            map.putIfAbsent(entry.key, entry)
+        }
+        map
+    }
     LaunchedEffect(reset) {
         if (reset == 0) return@LaunchedEffect
-        gridState.scrollToItem(0); delay(80); runCatching { firstFocus.requestFocus() }
+        gridState.scrollToItem(0)
+        repeat(2) { androidx.compose.runtime.withFrameNanos { } }
+        runCatching { firstFocus.requestFocus() }
     }
     Column(Modifier.fillMaxSize().padding(horizontal = EDGE)) {
         SectionHeader("Following", count, inset = 0.dp)
         LazyVerticalGrid(
             state = gridState,
             columns = GridCells.Fixed(POSTER_COLUMNS),
+            cacheWindow = followCacheWindow,
             contentPadding = PaddingValues(bottom = FranklinLayout.ScreenMarginBottom),
             horizontalArrangement = Arrangement.spacedBy(CARD_GAP),
             verticalArrangement = Arrangement.spacedBy(CARD_GAP)
         ) {
-            itemsIndexed(following, key = { _, fw -> fw.follow.id }) { i, fw ->
+            itemsIndexed(following, key = { _, fw -> fw.follow.id }, contentType = { _, _ -> "following_poster" }) { i, fw ->
                 val f = fw.follow
-                val next = entries.firstOrNull { (it.contentId == (f.imdbId ?: f.id) || it.contentId == f.id || it.key == f.id) && whenOf(it) > now }
+                val next = (f.imdbId?.let { nextEntryById[it] }) ?: nextEntryById[f.id]
                 val caption = when {
                     f.isAiring -> "On ${f.channelName ?: "TV"} · ${dayWord(java.time.Instant.ofEpochMilli(f.startMs).atZone(ZoneId.systemDefault()).toLocalDate(), today)} ${formatClock(f.startMs, use24h)}"
                     next != null -> "Next: ${dayWord(next.day, today)}" + (next.episodeCode?.let { " · $it" } ?: "")
@@ -1080,13 +1123,17 @@ private fun FollowingGrid(
 /** Shows left off the Calendar: one grouped list; OK puts one back. */
 @Composable
 private fun HiddenList(list: List<CalendarHidden>, firstFocus: FocusRequester, onUnhide: (CalendarHidden) -> Unit) {
+    val hiddenCacheWindow = remember {
+        androidx.compose.foundation.lazy.layout.LazyLayoutCacheWindow(aheadFraction = 0.5f, behindFraction = 0.5f)
+    }
     Column(Modifier.fillMaxSize().padding(horizontal = EDGE)) {
         SectionHeader("Left off your Calendar", showCount(list.size), inset = 0.dp)
         LazyColumn(
+            cacheWindow = hiddenCacheWindow,
             verticalArrangement = Arrangement.spacedBy(FranklinShapes.GroupGap),
             contentPadding = PaddingValues(bottom = FranklinLayout.ScreenMarginBottom)
         ) {
-            itemsIndexed(list, key = { _, h -> h.id }) { i, h ->
+            itemsIndexed(list, key = { _, h -> h.id }, contentType = { _, _ -> "hidden_row" }) { i, h ->
                 FranklinSettingRow(
                     title = h.name.ifBlank { h.id },
                     position = FranklinShapes.groupPosition(i, list.size),

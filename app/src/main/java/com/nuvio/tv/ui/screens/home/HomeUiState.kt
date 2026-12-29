@@ -16,7 +16,9 @@ import com.nuvio.tv.domain.model.LibrarySourceMode
 import com.nuvio.tv.domain.model.MetaPreview
 import com.nuvio.tv.domain.model.WatchProgress
 
-@Immutable
+// No @Immutable on HomeUiState: holds large lazy-layout lists (catalogRows, homeRows, gridItems,
+// continueWatchingItems) so Strong Skipping Mode uses O(1) === pointer identity instead of deep
+// O(N) .equals() traversals on every recomposition.
 data class HomeUiState(
     val catalogRows: List<CatalogRow> = emptyList(),
     val continueWatchingItems: List<ContinueWatchingItem> = emptyList(),

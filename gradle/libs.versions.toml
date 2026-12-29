@@ -3,9 +3,7 @@ agp = "9.1.0"
 cryptoJs = "4.2.0"
 kotlin = "2.3.0"
 coreKtx = "1.16.0"
-appcompat = "1.6.1"
 composeBom = "2026.11.01"
-tvFoundation = "1.0.0-rc01"
 tvMaterial = "1.1.0"
 tvprovider = "1.0.0"
 lifecycleRuntimeKtx = "2.9.0"
@@ -31,7 +29,6 @@ media3 = "1.8.0"
 quickjsKt = "1.0.5"
 jsoup = "1.17.2"
 gson = "2.10.1"
-markdownRenderer = "0.33.0"
 nanohttpd = "2.3.1"
 cloudstream = "v4.7.0"
 nicehttp = "0.4.16"
@@ -52,7 +49,6 @@ baselineProfilePlugin = "1.5.0"
 
 [libraries]
 androidx-core-ktx = { group = "androidx.core", name = "core-ktx", version.ref = "coreKtx" }
-androidx-appcompat = { group = "androidx.appcompat", name = "appcompat", version.ref = "appcompat" }
 androidx-compose-bom = { group = "androidx.compose", name = "compose-bom", version.ref = "composeBom" }
 androidx-compose-ui = { group = "androidx.compose.ui", name = "ui" }
 androidx-compose-ui-graphics = { group = "androidx.compose.ui", name = "ui-graphics" }
@@ -60,7 +56,6 @@ androidx-compose-ui-tooling = { group = "androidx.compose.ui", name = "ui-toolin
 androidx-compose-ui-tooling-preview = { group = "androidx.compose.ui", name = "ui-tooling-preview" }
 androidx-compose-ui-test-manifest = { group = "androidx.compose.ui", name = "ui-test-manifest" }
 androidx-compose-ui-test-junit4 = { group = "androidx.compose.ui", name = "ui-test-junit4" }
-androidx-tv-foundation = { group = "androidx.tv", name = "tv-foundation", version.ref = "tvFoundation" }
 androidx-tv-material = { group = "androidx.tv", name = "tv-material", version.ref = "tvMaterial" }
 androidx-tvprovider = { group = "androidx.tvprovider", name = "tvprovider", version.ref = "tvprovider" }
 androidx-lifecycle-runtime-ktx = { group = "androidx.lifecycle", name = "lifecycle-runtime-ktx", version.ref = "lifecycleRuntimeKtx" }
@@ -133,9 +128,6 @@ cloudstream-library = { group = "com.github.recloudstream.cloudstream", name = "
 nicehttp = { group = "com.github.Blatzar", name = "NiceHttp", version.ref = "nicehttp" }
 conscrypt-android = { group = "org.conscrypt", name = "conscrypt-android", version.ref = "conscrypt" }
 zxing-core = { group = "com.google.zxing", name = "core", version.ref = "zxing" }
-
-# Markdown rendering
-markdown-renderer-m3 = { group = "com.mikepenz", name = "multiplatform-markdown-renderer-m3", version.ref = "markdownRenderer" }
 
 # Supabase
 supabase-bom = { group = "io.github.jan-tennert.supabase", name = "bom", version.ref = "supabase" }

@@ -348,12 +348,15 @@ private fun TableView(
             }
         }
     }
+    val topBarFocusedNow by androidx.compose.runtime.rememberUpdatedState(com.nuvio.tv.LocalTopBarHasFocus.current)
     LaunchedEffect(markKey, table.leagueId) {
         val i = markKey?.let { keys.indexOf(it) } ?: -1
         if (i > 3) runCatching { listState.scrollToItem((i - 3).coerceAtLeast(0)) }
         if (focusTable) {
             delay(150)
-            runCatching { (if (markKey != null) markReq else firstReq).requestFocus() }
+            if (!topBarFocusedNow) {
+                runCatching { (if (markKey != null) markReq else firstReq).requestFocus() }
+            }
         }
     }
 

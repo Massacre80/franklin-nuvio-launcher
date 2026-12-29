@@ -383,8 +383,6 @@
     <string name="appearance_amoled_mode_subtitle">Use pure black for app backgrounds</string>
     <string name="appearance_amoled_surfaces_mode">Pure Black Surfaces</string>
     <string name="appearance_amoled_surfaces_mode_subtitle">Also make cards, panels, and containers pure black</string>
-    <string name="appearance_startup_splash">Startup Splash</string>
-    <string name="appearance_startup_splash_subtitle">Show logo and loading indicator after selecting a profile</string>
     <string name="ambient_mode_title">Ambient Mode</string>
     <string name="ambient_mode_subtitle">Show artwork from your catalogs while the TV sits idle</string>
     <string name="ambient_mode_enabled_subtitle">Fill the screen with backdrops after a period with no remote input</string>
@@ -1732,6 +1730,7 @@
     <string name="profile_pin_overlay_set_support">This PIN will be required before opening this profile.</string>
     <string name="profile_pin_overlay_confirm_support">Re-enter the same 4 digits to finish setup.</string>
     <string name="profile_pin_overlay_mismatch">PINs did not match. Enter a new PIN again.</string>
+    <string name="profile_pin_overlay_local_hint">This PIN is saved only on this TV and can\'t be reset online.</string>
     <string name="profile_pin_overlay_forgot_hint">Forgot PIN? Reset it from your account on the web.</string>
     <string name="profile_pin_overlay_back_hint">Press back to cancel</string>
 
@@ -2481,8 +2480,11 @@
     <string name="discover_filter_type">Type</string>
     <string name="discover_filter_catalog">Catalog</string>
     <string name="discover_filter_genre">Genre</string>
+    <string name="discover_filter_year">Year</string>
+    <string name="discover_refresh">Refresh</string>
     <string name="discover_select_catalog">Select</string>
     <string name="discover_genre_default">Default</string>
+    <string name="discover_year_default">All</string>
     <string name="discover_filter_addon">Addon</string>
     <string name="discover_addon_all">All</string>
     <plurals name="discover_source_addon_count">

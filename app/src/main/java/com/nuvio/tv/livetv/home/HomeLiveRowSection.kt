@@ -23,8 +23,8 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
-import kotlinx.coroutines.launch
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.layout.LazyLayoutCacheWindow
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -39,7 +39,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.stringResource
@@ -52,6 +51,7 @@ import androidx.compose.ui.unit.sp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil3.compose.AsyncImage
+import com.jio.franklin.ui.motion.franklinFocusLift
 import com.nuvio.tv.R
 import com.nuvio.tv.livetv.sports.EventBand
 import com.nuvio.tv.livetv.sports.EventMark
@@ -151,24 +151,22 @@ fun HomeLiveRowSection(
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 internal fun HomeRowScroll(startPadding: Dp, content: @Composable () -> Unit) {
-    val parent = androidx.compose.foundation.gestures.LocalBringIntoViewSpec.current
+    // The launcher's shelf rule (card to the row's start, its shelf spring), the same one its own
+    // poster rows use. It used to take the spring from whatever list this row sat in.
+    val shelf = com.jio.franklin.ui.motion.rememberFranklinHorizontalShelfSpec(startPadding)
     val density = androidx.compose.ui.platform.LocalDensity.current
     val rtl = androidx.compose.ui.platform.LocalLayoutDirection.current == androidx.compose.ui.unit.LayoutDirection.Rtl
-    val spec = remember(parent, startPadding, density, rtl) {
+    val spec = if (!rtl) shelf else remember(shelf, startPadding, density) {
+        // Right to left: the same rule from the other edge (the shared one only knows left to right).
         val startPx = with(density) { startPadding.toPx() }
         object : androidx.compose.foundation.gestures.BringIntoViewSpec {
-            override val scrollAnimationSpec: androidx.compose.animation.core.AnimationSpec<Float> = parent.scrollAnimationSpec
+            override val scrollAnimationSpec: androidx.compose.animation.core.AnimationSpec<Float> = shelf.scrollAnimationSpec
 
             override fun calculateScrollDistance(offset: Float, size: Float, containerSize: Float): Float {
                 val child = kotlin.math.abs(size)
-                return if (rtl) {
-                    val target = containerSize - startPx
-                    val trailing = if (child <= containerSize && target < child) child else target
-                    (offset + size) - trailing
-                } else {
-                    val leading = if (child <= containerSize && containerSize - startPx < child) containerSize - child else startPx
-                    offset - leading
-                }
+                val target = containerSize - startPx
+                val trailing = if (child <= containerSize && target < child) child else target
+                return (offset + size) - trailing
             }
         }
     }
@@ -213,21 +211,24 @@ private fun ChannelsRow(
     Column(modifier = modifier.focusRestorer().focusGroup().fillMaxWidth()) {
         RowTitle(title, style)
         val listState = androidx.compose.foundation.lazy.rememberLazyListState()
-        val scope = androidx.compose.runtime.rememberCoroutineScope()
+        val rowCacheWindow = remember { LazyLayoutCacheWindow(aheadFraction = 0.5f, behindFraction = 0.5f) }
         HomeRowScroll(style.startPadding) {
         LazyRow(
             state = listState,
+            cacheWindow = rowCacheWindow,
             contentPadding = PaddingValues(start = style.startPadding, end = maxOf(style.startPadding, 24.dp), top = 4.dp, bottom = 4.dp),
             horizontalArrangement = Arrangement.spacedBy(style.cardSpacing)
         ) {
-            itemsIndexed(entries, key = { _, it -> it.channel.key }) { index, e ->
-                // Highlighted: Home's hero shows this channel (not the last movie's picture), and
-                // the card moves to the start of the row, as on your addons' rows (only the end
-                // of the row lets the highlight move along).
+            itemsIndexed(
+                entries,
+                key = { _, it -> it.channel.key },
+                contentType = { _, _ -> "home_live_channel" }
+            ) { _, e ->
+                // Highlighted: Home's hero shows this channel; HomeRowScroll's BringIntoViewSpec
+                // aligns the card smoothly without fighting imperative animateScrollToItem calls.
                 Box(Modifier.onFocusChanged {
                     if (it.hasFocus) {
                         viewModel.focusChannel(row.key, e)
-                        scope.launch { runCatching { listState.animateScrollToItem(index) } }
                     }
                 }) {
                 ChannelCard(
@@ -255,12 +256,21 @@ private fun ChannelsRow(
     }
 }
 
-/** A focusable card frame: the theme's highlight ring and a small lift when highlighted. */
+/**
+ * A focusable card frame: the theme's highlight ring and a small lift when highlighted. The lift
+ * glides (the launcher's [franklinFocusLift], drawn on the card's own layer; it used to jump to
+ * its size in one frame). [interactionSource] is the card's own, the one its click handler uses.
+ */
 @Composable
-private fun Modifier.homeCardFrame(focused: Boolean, corner: Dp, background: Color): Modifier {
+private fun Modifier.homeCardFrame(
+    focused: Boolean,
+    corner: Dp,
+    background: Color,
+    interactionSource: MutableInteractionSource
+): Modifier {
     val shape = RoundedCornerShape(corner)
     return this
-        .graphicsLayer { val s = if (focused) 1.04f else 1f; scaleX = s; scaleY = s }
+        .franklinFocusLift(interactionSource = interactionSource, shape = shape)
         .clip(shape)
         .background(background)
         .then(
@@ -284,6 +294,7 @@ private fun ChannelCard(
     onClick: () -> Unit
 ) {
     var focused by remember { mutableStateOf(false) }
+    val interaction = remember { MutableInteractionSource() }
     val p = entry.now
     val bg = if (focused) NuvioTheme.colors.FocusBackground else NuvioTheme.colors.BackgroundCard
     // The same card as the launcher rows: the channel's logo on its own colour, the show's name,
@@ -309,9 +320,9 @@ private fun ChannelCard(
             .width(width)
             .height(height)
             .onFocusChanged { focused = it.isFocused }
-            .homeCardFrame(focused, corner, bg)
+            .homeCardFrame(focused, corner, bg, interaction)
             .combinedClickable(
-                interactionSource = remember { MutableInteractionSource() },
+                interactionSource = interaction,
                 indication = null,
                 onClick = onClick
             )
@@ -466,14 +477,19 @@ private fun SportsRow(
     Column(modifier = modifier.focusRestorer().focusGroup().fillMaxWidth()) {
         RowTitle(title, style)
         val listState = androidx.compose.foundation.lazy.rememberLazyListState()
-        val scope = androidx.compose.runtime.rememberCoroutineScope()
+        val rowCacheWindow = remember { LazyLayoutCacheWindow(aheadFraction = 0.5f, behindFraction = 0.5f) }
         HomeRowScroll(style.startPadding) {
         LazyRow(
             state = listState,
+            cacheWindow = rowCacheWindow,
             contentPadding = PaddingValues(start = style.startPadding, end = maxOf(style.startPadding, 24.dp), top = 4.dp, bottom = 4.dp),
             horizontalArrangement = Arrangement.spacedBy(style.cardSpacing)
         ) {
-            itemsIndexed(games, key = { _, it -> it.event.id }) { index, game ->
+            itemsIndexed(
+                games,
+                key = { _, it -> it.event.id },
+                contentType = { _, _ -> "home_live_game" }
+            ) { _, game ->
                 // Coming-up games have nothing to play yet: OK and hold OK both open the game page.
                 val onClick = { if (row.playsGame && !fallback) playBest(game) else openPage(game) }
                 val onLongClick = { if (row.playsGame || fallback) openPage(game) else playBest(game) }
@@ -482,11 +498,12 @@ private fun SportsRow(
                 val upcoming = if (game.event.state == GameState.PRE && game.event.startMs > clockNow + com.nuvio.tv.livetv.sports.SportsWatchPolicy.STARTING_SOON_MS) {
                     upcomingLabel(game.event.startMs, clockNow, use24h)
                 } else null
-                // Highlighted: Home's hero shows this game (not the last movie's picture).
+                // Highlighted: Home's hero shows this game (not the last movie's picture). The card
+                // is brought to the row's start by HomeRowScroll alone, as in the channel rows: a
+                // second scroll started here ran against it on every move.
                 Box(Modifier.onFocusChanged {
                     if (it.hasFocus) {
                         viewModel.focusGame(row.key, game, sportsSettings.hideScores)
-                        scope.launch { runCatching { listState.animateScrollToItem(index) } }
                     }
                 }) {
                     // The same card as the launcher rows (both teams on their colours), with the
@@ -562,15 +579,16 @@ private fun DrawnGameCard(
         if (drawn != null && drawn != picture) { previous = picture; picture = drawn }
     }
     var focused by remember { mutableStateOf(false) }
+    val interaction = remember { MutableInteractionSource() }
     val bg = if (focused) NuvioTheme.colors.FocusBackground else NuvioTheme.colors.BackgroundCard
     Box(
         modifier = Modifier
             .width(width)
             .height(height)
             .onFocusChanged { focused = it.isFocused }
-            .homeCardFrame(focused, corner, bg)
+            .homeCardFrame(focused, corner, bg, interaction)
             .combinedClickable(
-                interactionSource = remember { MutableInteractionSource() },
+                interactionSource = interaction,
                 indication = null,
                 onClick = onClick,
                 onLongClick = onLongClick

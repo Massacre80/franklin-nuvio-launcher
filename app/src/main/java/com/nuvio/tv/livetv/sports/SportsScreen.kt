@@ -864,6 +864,7 @@ private fun SportsHub(
     // Teams and the pop-ups handle Back themselves first.
     val focusLauncherBar = com.nuvio.tv.LocalFocusTopBar.current
     val launcherBarFocused = com.nuvio.tv.LocalTopBarHasFocus.current
+    val launcherBarFocusedNow by androidx.compose.runtime.rememberUpdatedState(launcherBarFocused)
 
     // ---- what this day holds
     // A league from the top bar: that league's whole week (yesterday to a week ahead), by date.
@@ -950,6 +951,11 @@ private fun SportsHub(
         if (rowsPage) return@LaunchedEffect
         if (!focusedOnce) {
             focusedOnce = true
+            // Never steal focus while the user is navigating the launcher's top bar.
+            if (launcherBarFocusedNow) {
+                onReturned()
+                return@LaunchedEffect
+            }
             val back = returnTo?.let { requesterFor(it) }
             onReturned()
             runCatching { (back ?: if (hasContent) firstContent else firstChip).requestFocus() }
@@ -1262,7 +1268,7 @@ private fun SportsHub(
                 requesterFor = requesterFor,
                 lastFocus = lastRowFocus,
                 onFocusKey = onRowFocus,
-                autoFocus = !focusedOnce || rowsReturning,
+                autoFocus = (!focusedOnce || rowsReturning) && !launcherBarFocused,
                 returning = rowsReturning,
                 onReturned = { focusedOnce = true; onRowsReturned(); onReturned() },
                 jumpToHero = contentJump,

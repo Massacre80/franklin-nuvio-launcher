@@ -1,4 +1,7 @@
-@file:OptIn(androidx.tv.material3.ExperimentalTvMaterial3Api::class)
+@file:OptIn(
+    androidx.compose.foundation.ExperimentalFoundationApi::class,
+    androidx.tv.material3.ExperimentalTvMaterial3Api::class
+)
 
 package com.nuvio.tv.livetv.ondemand
 
@@ -155,9 +158,13 @@ internal fun OnDemandSeeAll(
             return@Column
         }
 
+        val gridCacheWindow = remember {
+            androidx.compose.foundation.lazy.layout.LazyLayoutCacheWindow(aheadFraction = 0.5f, behindFraction = 0.5f)
+        }
         LazyVerticalGrid(
             state = gridState,
             columns = GridCells.Adaptive(minSize = posterCardStyle.width),
+            cacheWindow = gridCacheWindow,
             contentPadding = PaddingValues(
                 start = NuvioTheme.spacing.xxxl,
                 end = NuvioTheme.spacing.xl,
@@ -167,7 +174,11 @@ internal fun OnDemandSeeAll(
             horizontalArrangement = Arrangement.spacedBy(NuvioTheme.spacing.md),
             verticalArrangement = Arrangement.spacedBy(NuvioTheme.spacing.lg)
         ) {
-            itemsIndexed(items, key = { index, item -> "$index:${item.id}" }) { index, item ->
+            itemsIndexed(
+                items,
+                key = { index, item -> "$index:${item.id}" },
+                contentType = { _, _ -> "ondemand_grid_card" }
+            ) { index, item ->
                 GridContentCard(
                     item = item,
                     posterCardStyle = posterCardStyle,
@@ -180,7 +191,7 @@ internal fun OnDemandSeeAll(
                 )
             }
             if (row?.hasMore == true) {
-                item(key = "loading_more") {
+                item(key = "loading_more", contentType = "loading_more") {
                     Box(
                         modifier = Modifier.padding(top = NuvioTheme.spacing.lg),
                         contentAlignment = Alignment.Center

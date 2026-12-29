@@ -43,7 +43,6 @@ class ProfileManagerRemovedProfileDataTest {
             every { hasEverSelectedProfile } returns flowOf(true)
             every { rememberLastProfileEnabled } returns flowOf(false)
             every { confirmExitEnabled } returns flowOf(false)
-            every { startupSplashEnabled } returns flowOf(true)
         }
         coEvery { profileDataStore.replaceAllProfiles(any()) } answers { storedProfiles.value = firstArg() }
         coEvery { profileDataStore.deleteProfile(any()) } answers {

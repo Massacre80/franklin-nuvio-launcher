@@ -10,6 +10,7 @@ import androidx.compose.animation.EnterTransition
 import android.util.Log
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -61,10 +62,6 @@ import com.nuvio.tv.livetv.ondemand.PlaylistDownloadPick
 import com.nuvio.tv.livetv.ondemand.VodHomeIds
 import com.nuvio.tv.livetv.ondemand.rememberPlaylistDownloadAction
 import com.nuvio.tv.ui.components.ErrorState
-import com.nuvio.tv.ui.components.LoadingIndicator
-import com.nuvio.tv.ui.components.LocalStartupLoadingState
-import com.nuvio.tv.ui.components.LocalStartupSplashEnabled
-import com.nuvio.tv.ui.components.shouldShowHomeStartupLoader
 import com.nuvio.tv.ui.components.NuvioDialog
 import com.nuvio.tv.ui.components.PosterCardDefaults
 import com.nuvio.tv.ui.components.PosterCardStyle
@@ -81,6 +78,9 @@ import com.nuvio.tv.core.tracking.supportsMembershipFor
 import com.nuvio.tv.data.local.StartupAuthNotice
 import com.nuvio.tv.ui.components.posteroptions.TrackingRemovalConfirmationDialog
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
 
 private data class HomePosterOptionsTarget(
@@ -126,20 +126,37 @@ fun HomeScreen(
     val watchNextViewModel: com.nuvio.tv.core.launcher.WatchNextViewModel = hiltViewModel()
     val watchNextPrograms by watchNextViewModel.programs.collectAsStateWithLifecycle()
     val lifecycleOwner = LocalLifecycleOwner.current
+    val resumeScope = androidx.compose.runtime.rememberCoroutineScope()
     DisposableEffect(lifecycleOwner) {
+        var pending: kotlinx.coroutines.Job? = null
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
-                viewModel.beginShuffleHomeVisit()
-                viewModel.refreshHomeCatalogsIfStale()
-                viewModel.refreshContinueWatchingIfReleased()
-                viewModel.refreshLibraryPremieresIfStale()
-                watchNextViewModel.refresh()
+                // Held back until the system's app-close animation (200 ms) is over: a refresh
+                // result landing in those frames recomposed rows while Home was fading back in.
+                pending?.cancel()
+                pending = resumeScope.launch {
+                    delay(HOME_RESUME_REFRESH_DELAY_MS)
+                    viewModel.beginShuffleHomeVisit()
+                    viewModel.refreshHomeCatalogsIfStale()
+                    viewModel.refreshContinueWatchingIfReleased()
+                    viewModel.refreshLibraryPremieresIfStale()
+                    watchNextViewModel.refresh()
+                }
+            } else if (event == Lifecycle.Event.ON_PAUSE) {
+                pending?.cancel()
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
-        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+        onDispose {
+            pending?.cancel()
+            lifecycleOwner.lifecycle.removeObserver(observer)
+        }
     }
-    val modernPresentation by viewModel.modernHomePresentation.collectAsStateWithLifecycle()
+    // Only whether those rows are ready matters here (the startup gate); the rows themselves are the
+    // other layouts' and collecting them recomposed Home each time they were rebuilt.
+    val modernRowsReady by remember(viewModel) {
+        viewModel.modernHomePresentation.map { it.rows.list.isNotEmpty() }.distinctUntilChanged()
+    }.collectAsStateWithLifecycle(initialValue = viewModel.modernHomePresentation.value.rows.list.isNotEmpty())
     val initialCwResolved by viewModel.initialCwResolved.collectAsStateWithLifecycle()
     val scrollToTopTrigger by viewModel.scrollToTopTrigger.collectAsStateWithLifecycle()
     val effectiveAutoplayEnabled by viewModel.effectiveAutoplayEnabled.collectAsStateWithLifecycle(
@@ -150,7 +167,7 @@ fun HomeScreen(
     val hasHeroContent = uiState.heroItems.isNotEmpty()
     val modernPresentationReady =
         uiState.homeLayout != HomeLayout.MODERN ||
-            modernPresentation.rows.list.isNotEmpty() ||
+            modernRowsReady ||
             (uiState.heroSectionEnabled && hasHeroContent && !hasCatalogContent && !hasCollectionContent)
     var showHomeContentWithAnimation by rememberSaveable { mutableStateOf(false) }
     var hasShownInitialHomeContent by rememberSaveable { mutableStateOf(false) }
@@ -447,6 +464,7 @@ fun HomeScreen(
         )
     }
 
+    val franklinHomeContent = rememberFranklinHomeContent(uiState)
     val hasAnyContent = uiState.catalogRows.isNotEmpty() ||
         (uiState.continueWatchingEnabled && uiState.continueWatchingItems.isNotEmpty()) ||
         uiState.heroItems.isNotEmpty() ||
@@ -463,18 +481,6 @@ fun HomeScreen(
 
     // Reports the home screen as fully drawn once it leaves the loading state so startup timing is measurable and post-launch work can be deferred.
     ReportDrawnWhen { !showStartupLoader }
-
-    val startupLoadingState = LocalStartupLoadingState.current
-    val showHomeLoader = shouldShowHomeStartupLoader(
-        loading = showStartupLoader,
-        sharedSplashEnabled = LocalStartupSplashEnabled.current,
-        startupComplete = startupLoadingState?.complete != false
-    )
-    LaunchedEffect(showStartupLoader, startupLoadingState) {
-        if (!showStartupLoader) {
-            startupLoadingState?.complete = true
-        }
-    }
 
     Box(
         modifier = Modifier.fillMaxSize()
@@ -496,7 +502,7 @@ fun HomeScreen(
                     Unit
                 } else {
                     FranklinHomeDashboard(
-                        uiState = uiState,
+                        homeContent = franklinHomeContent,
                         watchNextPrograms = watchNextPrograms,
                         onNavigateToDetail = onNavigateToDetailStable,
                         onContinueWatchingClick = onContinueWatchingClickStable,
@@ -578,7 +584,7 @@ fun HomeScreen(
                                 )
 
                                 HomeLayout.MODERN -> FranklinHomeDashboard(
-                                    uiState = uiState,
+                                    homeContent = franklinHomeContent,
                                     watchNextPrograms = watchNextPrograms,
                                     onNavigateToDetail = onNavigateToDetailStable,
                                     onContinueWatchingClick = onContinueWatchingClickStable,
@@ -597,13 +603,15 @@ fun HomeScreen(
             }
         }
 
-        if (showHomeLoader) {
-            Box(
-                modifier = Modifier.fillMaxSize(),
-                contentAlignment = Alignment.Center
-            ) {
-                LoadingIndicator()
-            }
+        AnimatedVisibility(
+            visible = showStartupLoader,
+            enter = EnterTransition.None,
+            exit = fadeOut(animationSpec = tween(220))
+        ) {
+            FranklinHomeSkeleton(
+                landscape = uiState.modernLandscapePostersEnabled,
+                showTopBarPlaceholder = false
+            )
         }
 
         val startupAuthNotice = uiState.startupAuthNotice
@@ -1132,3 +1140,5 @@ private fun FranklinHeroActionButton(
         }
     }
 }
+
+private const val HOME_RESUME_REFRESH_DELAY_MS = 300L

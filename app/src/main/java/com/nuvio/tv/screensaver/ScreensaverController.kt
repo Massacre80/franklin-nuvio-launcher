@@ -7,11 +7,14 @@ import dagger.hilt.android.EntryPointAccessors
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.debounce
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.withLock
@@ -44,12 +47,12 @@ internal class ScreensaverController(private val context: Context, private val s
     private val cutter = SubjectCutter(context, threads = 2)
     private val stateFile = File(context.cacheDir, "screensaver/state.json")
 
-    private val _art = MutableStateFlow<ArtLayers?>(null)
-    val art: StateFlow<ArtLayers?> = _art
-    private val _scoreboard = MutableStateFlow(false)
-    val scoreboard: StateFlow<Boolean> = _scoreboard
-    /** True while the screen is dipped to black between two pieces of art. */
-    private val _veil = MutableStateFlow(true)
+    private val _stage = MutableStateFlow(Stage(Scene(0, SceneKind.BLANK, null, 0), null))
+    /** What is on screen: one scene, or two while the new one fades in over the old one. */
+    val stage: StateFlow<Stage> = _stage
+    private var sceneId = 0
+    /** True once the dream is waking: the screen fades to black before it goes. */
+    private val _veil = MutableStateFlow(false)
     val veil: StateFlow<Boolean> = _veil
     private val _now = MutableStateFlow(System.currentTimeMillis())
     val now: StateFlow<Long> = _now
@@ -73,14 +76,21 @@ internal class ScreensaverController(private val context: Context, private val s
     }
 
     @Volatile private var pool: List<ArtItem> = emptyList()
-    private var personalIndex = 0
-    private var popularIndex = 0
     private var packIndex = 0
     private var rotationStep = 0
-    private var lastShownKey: String? = null
+    /**
+     * When each artwork was last on screen, as a count of showings ([seq]). The next one is always
+     * the one shown longest ago, so nothing comes round again until the others have had a turn,
+     * however the list changes between picks (new art prepared, Continue Watching reordered).
+     */
+    private val shown = HashMap<String, Long>()
+    private var seq = 0L
     /** The layout of the art shown last, so the next one looks different (ArtPlanner.choose). */
     private var lastPlan: ArtPlan? = null
     @Volatile private var stopped = false
+    /** With several followed games live: whose turn it is on the note and on the scoreboard. */
+    private var noteTurn = 0
+    private var boardTurn = 0
 
     fun start() {
         stopped = false
@@ -88,6 +98,7 @@ internal class ScreensaverController(private val context: Context, private val s
         sources.start()
         jobs += scope.launch { rotate() }
         jobs += scope.launch { keepContext() }
+        jobs += scope.launch { followScores() }
         jobs += scope.launch { prepareArt() }
     }
 
@@ -102,28 +113,31 @@ internal class ScreensaverController(private val context: Context, private val s
             restoreRotationState()
             pool = sources.pool(allowNetwork = false)
         }
-        var slot = 0
+        // Known before the first slot, so a game that is already on opens the dream.
+        _ctx.value = sources.context(null, noteTurn, boardTurn)
+        var scoreNext = true
         var poolAt = System.currentTimeMillis()
         while (scope.isActive) {
             val live = _ctx.value.live != null
-            if (live && slot % 2 == 0) {
-                change { _scoreboard.value = true }
+            if (live && scoreNext) {
+                scoreNext = false
+                boardTurn++
+                change(Scene(++sceneId, SceneKind.SCORE, null, SCORE_FADE_MS), sources.context(null, noteTurn, boardTurn))
                 slot(LIVE_SLOT_MS)
             } else {
-                val item = withContext(Dispatchers.IO) { nextItem() }
-                change {
-                    _scoreboard.value = false
-                    _art.value = item?.let { withContext(Dispatchers.IO) { store.load(it, lastPlan) } }
-                    _art.value?.let {
-                        lastPlan = it.plan
-                        lastShownKey = it.item.key
-                        withContext(Dispatchers.IO) { saveRotationState() }
-                    }
-                    _ctx.value = sources.context(_art.value?.item)
+                scoreNext = true
+                // Decoded while the current art is still up, so the change never waits on it.
+                val next = withContext(Dispatchers.IO + NonCancellable) { loadNext() }
+                if (!scope.isActive || stopped) {
+                    next?.recycle()
+                    break
                 }
+                next?.let { lastPlan = it.plan }
+                val notes = sources.context(next?.item, noteTurn, boardTurn)
+                val first = _stage.value.current.kind == SceneKind.BLANK
+                change(Scene(++sceneId, if (next != null) SceneKind.ART else SceneKind.CLOCK, next, if (first) FIRST_FADE_MS else ART_FADE_MS), notes)
                 slot(if (live) LIVE_SLOT_MS else ART_SLOT_MS)
             }
-            slot++
             if (System.currentTimeMillis() - poolAt > POOL_REFRESH_MS) {
                 pool = withContext(Dispatchers.IO) { sources.pool(allowNetwork = false) }
                 poolAt = System.currentTimeMillis()
@@ -132,85 +146,134 @@ internal class ScreensaverController(private val context: Context, private val s
     }
 
     /**
-     * Interleaves ready personal art (Continue Watching, Recently Watched, Calendar) with popular
-     * art at a 2:1 ratio so what the user watches is front and centre without feeling repetitive.
-     * Falls back to the built-in pack only when no real artwork is cached yet.
+     * The next artwork, decoded. One that fails to load (file gone, out of memory) is passed over
+     * for the one after it, so a bad file never leaves the bare clock up for a whole slot.
+     */
+    private fun loadNext(): ArtLayers? {
+        repeat(LOAD_TRIES) {
+            val item = nextItem() ?: return null
+            shown[item.key] = ++seq
+            val layers = runCatching { store.load(item, lastPlan) }
+                .onFailure { Log.w(TAG, "load ${item.title}", it) }
+                .getOrNull()
+            if (layers != null) {
+                saveRotationState()
+                return layers
+            }
+        }
+        saveRotationState()
+        return null
+    }
+
+    /**
+     * Ready personal art (Continue Watching, Recently Watched, Calendar) and popular art, two
+     * personal to one popular, each time taking the one shown longest ago (never shown first, in
+     * the list's own order: the most recently watched). When one kind has too few to keep
+     * [MIN_GAP] other artworks between two showings of the same one, the other kind fills in.
+     * The built-in pack only when no real artwork is prepared yet.
      */
     private fun nextItem(): ArtItem? {
         val snapshot = pool
-        val personal = snapshot.filter { it.source.isPersonal && store.isReady(it) }
-        val popular = snapshot.filter { it.source == ArtSource.POPULAR && store.isReady(it) }
-
-        val pick: ArtItem? = when {
-            personal.isNotEmpty() && popular.isNotEmpty() -> {
-                val wantPersonal = (rotationStep++ % 3) != 2
-                if (wantPersonal) pickAvoidRepeat(personal, isPersonal = true)
-                else pickAvoidRepeat(popular, isPersonal = false)
-            }
-            personal.isNotEmpty() -> {
-                rotationStep++
-                pickAvoidRepeat(personal, isPersonal = true)
-            }
-            popular.isNotEmpty() -> {
-                rotationStep++
-                pickAvoidRepeat(popular, isPersonal = false)
-            }
-            else -> {
-                val pack = snapshot.filter { it.source == ArtSource.PACK }
-                if (pack.isEmpty()) null else pack[packIndex++ % pack.size]
-            }
+        val ready = snapshot.filter { it.source != ArtSource.PACK && store.isReady(it) }
+        if (ready.isEmpty()) {
+            val pack = snapshot.filter { it.source == ArtSource.PACK }
+            return if (pack.isEmpty()) null else pack[packIndex++ % pack.size]
         }
-        return pick
-    }
-
-    private fun pickAvoidRepeat(list: List<ArtItem>, isPersonal: Boolean): ArtItem {
-        val idx = if (isPersonal) personalIndex++ else popularIndex++
-        var candidate = list[Math.floorMod(idx, list.size)]
-        if (list.size > 1 && candidate.key == lastShownKey) {
-            val nextIdx = if (isPersonal) personalIndex++ else popularIndex++
-            candidate = list[Math.floorMod(nextIdx, list.size)]
+        val personal = ready.filter { it.source.isPersonal }
+        val popular = ready.filter { !it.source.isPersonal }
+        val wantPersonal = when {
+            personal.isEmpty() -> false
+            popular.isEmpty() -> true
+            else -> rotationStep % 3 != 2
         }
-        return candidate
+        rotationStep = (rotationStep + 1) % 3
+        fun oldest(list: List<ArtItem>): ArtItem? = list.minByOrNull { shown[it.key] ?: 0L }
+        val gap = minOf(ready.size - 1, MIN_GAP)
+        fun rested(item: ArtItem?): Boolean = item != null && (shown[item.key]?.let { seq - it >= gap } ?: true)
+        val first = oldest(if (wantPersonal) personal else popular)
+        val second = oldest(if (wantPersonal) popular else personal)
+        return when {
+            rested(first) -> first
+            rested(second) -> second
+            else -> listOfNotNull(first, second).minByOrNull { shown[it.key] ?: 0L }
+        }
     }
 
     private fun restoreRotationState() {
         val json = runCatching {
             if (stateFile.exists()) JSONObject(stateFile.readText()) else null
         }.getOrNull() ?: return
-        personalIndex = json.optInt("personalIndex", 0).coerceAtLeast(0)
-        popularIndex = json.optInt("popularIndex", 0).coerceAtLeast(0)
-        rotationStep = json.optInt("rotationStep", 0).coerceAtLeast(0)
-        lastShownKey = json.optString("lastShownKey").takeIf { it.isNotBlank() }
+        rotationStep = Math.floorMod(json.optInt("rotationStep", 0), 3)
+        seq = json.optLong("seq", 0L).coerceAtLeast(0L)
+        shown.clear()
+        json.optJSONObject("shown")?.let { o ->
+            o.keys().forEach { k -> shown[k] = o.optLong(k, 0L) }
+        }
     }
 
     private fun saveRotationState() {
         runCatching {
+            // Only art still in the list is remembered.
+            val keep = pool.mapTo(HashSet()) { it.key }
+            shown.keys.retainAll(keep)
+            val map = JSONObject()
+            shown.forEach { (k, v) -> map.put(k, v) }
             val json = JSONObject()
-                .put("personalIndex", personalIndex)
-                .put("popularIndex", popularIndex)
                 .put("rotationStep", rotationStep)
-                .put("lastShownKey", lastShownKey.orEmpty())
+                .put("seq", seq)
+                .put("shown", map)
             ArtLayerStore.writeTextAtomically(stateFile, json.toString())
         }.onFailure { Log.w(TAG, "save rotation state", it) }
     }
 
-    /** Dip to black, swap (freeing the old layers first), come back. */
-    private suspend fun change(swap: suspend () -> Unit) {
-        _veil.value = true
-        delay(FADE_MS + 50L)
-        val old = _art.value
-        _art.value = null
-        delay(80) // let a frame without the old bitmaps be drawn before they are freed
-        old?.recycle()
-        swap()
-        delay(50)
-        _veil.value = false
+    /**
+     * Brings [next] in over what is showing: for the length of its fade both are on screen (the
+     * old one fully drawn underneath, so nothing dark ever shows between them), then the old one
+     * is dropped and its bitmaps freed a frame later.
+     */
+    private suspend fun change(next: Scene, notes: ScreensaverContext) {
+        val old = _stage.value.current
+        // Stage first: the old scene is marked leaving (and holds its notes) before the new
+        // notes arrive, so they only ever show on the scene they belong to.
+        _stage.value = Stage(next, old)
+        _ctx.value = notes
+        // Until the fade has really ended on screen (a late first frame starts it late); the
+        // timeout only covers a screen that is not drawing at all.
+        withTimeoutOrNull(next.fadeMs + 2_000L) { next.shown.await() }
+        _stage.value = Stage(next, null)
+        // Not cancellable: from here the old scene is off the stage, so nothing else frees it.
+        withContext(NonCancellable) {
+            delay(80) // let a frame without the old bitmaps be drawn before they are freed
+            old.art?.recycle()
+        }
     }
 
+    /** The dream is waking: a short fade to black first (see ArtDreamService.onWakeUp). */
+    fun fadeOut() {
+        _veil.value = true
+    }
+
+    private fun refreshContext() {
+        _ctx.value = sources.context(_stage.value.current.art?.item, noteTurn, boardTurn)
+        // The game ended while its scoreboard was up: move on now, not at the end of the slot.
+        if (_stage.value.current.kind == SceneKind.SCORE && _ctx.value.live == null) skip()
+    }
+
+    /** Every 30 s (20 s with several games live, each taking its turn on the note). */
     private suspend fun keepContext() {
         while (scope.isActive) {
-            delay(CONTEXT_MS)
-            _ctx.value = sources.context(_art.value?.item)
+            val several = _ctx.value.left?.live == true && sources.liveCount > 1
+            delay(if (several) NOTE_TURN_MS else CONTEXT_MS)
+            if (several) noteTurn++
+            withContext(Dispatchers.Default) { refreshContext() }
+        }
+    }
+
+    /** A new score from the feed is drawn as soon as it arrives, not at the next half minute. */
+    @OptIn(kotlinx.coroutines.FlowPreview::class)
+    private suspend fun followScores() {
+        sources.sportsChanges().drop(1).debounce(400).collect {
+            withContext(Dispatchers.Default) { refreshContext() }
         }
     }
 
@@ -258,6 +321,7 @@ internal class ScreensaverController(private val context: Context, private val s
     fun stop() {
         stopped = true
         ScreensaverIngestCoordinator.dreamActive.set(false)
+        sources.stop()
         // Signal TFLite cancellation immediately (non-blocking), cancel coroutines, then enqueue
         // native interpreter teardown strictly on ingestExecutor so it runs AFTER any in-flight
         // inference completes — preventing libtensorflowlite_jni SIGSEGV on wake-up.
@@ -272,13 +336,22 @@ internal class ScreensaverController(private val context: Context, private val s
 
     /** Called after the composition is gone: frees the last layers. */
     fun release() {
-        _art.value?.recycle()
-        _art.value = null
+        val st = _stage.value
+        _stage.value = Stage(Scene(++sceneId, SceneKind.BLANK, null, 0), null)
+        st.current.art?.recycle()
+        st.leaving?.art?.recycle()
     }
 
     companion object {
         private const val TAG = "Screensaver"
-        const val FADE_MS = 600
+        /** One picture into the next. */
+        const val ART_FADE_MS = 900
+        /** Into and out of the scoreboard, and the first picture from black. */
+        const val SCORE_FADE_MS = 600
+        const val FIRST_FADE_MS = 600
+        /** To black as the dream wakes. */
+        const val WAKE_FADE_MS = 150
+        private const val NOTE_TURN_MS = 20_000L
         private const val ART_SLOT_MS = 60_000L
         private const val LIVE_SLOT_MS = 120_000L
         private const val CONTEXT_MS = 30_000L
@@ -286,6 +359,9 @@ internal class ScreensaverController(private val context: Context, private val s
         private const val PREPARE_DELAY_MS = 8_000L
         private const val PREPARE_GAP_MS = 3_000L
         private const val PREPARE_PER_DREAM = 8
+        /** Other artworks shown between two showings of the same one, when there are that many. */
+        private const val MIN_GAP = 4
+        private const val LOAD_TRIES = 3
 
         /** Lissajous drift, 1 dp per minute, within ±6 dp x / ±4 dp y (design 09). */
         fun driftOffset(step: Int): Pair<Int, Int> {

@@ -196,6 +196,7 @@ fun LiveTvLoadingHost(navController: NavController) {
             progress = stepProgress,
             detail = stepDetail ?: elapsed,
             width = 380.dp,
+            stepped = true,
             modifier = Modifier.padding(
                 end = com.jio.franklin.ui.theme.FranklinLayout.ScreenMarginHorizontal,
                 bottom = com.jio.franklin.ui.theme.FranklinLayout.ScreenMarginBottom

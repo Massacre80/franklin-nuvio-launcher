@@ -277,15 +277,37 @@ class OnDemandRepository @Inject constructor(
      * Imports providers that are due (or all, when [force]); drops ones that were turned off.
      * With [onlyId], only that provider is imported (the others are kept as they are).
      */
-    suspend fun refresh(force: Boolean, onlyId: String? = null) = mutex.withLock {
-        val playlists = prefs.playlists.first().filter { it.enabled && it.hasVod && it.importVod }
-        if (force) infoCache.clear()
-        val keep = playlists.map { it.id }.toSet()
-        val dropped = runCatching { db.removeExcept(keep) }.getOrDefault(emptySet())
+    suspend fun refresh(force: Boolean, onlyId: String? = null) {
+        // Wait before taking the lock, so "Update now" never has to wait behind it.
+        if (!force && importDue(onlyId)) {
+            mutex.withLock { dropRemoved() }
+            com.nuvio.tv.livetv.data.BackgroundWork.awaitRoomForImport()
+        }
+        refreshLocked(force, onlyId)
+    }
+
+    private suspend fun importable() = prefs.playlists.first().filter { it.enabled && it.hasVod && it.importVod }
+
+    private suspend fun importDue(onlyId: String?): Boolean {
+        val stamps = prefs.onDemandImportTimes()
+        val now = System.currentTimeMillis()
+        return importable().any { (onlyId == null || it.id == onlyId) && now - (stamps[it.id] ?: 0L) >= REFRESH_MS }
+    }
+
+    /** Titles of providers removed or switched off go straight away. */
+    private suspend fun dropRemoved() {
+        val dropped = runCatching { db.removeExcept(importable().map { it.id }.toSet()) }.getOrDefault(emptySet())
         // A provider switched off forgets when it was last imported, so switching it back on
         // imports it again straight away (it used to wait up to a day, with On Demand gone from
         // the menu in the meantime).
         dropped.forEach { prefs.setOnDemandImportTime(it, 0L) }
+    }
+
+    private suspend fun refreshLocked(force: Boolean, onlyId: String?) = mutex.withLock {
+        val playlists = prefs.playlists.first().filter { it.enabled && it.hasVod && it.importVod }
+        if (force) infoCache.clear()
+        val keep = playlists.map { it.id }.toSet()
+        dropRemoved()
         val stamps = prefs.onDemandImportTimes()
         val now = System.currentTimeMillis()
         for (pl in playlists) {
@@ -387,6 +409,18 @@ class OnDemandRepository @Inject constructor(
             // 404: TMDB doesn't know this id, so don't try again. Anything else: try next time.
             if (e.message?.contains("404") == true) "" else null
         }
+    }
+
+    private var importShownAt = 0L
+
+    /** Every 500 titles: room for the remote, and the count on screen at most once a second. */
+    private fun importStep(count: Int, pl: PlaylistSource, kind: VodKind) {
+        if (count % 500 != 0) return
+        com.nuvio.tv.livetv.data.BackgroundWork.giveWayToRemote()
+        val at = android.os.SystemClock.uptimeMillis()
+        if (at - importShownAt < 1_000L) return
+        importShownAt = at
+        _status.value = OnDemandStatus(true, text(if (kind == VodKind.MOVIE) R.string.iptv_status_importing_movies_count else R.string.iptv_status_importing_series_count, pl.name, count), silent = quietImport)
     }
 
     private suspend fun importKind(pl: PlaylistSource, kind: VodKind) {
@@ -501,7 +535,7 @@ class OnDemandRepository @Inject constructor(
         _status.value = OnDemandStatus(true, text(if (kind == VodKind.MOVIE) R.string.iptv_status_importing_movies else R.string.iptv_status_importing_series, pl.name), silent = quietImport)
         var n = 0
         fun progress() {
-            if (++n % 500 == 0) _status.value = OnDemandStatus(true, text(if (kind == VodKind.MOVIE) R.string.iptv_status_importing_movies_count else R.string.iptv_status_importing_series_count, pl.name, n), silent = quietImport)
+            importStep(++n, pl, kind)
         }
         if (kind == VodKind.MOVIE) {
             // Categories first (the database writes them before the titles), then the titles.
@@ -610,7 +644,7 @@ class OnDemandRepository @Inject constructor(
         _status.value = OnDemandStatus(true, text(if (kind == VodKind.MOVIE) R.string.iptv_status_importing_movies else R.string.iptv_status_importing_series, pl.name), silent = quietImport)
         var n = 0
         fun progress() {
-            if (++n % 500 == 0) _status.value = OnDemandStatus(true, text(if (kind == VodKind.MOVIE) R.string.iptv_status_importing_movies_count else R.string.iptv_status_importing_series_count, pl.name, n), silent = quietImport)
+            importStep(++n, pl, kind)
         }
 
         // 1. The whole list in one go (fastest).

@@ -51,7 +51,7 @@ class LiveTvChannelStore @Inject constructor(
             .distinctUntilChanged()
     ) { channels, user, s, epgLogos, preferEpg ->
         withPickedLogos(withLogos(named(channels, user, s), epgLogos, preferEpg), user.channelLogos)
-    }.flowOn(Dispatchers.Default).stateIn(scope, SharingStarted.Eagerly, emptyList())
+    }.flowOn(BackgroundWork.channelIndexing).stateIn(scope, SharingStarted.Eagerly, emptyList())
 
     /**
      * Each playlist's logo choice: "Prefer logos from playlist" keeps the playlist's own (the
@@ -90,7 +90,8 @@ class LiveTvChannelStore @Inject constructor(
             // channel has one, which stays the same when the name changes.
             // Only saved entries whose exact channel no longer exists are carried over, so two
             // channels sharing a tvg-id (ESPN and ESPN HD) never pick up each other's rename.
-            val currentKeys = channels.mapTo(HashSet()) { it.key }
+            val currentKeys = if (user.channelNames.isEmpty() && user.channelNumbers.isEmpty()) emptySet()
+                else channels.mapTo(HashSet()) { it.key }
             // A copy's own rename/number (saved under its spot tag) must never leak onto the
             // original through this carry-over: copies get theirs when their group is built.
             val namesById = stableIndex(user.channelNames.filterKeys {
@@ -108,7 +109,7 @@ class LiveTvChannelStore @Inject constructor(
                     }
                 } else emptyMap()
             channels.map { c ->
-                val id = stableId(c.key)
+                val id = if (namesById.isEmpty() && numbersById.isEmpty()) null else stableId(c.key)
                 c.copy(
                     name = user.channelNames[c.key] ?: id?.let { namesById[it] }
                         ?: cleaned[c.key] ?: c.name,
@@ -132,13 +133,18 @@ class LiveTvChannelStore @Inject constructor(
         val spaced = channels.groupBy { it.key.substringBefore('|') }.mapValues { (_, list) ->
             com.nuvio.tv.livetv.model.ChannelNameEditor.spacePrefixes(list.map { it.name }, terms)
         }
+        val memoPrefixes = spaced.mapValues { (_, spTerms) ->
+            if (spTerms.isEmpty()) "" else spTerms.sorted().joinToString(",") + "\u0001"
+        }
         val memoKey = raw + "|spaced:" + spaced.values.flatten().toSortedSet().joinToString(",")
         val memo = nameMemo(memoKey)
         var added = false
         val out = HashMap<String, String>(channels.size)
         channels.forEach { c ->
-            val sp = spaced[c.key.substringBefore('|')].orEmpty()
-            val memoName = if (sp.isEmpty()) c.name else sp.sorted().joinToString(",") + "\u0001" + c.name
+            val playlist = c.key.substringBefore('|')
+            val sp = spaced.getValue(playlist)
+            val prefix = memoPrefixes.getValue(playlist)
+            val memoName = if (prefix.isEmpty()) c.name else prefix + c.name
             val n = memo[memoName] ?: com.nuvio.tv.livetv.model.ChannelNameEditor.clean(c.name, terms, sp).also {
                 memo[memoName] = it
                 added = true

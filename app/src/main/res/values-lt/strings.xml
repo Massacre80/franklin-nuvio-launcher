@@ -1152,8 +1152,6 @@
     <string name="appearance_amoled_mode_subtitle">Naudoti visiškai juodą programos foną</string>
     <string name="appearance_amoled_surfaces_mode">Visiškai juodi paviršiai</string>
     <string name="appearance_amoled_surfaces_mode_subtitle">Korteles, skydelius ir konteinerius taip pat rodyti visiškai juodus</string>
-    <string name="appearance_startup_splash">Paleidimo ekranas</string>
-    <string name="appearance_startup_splash_subtitle">Pasirinkus profilį rodyti logotipą ir įkėlimo indikatorių</string>
     <string name="ambient_mode_title">Aplinkos režimas</string>
     <string name="ambient_mode_subtitle">Nenaudojant televizoriaus rodyti katalogų iliustracijas</string>
     <string name="ambient_mode_enabled_subtitle">Kurį laiką nenaudojant pulto užpildyti ekraną fono vaizdais</string>

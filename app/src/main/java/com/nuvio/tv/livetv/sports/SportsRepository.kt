@@ -85,6 +85,8 @@ class SportsRepository @Inject constructor(
 
     private fun matchingCheckpoint() {
         if (com.nuvio.tv.livetv.data.BackgroundWork.onDemandPlaying.value) throw SportsMatchDeferred()
+        // Nobody is waiting for it: the remote comes first.
+        if (viewers.value == 0) com.nuvio.tv.livetv.data.BackgroundWork.giveWayToUser()
     }
 
     private fun requiredDuringPlayback(): Set<String> {
@@ -1011,6 +1013,8 @@ class SportsRepository @Inject constructor(
 
     private val viewers = MutableStateFlow(0)
     private val foreground = MutableStateFlow(true)
+    /** The screensaver is up (it covers the app, so [foreground] is false): see [setDreaming]. */
+    private val dreaming = MutableStateFlow(false)
     private val kick = MutableStateFlow(0)
     @Volatile private var started = false
     /** The saved games are read (see [start]); channel searching waits for it. */
@@ -1118,7 +1122,18 @@ class SportsRepository @Inject constructor(
         }
     }
 
+    /**
+     * The screensaver shows a followed team's score: while it is up, the leagues you follow keep
+     * updating (every 30 s with a game on, every half hour otherwise). Nothing else is fetched
+     * for it and no channel matching is started.
+     */
+    fun setDreaming(on: Boolean) {
+        dreaming.value = on
+        if (on) kick.value++
+    }
+
     fun setForeground(on: Boolean) {
+        if (on) com.nuvio.tv.livetv.data.BackgroundWork.cameToFront()
         foreground.value = on
         if (on) {
             kick.value++
@@ -1184,11 +1199,13 @@ class SportsRepository @Inject constructor(
         var lastColors = 0L
         var extrasJob: kotlinx.coroutines.Job? = null
         while (true) {
-            val active = foreground.value && (settings.value.showInSidebar || viewers.value > 0)
+            val active = (foreground.value || dreaming.value) && (settings.value.showInSidebar || viewers.value > 0)
             // While video plays (Multiview, Live TV full screen, a movie) the scores are read on
             // the low-priority threads, so the players get to the processor first. With four
             // Multiview panes, score rounds at full priority every 10 s made every pane skip frames.
-            val ctx = if (watching()) com.nuvio.tv.livetv.data.BackgroundWork.quiet else Dispatchers.IO
+            // The same while the Sports page isn't open: 36 leagues read at full priority on every
+            // return to the app slowed down the page you came back to.
+            val ctx = if (watching() || viewers.value == 0) com.nuvio.tv.livetv.data.BackgroundWork.quiet else Dispatchers.IO
             if (active) withContext(ctx) { sportsCatching { updateOnce(System.currentTimeMillis()) } }.onFailure { Log.w(TAG, "Sports update failed", it) }
             if (active) withContext(ctx) { sportsCatching { updateRugbyLive(System.currentTimeMillis()) } }.onFailure { Log.w(TAG, "Live rugby update failed", it) }
             // Requested scoreboards and notifications keep their feeds. The catalogue that
@@ -1298,6 +1315,7 @@ class SportsRepository @Inject constructor(
                 viewing && (viewAll || fastLeague(l)) && (live || nearNow) -> age > (if (live) 30_000 else 5 * MINUTE)
                 viewing && fastLeague(l) -> age > (if (live) 30_000 else 5 * MINUTE)
                 l.id in playingLeagues && s.scoreOnInfoBar -> age > 60_000
+                mine && live && dreaming.value -> age > 30_000
                 mine && live -> age > (if (s.scoringAlerts || l.id in alertLeagueIds(f)) 45_000 else 90_000)
                 mine -> age > 30 * MINUTE
                 // Nobody's watching it and it isn't yours: a slow trickle through the shared
@@ -2526,6 +2544,12 @@ class SportsRepository @Inject constructor(
         var lastFullKick = -1
         var lastFullAt = 0L
         var lastQuickAt = 0L
+        // The stored guide the last full search read: a guide read back from storage at start
+        // (or any reload with the same listings) isn't a new guide.
+        var lastFullRev: Long? = null
+        // The last full search from before the app was closed, if its results were kept: when
+        // nothing it depends on has changed since, the app's opening doesn't search again.
+        var startStamp = withContext(Dispatchers.IO) { readMatchStamp() }
         combine(trigger, matchKick) { t, k -> t to k }.debounce { if (_matches.value.isEmpty()) 0L else 1_500L }.collect { (key, kick) ->
             // Put off (not lost): it runs when the app is back in front / the update is done.
             if (!foreground.value && viewers.value == 0) { matchMissed = true; return@collect }
@@ -2572,8 +2596,35 @@ class SportsRepository @Inject constructor(
             // "Start in Full Screen": not while the last channel is starting / playing full screen.
             com.nuvio.tv.livetv.data.BackgroundWork.awaitLiveHold()
             // Not while video is playing full screen (unless you're on the Sports page).
-            awaitNotWatching()
+            awaitGoodMoment()
+            if (!foreground.value && viewers.value == 0) { matchMissed = true; return@collect }
             matchMissed = false
+            val rev = withContext(Dispatchers.IO) { runCatching { guideDb.revision() }.getOrNull() }
+            // Opening the app: last time's search (shown already) still fits when the games, your
+            // channels, Sports settings, follows, the stored guide and the app are all the same,
+            // and it ran today, within the last few hours. Then only the quick top-up runs; any
+            // real change still brings the full search, as does the usual round every few hours.
+            val stamp = startStamp
+            startStamp = null
+            if (stamp != null && lastFullKey == null && !firstSearch && !picked && rev != null) {
+                val now = System.currentTimeMillis()
+                if (stamp.inputs == matchInputs(key) && stamp.guide == rev &&
+                    stamp.build == com.nuvio.tv.BuildConfig.VERSION_CODE.toLong() &&
+                    now - stamp.at in 0 until SAFETY_ROUND && stamp.at >= dayStart(0)) {
+                    lastFullKey = key
+                    lastFullKick = kick
+                    lastFullAt = stamp.at
+                    lastFullRev = rev
+                    lastRun = stamp.at
+                    lastMatchAt = stamp.at
+                    LiveTvLoadReport.add("Sports matching: last search (${(now - stamp.at) / MINUTE} min ago) still fits, no new search at start")
+                    if (now - lastQuickAt >= QUICK_MATCH_GAP) {
+                        if (!matchOrDefer(quickOnly = true)) return@collect
+                        lastQuickAt = System.currentTimeMillis()
+                    }
+                    return@collect
+                }
+            }
             // Only the details of games already listed moved (a score update brought a network or
             // a nudged start time): the quick match (no guide read), at most every 2 minutes. The
             // next full search picks the details up. A full search for every such wiggle ran one
@@ -2581,11 +2632,13 @@ class SportsRepository @Inject constructor(
             val games = key.firstOrNull() as? GamesKey
             val lastGames = lastFullKey?.firstOrNull() as? GamesKey
             val sameAsLastFull = lastFullKey != null && kick == lastFullKick &&
-                key.drop(1) == lastFullKey?.drop(1) && games?.count == lastGames?.count && games?.games == lastGames?.games
+                key.subList(1, 4) == lastFullKey?.subList(1, 4) &&
+                (key.getOrNull(4) == lastFullKey?.getOrNull(4) || (rev != null && rev == lastFullRev)) &&
+                games?.count == lastGames?.count && games?.games == lastGames?.games
             if (!firstSearch && !picked && sameAsLastFull) {
                 if (System.currentTimeMillis() - lastQuickAt >= QUICK_MATCH_GAP) {
-                    lastQuickAt = System.currentTimeMillis()
                     if (!matchOrDefer(quickOnly = true)) return@collect
+                    lastQuickAt = System.currentTimeMillis()
                 }
                 return@collect
             }
@@ -2605,28 +2658,58 @@ class SportsRepository @Inject constructor(
             val wait = MIN_FULL_MATCH_GAP - (System.currentTimeMillis() - lastFullAt)
             if (!firstSearch && !picked && lastFullAt > 0L && wait > 0L) {
                 if (System.currentTimeMillis() - lastQuickAt >= QUICK_MATCH_GAP) {
-                    lastQuickAt = System.currentTimeMillis()
                     if (!matchOrDefer(quickOnly = true)) return@collect
+                    lastQuickAt = System.currentTimeMillis()
                 }
                 val until = System.currentTimeMillis() + wait
                 while (System.currentTimeMillis() < until && !pickPending) delay(1_000)
                 if (!foreground.value && viewers.value == 0) { matchMissed = true; return@collect }
-                awaitNotWatching()
+                awaitGoodMoment()
+                if (!foreground.value && viewers.value == 0) { matchMissed = true; return@collect }
             }
-            lastFullKey = key
-            lastFullKick = kick
-            lastFullAt = System.currentTimeMillis()
-            lastQuickAt = lastFullAt
             pickPending = false
             playlistOffPending = false
-            lastRun = System.currentTimeMillis()
             val t0 = System.currentTimeMillis()
             if (!matchOrDefer()) return@collect
+            lastFullKey = key
+            lastFullKick = kick
+            lastFullAt = t0
+            lastQuickAt = t0
+            lastFullRev = rev
+            lastRun = t0
             lastMatchAt = System.currentTimeMillis()
             val took = lastMatchAt - t0
             if (took > 2_000) LiveTvLoadReport.add("Sports matching took ${took / 1000.0} s (page open: ${viewers.value > 0}; for: $why)")
             runCatching { saveMatches() }
+            if (rev != null) withContext(Dispatchers.IO) {
+                runCatching { writeMatchStamp(MatchStamp(t0, matchInputs(key), rev, com.nuvio.tv.BuildConfig.VERSION_CODE.toLong())) }
+            }
         }
+    }
+
+    /** What a full search was run for, kept so the next app start can tell if anything changed. */
+    private class MatchStamp(val at: Long, val inputs: Int, val guide: Long, val build: Long)
+
+    /**
+     * The search's inputs as one number that reads the same after a restart: the games (not
+     * their details), your channels, Sports settings and follows. Written out as text because
+     * some settings' own hash numbers change from one app start to the next.
+     */
+    private fun matchInputs(key: List<Any?>): Int {
+        val games = key.firstOrNull() as? GamesKey
+        return "${games?.count}/${games?.games}|${key.subList(1, 4)}".hashCode()
+    }
+
+    private fun readMatchStamp(): MatchStamp? = runCatching {
+        val f = File(dir, "match_stamp.json")
+        if (!f.exists() || !File(dir, "matches.json").exists()) return@runCatching null
+        val o = org.json.JSONObject(f.readText())
+        MatchStamp(o.getLong("at"), o.getInt("in"), o.getLong("rev"), o.getLong("build"))
+    }.getOrNull()
+
+    private fun writeMatchStamp(stamp: MatchStamp) {
+        File(dir, "match_stamp.json").writeText(org.json.JSONObject()
+            .put("at", stamp.at).put("in", stamp.inputs).put("rev", stamp.guide).put("build", stamp.build).toString())
     }
 
     /** The games, for telling a new or removed game from details moving (see [matchLoop]). */
@@ -2691,6 +2774,28 @@ class SportsRepository @Inject constructor(
         // Back from the video: a moment for the guide / menu to settle first.
         if (viewers.value == 0) delay(5_000)
         LiveTvLoadReport.add("Sports matching waited ${(System.currentTimeMillis() - t0) / 1000} s while video was playing")
+    }
+
+    /**
+     * Not while video plays, and not while the TV is being used: the search kept the processor busy
+     * for 12 s just as you came back to Home. Opening Sports or fixing a game's channel ends the wait.
+     */
+    private suspend fun awaitGoodMoment() {
+        do {
+            awaitNotWatching()
+            awaitRemoteIdle()
+            // A channel or movie started, then the remote was put down: that isn't idle.
+        } while (viewers.value == 0 && foreground.value && !pickPending && videoBusy())
+    }
+
+    private suspend fun awaitRemoteIdle() {
+        withTimeoutOrNull(MATCH_IDLE_MAX) {
+            while (viewers.value == 0 && !pickPending && foreground.value) {
+                val left = com.nuvio.tv.livetv.data.BackgroundWork.userQuietLeft(MATCH_IDLE)
+                if (left <= 0L) break
+                withTimeoutOrNull(minOf(left, 1_000L)) { viewers.first { it > 0 } }
+            }
+        }
     }
 
     /** Saves which channels were matched to which games, to show right away next time. */
@@ -3698,6 +3803,10 @@ class SportsRepository @Inject constructor(
         private const val SAFETY_ROUND = 4 * HOUR
         /** Full channel searches (they read the whole guide) at most this often, except a channel pick. */
         private const val MIN_FULL_MATCH_GAP = 10 * MINUTE
+        /** The search starts once the remote has been left alone this long… */
+        private const val MATCH_IDLE = 20_000L
+        /** …or after this long anyway, pausing whenever a button is pressed. */
+        private const val MATCH_IDLE_MAX = 10 * MINUTE
         /** Quick matches (names and networks only) for games' details moving, at most this often. */
         private const val QUICK_MATCH_GAP = 2 * MINUTE
         private const val DAY = 24 * HOUR

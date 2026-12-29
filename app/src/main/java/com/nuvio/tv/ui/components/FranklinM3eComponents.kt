@@ -18,7 +18,6 @@ import com.jio.franklin.ui.components.rememberFranklinSlideIndicator
 import android.content.Context
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
-import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.focusGroup
@@ -166,12 +165,8 @@ fun FranklinTopNavBar(
     // The open page's tab; on a page without one (Search, Settings) the first tab stands in.
     val openTab = currentRoute?.takeIf { it in tabFocusRequesters }
     val entryRoute = openTab ?: routes.firstOrNull()
-    var lockFocusToTopBar by remember { mutableStateOf(false) }
-    // The tab that has focus (null while focus is elsewhere), and the last one that had it.
+    // The tab that has focus (null while focus is elsewhere).
     var focusedRoute by remember { mutableStateOf<String?>(null) }
-    var lastFocusedRoute by remember { mutableStateOf<String?>(null) }
-    // Focus anywhere in the bar (a tab, or Search / Voice / Quick Settings / profile).
-    var barHasFocus by remember { mutableStateOf(false) }
 
     // Android TV launcher pattern (Google TV top nav): focus and its highlight move at once, but
     // the page only switches once focus rests on a tab. Building a page takes several hundred ms
@@ -187,7 +182,6 @@ fun FranklinTopNavBar(
     }
     /** Leaves the bar downwards, opening a tab still waiting to switch first. */
     fun moveDown() {
-        lockFocusToTopBar = false
         val route = pendingRoute
         pendingRoute = null
         if (route != null && route != currentRoute) {
@@ -200,23 +194,6 @@ fun FranklinTopNavBar(
             }
         } else {
             onMoveDownToContent()
-        }
-    }
-
-    // A newly opened page may grab focus while it mounts; while the user is on the bar, focus
-    // goes back to the tab they were on while a switch is still waiting, otherwise to the open
-    // page's tab (never to a different one, which would open its page).
-    LaunchedEffect(currentRoute, lockFocusToTopBar) {
-        if (lockFocusToTopBar && currentRoute != null) {
-            repeat(3) {
-                androidx.compose.runtime.withFrameNanos {}
-                // Only when the mounting page took focus out of the bar: focus that moved on to the
-                // status pill (Right from the last tab) stays there.
-                if (lockFocusToTopBar && !barHasFocus) {
-                    val req = tabFocusRequesters[if (pendingRoute != null) lastFocusedRoute else entryRoute]
-                    runCatching { req?.requestFocus() }
-                }
-            }
         }
     }
 
@@ -254,11 +231,7 @@ fun FranklinTopNavBar(
         modifier = Modifier
             .fillMaxWidth()
             .onFocusChanged { state ->
-                barHasFocus = state.hasFocus
                 onTopBarFocusChanged(state.hasFocus)
-                if (!state.hasFocus) {
-                    // Only clear lock if user explicitly left top bar (not stolen mid-tab-switch)
-                }
             }
             .padding(
                 start = FranklinLayout.ScreenMarginHorizontal,
@@ -308,20 +281,20 @@ fun FranklinTopNavBar(
             horizontalArrangement = Arrangement.spacedBy(2.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            destinations.forEach { dest ->
+            // Keyed by route: a tab keeps its state (and its slot in the sliding highlight) when
+            // the tabs are reordered or one is switched off.
+            destinations.forEach { dest -> androidx.compose.runtime.key(dest.route) {
                 val isActive = currentRoute == dest.route
                 val tabRequester = tabFocusRequesters.getValue(dest.route)
                 val isFocused = focusedRoute == dest.route
                 // Only the label colour changes per tab; the highlight behind it is shared.
-                val fgColor by animateColorAsState(
-                    targetValue = when {
-                        isFocused -> FranklinTheme.colors.onPrimary
-                        isActive -> FranklinTheme.colors.primary
-                        else -> FranklinTheme.colors.onSurfaceVariant
-                    },
-                    animationSpec = FranklinMotion.fastEffects(),
-                    label = "navTabContent"
-                )
+                // Direct colour switch avoids recomposing the entire top bar on every frame of
+                // the pill glide (matching core-ui FranklinNavPill).
+                val fgColor = when {
+                    isFocused -> FranklinTheme.colors.onPrimary
+                    isActive -> FranklinTheme.colors.primary
+                    else -> FranklinTheme.colors.onSurfaceVariant
+                }
                 Surface(
                     onClick = {
                         pendingRoute = dest.route
@@ -341,8 +314,6 @@ fun FranklinTopNavBar(
                         .onFocusChanged { state ->
                             if (state.isFocused) {
                                 focusedRoute = dest.route
-                                lastFocusedRoute = dest.route
-                                lockFocusToTopBar = true
                                 // On a page without a tab (Search, Settings), resting on a tab
                                 // doesn't leave it: OK opens the tab's page.
                                 pendingRoute = dest.route.takeIf { it != currentRoute && openTab != null }
@@ -411,7 +382,7 @@ fun FranklinTopNavBar(
                         }
                     }
                 }
-            }
+            } }
         }
 
         // Right status pill: Search, Voice, Quick Settings | Wi-Fi + Clock | profile. Launcher
@@ -421,8 +392,10 @@ fun FranklinTopNavBar(
         Row(
             modifier = Modifier
                 .height(FranklinLayout.TopBarHeight)
-                .focusGroup()
+                // Restorer before the group it belongs to (after it, it would configure each
+                // icon instead and nothing would be restored).
                 .focusRestorer()
+                .focusGroup()
                 .clip(CircleShape)
                 .background(pillBg)
                 .border(1.dp, pillBorder, CircleShape)
@@ -432,7 +405,6 @@ fun FranklinTopNavBar(
                 .franklinSlideIndicatorHost(iconIndicator)
                 .onPreviewKeyEvent { ev ->
                     if (ev.type == KeyEventType.KeyDown && ev.key == Key.DirectionDown) {
-                        lockFocusToTopBar = false
                         onMoveDownToContent()
                         true
                     } else {
@@ -447,30 +419,21 @@ fun FranklinTopNavBar(
                 icon = FranklinHugeIcons.Search,
                 contentDescription = "Search",
                 active = currentRoute == Screen.Search.route,
-                onClick = {
-                    lockFocusToTopBar = false
-                    onNavigate(Screen.Search.route)
-                }
+                onClick = { onNavigate(Screen.Search.route) }
             )
             TopBarIconButton(
                 indicator = iconIndicator,
                 icon = FranklinHugeIcons.Mic,
                 contentDescription = "Voice Search",
                 active = false,
-                onClick = {
-                    lockFocusToTopBar = false
-                    onVoiceSearch()
-                }
+                onClick = onVoiceSearch
             )
             TopBarIconButton(
                 indicator = iconIndicator,
                 icon = FranklinHugeIcons.Settings,
                 contentDescription = "Quick Settings",
                 active = false,
-                onClick = {
-                    lockFocusToTopBar = false
-                    onQuickSettings()
-                }
+                onClick = onQuickSettings
             )
 
             Spacer(modifier = Modifier.width(6.dp))
@@ -503,10 +466,7 @@ fun FranklinTopNavBar(
                     indicator = iconIndicator,
                     contentDescription = profile.name,
                     active = currentRoute == Screen.ManageProfiles.route,
-                    onClick = {
-                        lockFocusToTopBar = false
-                        onProfile()
-                    }
+                    onClick = onProfile
                 ) {
                     // Focused, the shared white highlight shows as a ring of fill around it.
                     ProfileAvatarCircle(
@@ -560,15 +520,13 @@ private fun TopBarItemButton(
 ) {
     val interactionSource = remember { MutableInteractionSource() }
     val focused by interactionSource.collectIsFocusedAsState()
-    val fg by animateColorAsState(
-        targetValue = when {
-            focused -> FranklinTheme.colors.onPrimary
-            active -> FranklinTheme.colors.primary
-            else -> FranklinTheme.colors.onSurfaceVariant
-        },
-        animationSpec = FranklinMotion.fastEffects(),
-        label = "topBarIconContent"
-    )
+    // Direct colour resolution keeps top-bar focus transitions strictly Draw-phase via the shared
+    // sliding pill without scheduling 10+ recompositions per focus step.
+    val fg = when {
+        focused -> FranklinTheme.colors.onPrimary
+        active -> FranklinTheme.colors.primary
+        else -> FranklinTheme.colors.onSurfaceVariant
+    }
     Surface(
         onClick = onClick,
         interactionSource = interactionSource,

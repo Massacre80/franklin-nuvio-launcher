@@ -92,6 +92,8 @@ class SearchViewModel @Inject constructor(
     private var activeSearchQuery: String? = null
     private var searchGeneration = 0L
     private var discoverJob: Job? = null
+    /** elapsedRealtime of the last Discover catalog load, for [refreshDiscoverIfStale]. */
+    private var lastDiscoverLoadAt = 0L
     private var catalogRowsUpdateJob: Job? = null
     private var suggestionJob: Job? = null
     private var liveSearchJob: Job? = null
@@ -99,7 +101,6 @@ class SearchViewModel @Inject constructor(
     private var lastCompletedRequestKey: String? = null
     private var hasRenderedFirstCatalog = false
     private var pendingCatalogResponses = 0
-    private var lastNonEmptyQuery: String = ""
     private var revealBatchAfterNextDiscoverFetch = false
     private var hideUnreleasedContent = false
 
@@ -107,6 +108,8 @@ class SearchViewModel @Inject constructor(
         const val DISCOVER_INITIAL_LIMIT = 100
         const val DISCOVER_SHOW_MORE_BATCH = 50
         const val SUGGESTION_DEBOUNCE_MS = 150L
+        /** Discover auto-refreshes on return only once its content is older than this. */
+        const val DISCOVER_STALE_MS = 5 * 60 * 1000L
 
         /**
          * Live search fires while typing, but each run fans out to every enabled addon catalog, so
@@ -206,6 +209,30 @@ class SearchViewModel @Inject constructor(
         viewModelScope.launch { loadDiscoverCatalogs() }
     }
 
+    /**
+     * Re-sync Discover from the add-ons now (manual refresh button), keeping the chosen
+     * catalog/type/genre where they still exist, and pulling fresh catalog content.
+     */
+    fun refreshDiscover() {
+        val state = _uiState.value
+        if (state.discoverLocation == DiscoverLocation.OFF || state.discoverLoading) return
+        discoverJob?.cancel()
+        viewModelScope.launch { loadDiscoverCatalogs(preserveSelection = true) }
+    }
+
+    /**
+     * Auto-refresh on returning to Discover, but only once the loaded content is older than
+     * [DISCOVER_STALE_MS], so a quick in-and-out does not re-fetch while a genuine return after a
+     * while does.
+     */
+    fun refreshDiscoverIfStale() {
+        val state = _uiState.value
+        if (state.discoverLocation == DiscoverLocation.OFF) return
+        if (!state.discoverInitialized || state.discoverLoading) return
+        if (android.os.SystemClock.elapsedRealtime() - lastDiscoverLoadAt < DISCOVER_STALE_MS) return
+        refreshDiscover()
+    }
+
     private val metaPrefetchedIds: MutableSet<String> = java.util.concurrent.ConcurrentHashMap.newKeySet()
     private var metaPrefetchJob: Job? = null
 
@@ -265,15 +292,6 @@ class SearchViewModel @Inject constructor(
         if (query == _uiState.value.query) {
             return
         }
-        
-        // Detect if this is a recomposition artifact: transitioning to empty from the current
-        // non-empty query. This happens when focus changes and Compose recomposes the text field.
-        val isRecompositionArtifact = query.isEmpty() && query != _uiState.value.query && _uiState.value.query == lastNonEmptyQuery
-        
-        // Track non-empty queries for recomposition detection
-        if (query.isNotEmpty()) {
-            lastNonEmptyQuery = query
-        }
 
         _uiState.update {
             val trimmedInput = query.trim()
@@ -290,18 +308,11 @@ class SearchViewModel @Inject constructor(
                 // Keep whatever is on screen while a keystroke waits to run. Clearing here flashed
                 // the no-results state on every letter, because on a remote each letter outlasts the
                 // debounce. The screen renders skeleton rows for this window instead.
-                // For recomposition artifacts (empty query during focus change), preserve catalogRows.
                 catalogRows = when {
-                    isRecompositionArtifact -> it.catalogRows
                     trimmedInput.length < MIN_SEARCH_QUERY_LENGTH -> emptyList()
                     else -> it.catalogRows
                 }
             )
-        }
-
-        // Skip fetches for recomposition artifacts to avoid unnecessary network calls
-        if (isRecompositionArtifact) {
-            return
         }
 
         // Drop in-flight requests for the previous keystroke before scheduling the next run.
@@ -925,8 +936,9 @@ class SearchViewModel @Inject constructor(
 
     private suspend fun searchAddons(): List<Addon> = addonSearchEngine.searchAddons()
 
-    private suspend fun loadDiscoverCatalogs() {
+    private suspend fun loadDiscoverCatalogs(preserveSelection: Boolean = false) {
         if (_uiState.value.discoverLocation == DiscoverLocation.OFF) return
+        lastDiscoverLoadAt = android.os.SystemClock.elapsedRealtime()
         _uiState.update { it.copy(discoverLoading = true) }
         val addons = try {
             searchAddons()
@@ -967,7 +979,13 @@ class SearchViewModel @Inject constructor(
             currentKey = _uiState.value.selectedDiscoverCatalogKey
         )
         val selectedType = selectedCatalog?.type ?: "movie"
-        val selectedGenre: String? = null
+        // A refresh keeps the current genre/year filter when it still exists on the re-synced
+        // catalog; a first load starts clean.
+        val selectedGenre: String? = if (preserveSelection) {
+            _uiState.value.selectedDiscoverGenre?.takeIf { g -> selectedCatalog?.genres?.contains(g) == true }
+        } else {
+            null
+        }
 
         _uiState.update {
             it.copy(

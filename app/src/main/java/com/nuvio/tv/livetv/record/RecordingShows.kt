@@ -397,7 +397,7 @@ private fun EpisodesHeader(parts: List<String>) {
         parts.forEach { append("  ·  $it") }
     }
     Box(Modifier.fillMaxWidth().height(HEADER_LINE), contentAlignment = Alignment.CenterStart) {
-        androidx.compose.material3.Text(
+        androidx.tv.material3.Text(
             text = text,
             color = colors.TextSecondary,
             fontSize = size.sp,

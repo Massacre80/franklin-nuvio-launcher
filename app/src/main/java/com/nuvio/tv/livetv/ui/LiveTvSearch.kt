@@ -1,56 +1,97 @@
 package com.nuvio.tv.livetv.ui
 
+import com.jio.franklin.ui.components.FranklinInitialFocusEffect
+import com.jio.franklin.ui.components.isTvSelectKey
+import com.jio.franklin.ui.components.tvPointerClick
+import com.jio.franklin.ui.motion.franklinFocusLift
+import com.jio.franklin.ui.motion.rememberFranklinHorizontalShelfSpec
+import com.jio.franklin.ui.theme.FranklinLayout
+import com.jio.franklin.ui.theme.FranklinShapes
+import com.jio.franklin.ui.theme.FranklinTheme
+import com.nuvio.tv.R
 import com.nuvio.tv.livetv.data.LiveTvRepository
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
-import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.focusable
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.PressInteraction
+import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.fillMaxHeight
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.lazy.itemsIndexed
-import androidx.compose.runtime.produceState
-import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.focus.focusProperties
-import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.layout.ContentScale
-import coil3.compose.AsyncImage
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.IntrinsicSize
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.layout.LazyLayoutCacheWindow
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
-import kotlinx.coroutines.delay
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.focusRestorer
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawOutline
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.translate
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onKeyEvent
+import androidx.compose.ui.input.key.type
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.onClick
+import androidx.compose.ui.semantics.onLongClick
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextMotion
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.tv.material3.Text
+import coil3.compose.AsyncImage
+import coil3.request.ImageRequest
+import coil3.request.allowHardware
+import coil3.request.crossfade
+import coil3.size.Precision
 import com.nuvio.tv.livetv.model.EpgProgram
 import com.nuvio.tv.livetv.model.LiveChannel
+import com.nuvio.tv.ui.theme.InterFamily
 import com.nuvio.tv.ui.theme.NuvioTheme
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 
 data class LiveSearchHit(
     val channel: LiveChannel,
@@ -62,6 +103,7 @@ data class LiveSearchHit(
 class LiveTvSearchResults(
     val hits: List<LiveSearchHit>,
     val use24h: Boolean,
+    val nowMs: Long = System.currentTimeMillis(),
     val open: (LiveSearchHit) -> Unit,
     val posterFor: suspend (LiveSearchHit) -> String?,
     internal val viewModel: LiveTvViewModel? = null,
@@ -70,22 +112,50 @@ class LiveTvSearchResults(
     /** The channel playing behind the search (picked once with OK), or null. */
     val previewKey: String? = null,
     /** Plays [LiveSearchHit] behind the search (TiviMate style); OK again on it goes full screen. */
-    val preview: (LiveSearchHit) -> Unit = {}
+    val preview: (LiveSearchHit) -> Unit = {},
+    /** Total visible channels configured across playlists (for Search entry telemetry). */
+    val totalChannelCount: Int = 0
 )
 
 private const val MAX_HITS = 200
 private const val UPCOMING_WINDOW_MS = 6L * 60 * 60 * 1000
 
 /** Words after a channel's name that only say which copy it is (its quality). */
-private val QUALITY_WORDS = setOf("hd", "fhd", "uhd", "sd", "4k", "hevc", "h265", "backup", "1080p", "720p")
+internal val QUALITY_WORDS = setOf("hd", "fhd", "uhd", "sd", "4k", "hevc", "h265", "backup", "1080p", "720p")
 
 /** The channel's name without its region prefix and quality tags: "US: TNT HD" -> "tnt". */
-private fun cleanChannelName(name: String): String =
+internal fun cleanChannelName(name: String): String =
     name.substringAfterLast(':').substringAfterLast('|').trim().lowercase()
         .split(' ', '-', '_').filter { it.isNotEmpty() && it !in QUALITY_WORDS }.joinToString(" ")
 
+/** What was typed, the way names are compared: lower case, without quality words ("tnt hd" -> "tnt"). */
+internal fun cleanSearchQuery(q: String): String =
+    q.lowercase().split(' ').filter { it.isNotEmpty() && it !in QUALITY_WORDS }.joinToString(" ")
+        .ifEmpty { q.lowercase() }
+
+/**
+ * A channel name's ranking words: its [cleanName] (see [cleanChannelName]), the words in it, and
+ * its copy's [rank] (see [qualityRank]). Made only for the channels a search matched, while that
+ * search runs. They used to be made for every channel of every playlist as soon as Live TV
+ * opened, which is what the first guide waited for on big playlists.
+ */
+internal class ChannelSearchName(name: String) {
+    val cleanWords: List<String> = name.substringAfterLast(':').substringAfterLast('|').trim().lowercase()
+        .split(' ', '-', '_').filter { it.isNotEmpty() && it !in QUALITY_WORDS }
+    val cleanName: String = cleanWords.joinToString(" ")
+    val rank: Int = qualityRank(name)
+
+    /** As [nameMatchTier], for a query already through [cleanSearchQuery]. */
+    fun tier(cleanQuery: String): Int = when {
+        cleanName == cleanQuery -> 0
+        cleanName.startsWith(cleanQuery) -> 1
+        cleanWords.any { it.startsWith(cleanQuery) } -> 2
+        else -> 3
+    }
+}
+
 /** How good this copy is, best first: 4K, then FHD, HD, no tag, SD, and backups last. */
-private fun qualityRank(name: String): Int {
+internal fun qualityRank(name: String): Int {
     val words = name.lowercase().split(' ', '-', '_', '|', ':', '(', ')', '[', ']').filter { it.isNotEmpty() }.toSet()
     return when {
         "backup" in words -> 5
@@ -98,7 +168,7 @@ private fun qualityRank(name: String): Int {
 }
 
 /** 0 = the channel's name is exactly [q], 1 = starts with it, 2 = a word in it starts with it, 3 = contains it. */
-private fun nameMatchTier(name: String, q: String): Int {
+internal fun nameMatchTier(name: String, q: String): Int {
     // "US: CNN HD" / "UK | TNT Sports 1" -> "cnn" / "tnt sports 1": no region prefix, no quality tags.
     val words = name.substringAfterLast(':').substringAfterLast('|').trim().lowercase()
         .split(' ', '-', '_').filter { it.isNotEmpty() && it !in QUALITY_WORDS }
@@ -147,7 +217,7 @@ fun rememberLiveTvSearchResults(
     val s = liveSettings
     // What this search shows (by where it was opened from; see rememberSearchScope).
     if (s == null || !enabled) {
-        return remember { LiveTvSearchResults(emptyList(), false, {}, { null }) }
+        return remember { LiveTvSearchResults(emptyList(), false, 0L, {}, { null }) }
     }
     return rememberLiveTvSearchResultsEnabled(query, onOpened, preferredRegion)
 }
@@ -160,7 +230,6 @@ private fun rememberLiveTvSearchResultsEnabled(
     viewModel: LiveTvViewModel = hiltViewModel()
 ): LiveTvSearchResults {
     val ui by viewModel.uiState.collectAsStateWithLifecycle()
-    val programs by viewModel.programs.collectAsStateWithLifecycle()
     val settings by viewModel.settings.collectAsStateWithLifecycle()
     val now by viewModel.now.collectAsStateWithLifecycle()
     val playlistNames by viewModel.playlistNames.collectAsStateWithLifecycle()
@@ -169,43 +238,56 @@ private fun rememberLiveTvSearchResultsEnabled(
     var previewKey by remember { mutableStateOf<String?>(null) }
 
     // Search once typing pauses (not on every letter), and off the main thread, so typing
-    // stays smooth on slower devices with big playlists.
+    // stays smooth on slower devices with big playlists. Never keyed on the 30s [now] tick
+    // or live EPG map updates so browsing results never jitters or resets pagination mid-scroll.
     val settled by produceState(initialValue = q, q) {
-        if (q.length >= 2) delay(300)
+        if (q.length >= 2) delay(250)
         value = q
     }
-    val searchLive = true
-    val hits by produceState(initialValue = emptyList<LiveSearchHit>(), settled, ui.allVisibleChannels, programs, now, searchLive, preferredRegion) {
+    val hits by produceState(initialValue = emptyList<LiveSearchHit>(), settled, ui.allVisibleChannels, preferredRegion) {
         val q = settled
         value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
-            if (!searchLive || q.length < 2) return@withContext emptyList()
+            if (q.length < 2) return@withContext emptyList()
+            val searchNow = viewModel.now.value
+            val currentPrograms = viewModel.programs.value
             val out = ArrayList<LiveSearchHit>()
             val seen = HashSet<String>()
             // Every channel whose name matches, best match first (the exact name, then names that
-            // start with it, then the rest); at the same match, your region's channels first, then
-            // channels with no region in their name, then other regions'. Playlist order otherwise.
-            val matched = ui.allVisibleChannels.filter { c ->
-                c.name.contains(q, ignoreCase = true) || c.number.toString() == q
+            // start with it, then the rest). A search the next letter replaced stops here.
+            val matched = ArrayList<LiveChannel>()
+            for ((position, c) in ui.allVisibleChannels.withIndex()) {
+                if ((position and 1023) == 0) ensureActive()
+                if (c.name.contains(q, ignoreCase = true) || c.number.toString() == q) matched += c
             }
             val ranked = if (matched.size < 2) matched else {
+                val cleanQuery = cleanSearchQuery(q)
+                // The ranking words of the matched names only, made once each (not per comparison).
+                val names = HashMap<String, ChannelSearchName>(matched.size)
                 val tiers = HashMap<String, Int>(matched.size)
                 for (c in matched) {
-                    tiers[c.key] = if (c.number.toString() == q) 0 else nameMatchTier(c.name, q)
+                    val name = ChannelSearchName(c.name)
+                    names[c.key] = name
+                    tiers[c.key] = if (c.number.toString() == q) 0 else name.tier(cleanQuery)
                 }
+                ensureActive()
                 // Same match: names A to Z, and each name's copies best quality first.
                 matched.sortedWith(
-                    compareBy<LiveChannel>({ tiers[it.key] ?: 3 }, { cleanChannelName(it.name) }, { qualityRank(it.name) })
+                    compareBy<LiveChannel>(
+                        { tiers[it.key] ?: 3 },
+                        { names[it.key]?.cleanName ?: cleanChannelName(it.name) },
+                        { names[it.key]?.rank ?: qualityRank(it.name) }
+                    )
                 )
             }
             for (c in ranked) {
                 if (out.size >= MAX_HITS) break
-                val current = programs[c.key]?.firstOrNull { now >= it.startMs && now < it.stopMs }
+                val current = currentPrograms[c.key]?.firstOrNull { searchNow >= it.startMs && searchNow < it.stopMs }
                 out += LiveSearchHit(c, current, matchedProgram = false)
                 seen += c.key
             }
             if (out.size < MAX_HITS) {
                 val matches = viewModel.searchUpcomingGuide(q,
-                    ui.allVisibleChannels.asSequence().filter { it.key !in seen }.map { it.key }.toList(), now, UPCOMING_WINDOW_MS)
+                    ui.allVisibleChannels.asSequence().filter { it.key !in seen }.map { it.key }.toList(), searchNow, UPCOMING_WINDOW_MS)
                 for (c in ui.allVisibleChannels) {
                     if (out.size >= MAX_HITS) break
                     if (c.key in seen) continue
@@ -220,6 +302,7 @@ private fun rememberLiveTvSearchResultsEnabled(
     return LiveTvSearchResults(
         hits = hits,
         use24h = settings.use24HourClock,
+        nowMs = now,
         open = { hit ->
             viewModel.preview(hit.channel)
             viewModel.markFullscreenOpened()
@@ -245,148 +328,167 @@ private fun rememberLiveTvSearchResultsEnabled(
                 viewModel.preview(hit.channel)
                 previewKey = hit.channel.key
             }
-        }
+        },
+        totalChannelCount = ui.allVisibleChannels.size
     )
 }
 
 /**
- * The Live TV row in Nuvio's search, drawn like the addon rows around it.
- * [entryFocusRequester] goes on the first card so the search screen can move focus into the row;
- * [upFocusRequester] is where D-pad up goes from the row.
+ * Franklin Search v2 Live TV results row (Paper `Search v2 · 02 Results`):
+ * 4-column 16:9 horizontal row matching `Home · Live Now` with borderless focus-lift cards,
+ * live indicator + channel number pill, program title + remaining time + inline progress bar.
  *
- * OK on a channel plays it behind the search (TiviMate style), to see that it loads and how it
- * looks; OK on the one playing opens it full screen. (With the preview off in settings, OK
- * opens it full screen straight away, as before.)
+ * OK on a channel plays it behind the search (when preview is enabled); OK again opens full screen.
+ * Hold OK opens [ChannelQuickMenu].
  */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun LiveTvSearchRow(
     results: LiveTvSearchResults,
     modifier: Modifier = Modifier,
     entryFocusRequester: FocusRequester? = null,
     upFocusRequester: FocusRequester? = null,
-    posterCardStyle: com.nuvio.tv.ui.components.PosterCardStyle = com.nuvio.tv.ui.components.PosterCardDefaults.Style
+    onSectionFocusChanged: ((Boolean) -> Unit)? = null
 ) {
     if (results.hits.isEmpty()) return
+    val colors = FranklinTheme.colors
+    val typography = FranklinTheme.typography
+    val context = LocalContext.current
     var menuFor by remember { mutableStateOf<LiveSearchHit?>(null) }
+    var focusedHit by remember(results.hits) { mutableStateOf<LiveSearchHit?>(null) }
     menuFor?.let { hit ->
-        results.viewModel?.let { vm -> ChannelQuickMenu(hit.channel, vm, program = hit.program, onDismiss = { menuFor = null }) }
+        results.viewModel?.let { vm ->
+            ChannelQuickMenu(hit.channel, vm, program = hit.program, onDismiss = { menuFor = null })
+        }
     }
     val settingsNow = results.viewModel?.settings?.collectAsStateWithLifecycle()?.value
     val previewOn = settingsNow?.searchPreview ?: false
-    val view = settingsNow?.searchResultsView?.takeIf { it == "posters" || it == "list" } ?: "cards"
-    // Channel names are long, so there are three ways to see the results (the button next to the
-    // heading changes it, and it's remembered): the original poster row, wide cards in a grid, or a list.
-    // The cards and the list start with a dozen results, then "Show more".
-    var shown by remember(results.hits) { mutableStateOf(WIDE_FIRST) }
-    val count = minOf(shown, results.hits.size)
-    val chipFocus = remember { FocusRequester() }
-    val nextView = when (view) { "posters" -> "cards"; "cards" -> "list"; else -> "posters" }
-    val viewName = when (view) { "posters" -> "Posters"; "list" -> "List"; else -> "Cards" }
-    fun cardFor(index: Int, style: String, upToChip: Boolean, modifier: Modifier = Modifier): @Composable () -> Unit = {
-        val hit = results.hits[index]
-        LiveSearchCard(
-            hit = hit,
-            playlistName = results.playlistNames[hit.channel.sourceId],
-            posterFor = results.posterFor,
-            posterCardStyle = posterCardStyle,
-            playing = hit.channel.key == results.previewKey,
-            style = style,
-            modifier = modifier
-                .then(if (index == 0 && entryFocusRequester != null) Modifier.focusRequester(entryFocusRequester) else Modifier)
-                .focusProperties { if (upToChip) up = chipFocus },
-            onClick = {
-                if (previewOn && hit.channel.key != results.previewKey) results.preview(hit) else results.open(hit)
-            },
-            onLongClick = { menuFor = hit }
-        )
+    val rowCacheWindow = remember {
+        LazyLayoutCacheWindow(aheadFraction = 0.5f, behindFraction = 0.5f)
     }
-    Column(modifier = modifier.fillMaxWidth()) {
+
+    val focusedSummary = remember(focusedHit, results.nowMs, results.playlistNames) {
+        val hit = focusedHit ?: return@remember null
+        val playlist = results.playlistNames[hit.channel.sourceId]
+        val p = hit.program
+        val timePart = when {
+            p != null && results.nowMs >= p.startMs && results.nowMs < p.stopMs ->
+                minutesLeftLabel(p.stopMs, results.nowMs)
+            p != null && p.startMs > results.nowMs ->
+                startsInLabel(p.startMs - results.nowMs)
+            else -> null
+        }
+        listOfNotNull(hit.channel.name, playlist, timePart).joinToString(" · ")
+    }
+
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .onFocusChanged { onSectionFocusChanged?.invoke(it.hasFocus) },
+        verticalArrangement = Arrangement.spacedBy(4.dp)
+    ) {
         Row(
-            modifier = Modifier.fillMaxWidth().padding(start = NuvioTheme.spacing.xxxl, end = NuvioTheme.spacing.xxxl, bottom = NuvioTheme.spacing.md),
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = FranklinLayout.ScreenMarginHorizontal),
+            horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            androidx.tv.material3.Text(
-                text = "Live TV",
-                style = androidx.tv.material3.MaterialTheme.typography.headlineMedium,
-                color = NuvioTheme.colors.TextPrimary,
-                maxLines = 1
-            )
-            Spacer(Modifier.width(18.dp))
-            ViewChip(
-                label = "View: $viewName",
-                modifier = Modifier
-                    .focusRequester(chipFocus)
-                    .focusProperties { if (upFocusRequester != null) up = upFocusRequester },
-                onClick = { results.viewModel?.updateSettings { it.copy(searchResultsView = nextView) } }
-            )
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(6.dp)
+                        .clip(CircleShape)
+                        .background(colors.error)
+                )
+                Text(
+                    text = stringResource(R.string.search_v2_scope_live),
+                    fontFamily = InterFamily,
+                    fontSize = 13.5.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = colors.onSurface,
+                    style = TextStyle(textMotion = TextMotion.Static),
+                    maxLines = 1
+                )
+                Text(
+                    text = stringResource(R.string.search_v2_channels_count, results.hits.size),
+                    style = typography.monoValue,
+                    color = colors.onSurfaceMuted,
+                    maxLines = 1
+                )
+            }
+            if (!focusedSummary.isNullOrBlank()) {
+                Text(
+                    text = focusedSummary,
+                    style = typography.caption,
+                    color = colors.onSurfaceMuted,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.widthIn(max = 420.dp)
+                )
+            }
         }
-        if (view == "posters") {
-            LazyRow(
-                contentPadding = PaddingValues(start = NuvioTheme.spacing.xxxl, end = 200.dp),
-                horizontalArrangement = Arrangement.spacedBy(NuvioTheme.spacing.lg)
-            ) {
-                itemsIndexed(results.hits, key = { _, h -> h.channel.key }) { index, _ -> cardFor(index, "posters", index < 1)() }
-            }
-        } else {
-            val cols = if (view == "list") 1 else WIDE_COLUMNS
-            Column(
-                modifier = Modifier.fillMaxWidth().padding(start = NuvioTheme.spacing.xxxl, end = NuvioTheme.spacing.xxxl),
-                verticalArrangement = Arrangement.spacedBy(NuvioTheme.spacing.md)
-            ) {
-                (0 until count).chunked(cols).forEach { rowIdx ->
-                    Row(Modifier.height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(NuvioTheme.spacing.md)) {
-                        rowIdx.forEach { index ->
-                            Box(Modifier.weight(1f).fillMaxHeight()) { cardFor(index, view, index < cols)() }
+
+        // The launcher's shelf rule: the highlighted card glides to the row's start (the screen
+        // margin). Without its own rule the row took the results page's up-and-down one.
+        androidx.compose.runtime.CompositionLocalProvider(
+            androidx.compose.foundation.gestures.LocalBringIntoViewSpec provides
+                rememberFranklinHorizontalShelfSpec(FranklinLayout.ScreenMarginHorizontal)
+        ) {
+        LazyRow(
+            // A lazy row is a focus group already: the restorer goes straight on it.
+            modifier = Modifier
+                .fillMaxWidth()
+                .focusRestorer(),
+            cacheWindow = rowCacheWindow,
+            contentPadding = PaddingValues(
+                horizontal = FranklinLayout.ScreenMarginHorizontal,
+                vertical = 6.dp
+            ),
+            horizontalArrangement = Arrangement.spacedBy(FranklinLayout.TileGap)
+        ) {
+            itemsIndexed(
+                items = results.hits,
+                key = { _, hit -> hit.channel.key },
+                contentType = { _, _ -> "live_search_card" }
+            ) { index, hit ->
+                FranklinLiveSearchCard(
+                    hit = hit,
+                    context = context,
+                    nowMs = results.nowMs,
+                    use24h = results.use24h,
+                    posterFor = results.posterFor,
+                    playing = hit.channel.key == results.previewKey,
+                    modifier = Modifier
+                        .width(FranklinLayout.LandscapeTileWidth)
+                        .then(
+                            if (index == 0 && entryFocusRequester != null) {
+                                Modifier.focusRequester(entryFocusRequester)
+                            } else {
+                                Modifier
+                            }
+                        )
+                        .focusProperties {
+                            if (upFocusRequester != null) up = upFocusRequester
                         }
-                        repeat(cols - rowIdx.size) { Spacer(Modifier.weight(1f)) }
-                    }
-                }
-                if (count < results.hits.size) {
-                    val more = minOf(WIDE_MORE, results.hits.size - count)
-                    Row(horizontalArrangement = Arrangement.spacedBy(NuvioTheme.spacing.md)) {
-                        Box(Modifier.weight(1f)) {
-                            SearchResultWideCard(
-                                title = "Show $more more",
-                                lines = listOf("${results.hits.size - count} more channels match"),
-                                poster = null, logo = null, thumbText = "+$more",
-                                posterCardStyle = posterCardStyle,
-                                onClick = { shown = count + more }
-                            )
+                        .onFocusChanged { if (it.isFocused) focusedHit = hit },
+                    onClick = {
+                        if (previewOn && hit.channel.key != results.previewKey) {
+                            results.preview(hit)
+                        } else {
+                            results.open(hit)
                         }
-                        repeat(cols - 1) { Spacer(Modifier.weight(1f)) }
-                    }
-                }
+                    },
+                    onLongClick = { menuFor = hit }
+                )
             }
+        }
         }
     }
 }
-
-/** The small button by the heading that changes how the results look (OK: the next view). */
-@Composable
-private fun ViewChip(label: String, modifier: Modifier, onClick: () -> Unit) {
-    var focused by remember { mutableStateOf(false) }
-    val shape = RoundedCornerShape(50)
-    LiveText(
-        label,
-        modifier = modifier
-            .clip(shape)
-            .background(if (focused) Color.White.copy(alpha = 0.16f) else Color.White.copy(alpha = 0.06f))
-            .border(
-                if (focused) NuvioTheme.focusRing.border(2.dp) else androidx.compose.foundation.BorderStroke(1.dp, Color.White.copy(alpha = 0.15f)),
-                shape
-            )
-            .onFocusChanged { focused = it.isFocused }
-            .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null, onClick = onClick)
-            .padding(horizontal = 14.dp, vertical = 6.dp),
-        color = Color.White,
-        size = 12.sp,
-        weight = FontWeight.Bold
-    )
-}
-
-private const val WIDE_COLUMNS = 3
-private const val WIDE_FIRST = 12
-private const val WIDE_MORE = 24
 
 /**
  * The channel picked in search, playing full size behind the results under a dark veil so the
@@ -428,97 +530,339 @@ fun LiveTvSearchPreview(results: LiveTvSearchResults, modifier: Modifier = Modif
     }
 }
 
+private val LiveCardChipShape = RoundedCornerShape(8.dp)
+
 /**
- * One Live TV result: the show's poster (or the channel's logo), with a LIVE / UPCOMING tag,
- * then the show, "CH: channel" and the playlist, like Nuvio's addon results.
+ * Borderless 16:9 Live TV Search Card matching Paper `Search v2 · 02 Results` & `Home · Live Now`.
+ * GPU-only [franklinFocusLift] + cached specular hairline + downsampled Coil requests + draw-phase
+ * scrim and progress bar (zero recompositions during focus animations).
  */
 @Composable
-private fun LiveSearchCard(
+private fun FranklinLiveSearchCard(
     hit: LiveSearchHit,
-    playlistName: String?,
+    context: android.content.Context,
+    nowMs: Long,
+    use24h: Boolean,
     posterFor: suspend (LiveSearchHit) -> String?,
-    posterCardStyle: com.nuvio.tv.ui.components.PosterCardStyle,
     playing: Boolean,
-    style: String,
     modifier: Modifier,
     onClick: () -> Unit,
     onLongClick: () -> Unit
 ) {
-    val now = System.currentTimeMillis()
+    val colors = FranklinTheme.colors
+    val typography = FranklinTheme.typography
+    val shape = FranklinShapes.MediaCard
+    val interactionSource = remember { MutableInteractionSource() }
+    val focused = interactionSource.collectIsFocusedAsState()
+    val longClicked = remember { booleanArrayOf(false) }
+    // OK went down on this card (not on whatever had the highlight before it): only then does
+    // letting go count as a press here. The press is also told to the card's lift, for its dip.
+    val pressedDown = remember { booleanArrayOf(false) }
+    val press = remember { arrayOfNulls<PressInteraction.Press>(1) }
+    fun endPress(cancelled: Boolean) {
+        val started = press[0] ?: return
+        press[0] = null
+        interactionSource.tryEmit(if (cancelled) PressInteraction.Cancel(started) else PressInteraction.Release(started))
+    }
+    // The highlight left (or the card went away) with OK still down: no press left hanging.
+    androidx.compose.runtime.DisposableEffect(Unit) { onDispose { endPress(cancelled = true) } }
+
     val p = hit.program
-    val live = p != null && now >= p.startMs && now < p.stopMs
-    val upcoming = p != null && p.startMs > now
-    val sports = com.nuvio.tv.livetv.data.LiveTvPosterResolver.isSports(hit.channel, p)
+    val live = p != null && nowMs >= p.startMs && nowMs < p.stopMs
+    val upcoming = p != null && p.startMs > nowMs
+    val sports = remember(hit.channel.key, p?.title) {
+        com.nuvio.tv.livetv.data.LiveTvPosterResolver.isSports(hit.channel, p)
+    }
     val poster by produceState<String?>(initialValue = if (sports) null else p?.icon, p?.title, hit.channel.key) {
         if (sports) return@produceState
-        // Give Nuvio's own addon search a head start, so poster lookups never compete with it.
-        kotlinx.coroutines.delay(2_500)
+        // Give addon search a head start so poster lookups never compete with live results.
+        delay(1_800)
         posterFor(hit)?.let { value = it }
     }
-    val title = p?.title?.takeIf { !LiveTvRepository.isPlaceholderTitle(it) }?.let { titleMarks(it).title } ?: hit.channel.name
-    val channelLine = if (title != hit.channel.name) "CH: ${hit.channel.name}" else null
-    val tagBadge: @Composable androidx.compose.foundation.layout.BoxScope.() -> Unit = {
-        val tag = when {
-            playing -> "PLAYING"
-            live -> "LIVE"
-            upcoming -> "UPCOMING"
-            else -> null
-        }
-        tag?.let {
-            LiveText(
-                it,
-                modifier = Modifier
-                    .align(Alignment.TopStart)
-                    .padding(6.dp)
-                    .clip(RoundedCornerShape(4.dp))
-                    .background(if (live || playing) NuvioTheme.colors.Error else Color.Black.copy(alpha = 0.75f))
-                    .padding(horizontal = 5.dp, vertical = 1.dp),
-                color = Color.White,
-                size = 10.sp,
-                weight = FontWeight.Bold
-            )
-        }
-        if (live) {
-            ProgressBar(p!!.progress(now), Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(6.dp))
+    val programTitle = remember(p?.title, hit.channel.name) {
+        p?.title?.takeIf { !LiveTvRepository.isPlaceholderTitle(it) }?.let { titleMarks(it).title }
+            ?: hit.channel.name
+    }
+    val initials = remember(hit.channel.name) { channelInitials(hit.channel.name) }
+    val remainingLabel = when {
+        playing -> stringResource(R.string.search_v2_playing_tag)
+        live -> minutesLeftLabel(p!!.stopMs, nowMs).removeSuffix(" left")
+        upcoming -> stringResource(R.string.search_v2_next_tag)
+        else -> null
+    }
+    val topRightLabel = when {
+        upcoming && p != null -> formatClock(p.startMs, use24h)
+        hit.channel.number > 0 -> hit.channel.number.toString()
+        else -> null
+    }
+
+    val restingOutline = colors.outline.copy(alpha = 0.55f)
+    val specularEdge = Color.White.copy(alpha = 0.24f)
+    val focusSheen = Color.White.copy(alpha = 0.05f)
+    val surfaceScrim = colors.surface
+    val fallbackBgHigh = colors.surfaceContainerHigh
+    val fallbackBgLow = colors.surfaceContainerLow
+
+    val posterRequest = remember(poster, context) {
+        poster?.takeIf { it.isNotBlank() }?.let { url ->
+            ImageRequest.Builder(context)
+                .data(url)
+                .size(480, 270)
+                .precision(Precision.INEXACT)
+                .allowHardware(true)
+                .crossfade(false)
+                .build()
         }
     }
-    when (style) {
-        "posters" -> SearchResultCard(
-            title = title,
-            lines = listOfNotNull("CH: ${hit.channel.name}", playlistName),
-            poster = poster,
-            logo = hit.channel.logo,
-            posterCardStyle = posterCardStyle,
-            modifier = modifier,
-            onClick = onClick,
-            onLongClick = onLongClick,
-            badge = tagBadge
+    val logoRequest = remember(hit.channel.logo, context) {
+        hit.channel.logo?.takeIf { it.isNotBlank() }?.let { url ->
+            ImageRequest.Builder(context)
+                .data(url)
+                .size(220, 120)
+                .precision(Precision.INEXACT)
+                .allowHardware(true)
+                .crossfade(false)
+                .build()
+        }
+    }
+
+    Box(
+        modifier = modifier
+            .aspectRatio(16f / 9f)
+            .franklinFocusLift(
+                interactionSource = interactionSource,
+                shape = shape,
+            )
+            .onKeyEvent { event ->
+                if (!event.key.isTvSelectKey()) return@onKeyEvent false
+                when (event.type) {
+                    KeyEventType.KeyDown -> when (event.nativeKeyEvent.repeatCount) {
+                        0 -> {
+                            pressedDown[0] = true
+                            // A hold whose release went to the menu it opened isn't still a hold.
+                            longClicked[0] = false
+                            endPress(cancelled = true)
+                            PressInteraction.Press(Offset.Zero).let { press[0] = it; interactionSource.tryEmit(it) }
+                        }
+                        1 -> if (pressedDown[0]) {
+                            longClicked[0] = true
+                            // The menu's window may take the release: let the dip go now.
+                            endPress(cancelled = true)
+                            onLongClick()
+                        }
+                    }
+                    KeyEventType.KeyUp -> {
+                        val wasDown = pressedDown[0]
+                        pressedDown[0] = false
+                        endPress(cancelled = false)
+                        if (longClicked[0]) longClicked[0] = false else if (wasDown) onClick()
+                    }
+                    else -> return@onKeyEvent false
+                }
+                true
+            }
+            .onFocusChanged {
+                if (!it.isFocused) {
+                    pressedDown[0] = false
+                    longClicked[0] = false
+                    endPress(cancelled = true)
+                }
+            }
+            .focusable(interactionSource = interactionSource)
+            .semantics(mergeDescendants = true) {
+                role = Role.Button
+                onClick { onClick(); true }
+                onLongClick { onLongClick(); true }
+            }
+            .tvPointerClick(shape = shape, onLongClick = onLongClick, onClick = onClick)
+            .drawWithCache {
+                val hairline = Stroke(width = 0.75.dp.toPx())
+                val insetOutline = shape.createOutline(
+                    Size(size.width - hairline.width, size.height - hairline.width),
+                    layoutDirection,
+                    this,
+                )
+                val fullOutline = shape.createOutline(size, layoutDirection, this)
+                onDrawWithContent {
+                    drawContent()
+                    if (focused.value) {
+                        drawOutline(fullOutline, focusSheen)
+                        translate(hairline.width / 2, hairline.width / 2) {
+                            drawOutline(insetOutline, specularEdge, style = hairline)
+                        }
+                    } else {
+                        translate(hairline.width / 2, hairline.width / 2) {
+                            drawOutline(insetOutline, restingOutline, style = hairline)
+                        }
+                    }
+                }
+            }
+            .clip(shape)
+            .background(colors.surfaceContainer),
+    ) {
+        if (posterRequest != null) {
+            AsyncImage(
+                model = posterRequest,
+                contentDescription = programTitle,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize()
+            )
+        } else {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .drawWithCache {
+                        val brush = Brush.radialGradient(
+                            colors = listOf(fallbackBgHigh, fallbackBgLow),
+                        )
+                        onDrawBehind { drawRect(brush) }
+                    },
+                contentAlignment = Alignment.Center
+            ) {
+                if (logoRequest != null) {
+                    AsyncImage(
+                        model = logoRequest,
+                        contentDescription = hit.channel.name,
+                        contentScale = ContentScale.Fit,
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(horizontal = 34.dp, vertical = 28.dp)
+                    )
+                } else {
+                    Text(
+                        text = initials,
+                        style = typography.headline,
+                        color = colors.onSurfaceVariant,
+                        maxLines = 1
+                    )
+                }
+            }
+        }
+
+        // Bottom scrim over lower 60% of tile, cached per size.
+        Spacer(
+            modifier = Modifier
+                .matchParentSize()
+                .drawWithCache {
+                    val topY = size.height * 0.40f
+                    val brush = Brush.verticalGradient(
+                        colors = listOf(Color.Transparent, surfaceScrim.copy(alpha = 0.92f)),
+                        startY = topY,
+                        endY = size.height,
+                    )
+                    onDrawBehind { drawRect(brush) }
+                }
         )
-        "list" -> SearchResultListRow(
-            title = title,
-            channel = channelLine,
-            playlist = playlistName,
-            poster = poster,
-            logo = hit.channel.logo,
-            thumbText = channelInitials(hit.channel.name),
-            posterCardStyle = posterCardStyle,
-            modifier = modifier,
-            onClick = onClick,
-            onLongClick = onLongClick,
-            badge = tagBadge
-        )
-        else -> SearchResultWideCard(
-            title = title,
-            lines = listOfNotNull(channelLine, playlistName),
-            poster = poster,
-            logo = hit.channel.logo,
-            thumbText = channelInitials(hit.channel.name),
-            posterCardStyle = posterCardStyle,
-            modifier = modifier,
-            onClick = onClick,
-            onLongClick = onLongClick,
-            badge = tagBadge
-        )
+
+        // Top row: channel pill left, live dot + channel number right.
+        Row(
+            modifier = Modifier
+                .align(Alignment.TopStart)
+                .fillMaxWidth()
+                .padding(8.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Row(
+                modifier = Modifier
+                    .clip(LiveCardChipShape)
+                    .background(colors.surface.copy(alpha = 0.80f))
+                    .padding(horizontal = 7.dp, vertical = 3.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(5.dp)
+            ) {
+                Text(
+                    text = hit.channel.name,
+                    style = typography.caption.copy(fontSize = 10.sp, lineHeight = 12.sp, fontWeight = FontWeight.SemiBold),
+                    color = colors.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.widthIn(max = 122.dp)
+                )
+            }
+            if (topRightLabel != null || live || playing) {
+                Row(
+                    modifier = Modifier
+                        .clip(LiveCardChipShape)
+                        .background(colors.surface.copy(alpha = 0.80f))
+                        .padding(horizontal = 6.dp, vertical = 3.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    if (live || playing) {
+                        Box(
+                            modifier = Modifier
+                                .size(5.dp)
+                                .clip(CircleShape)
+                                .background(colors.error)
+                        )
+                    }
+                    if (topRightLabel != null) {
+                        Text(
+                            text = topRightLabel,
+                            style = typography.monoTag,
+                            color = colors.onSurface,
+                            maxLines = 1
+                        )
+                    }
+                }
+            }
+        }
+
+        // Bottom stack: program title + remaining time + draw-phase progress bar.
+        Column(
+            modifier = Modifier
+                .align(Alignment.BottomStart)
+                .fillMaxWidth()
+                .padding(horizontal = 10.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = programTitle,
+                    style = if (focused.value) {
+                        typography.buttonCompact.copy(fontWeight = FontWeight.SemiBold)
+                    } else {
+                        typography.buttonCompact
+                    },
+                    color = colors.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f).padding(end = 6.dp)
+                )
+                if (!remainingLabel.isNullOrBlank()) {
+                    Text(
+                        text = remainingLabel,
+                        style = typography.monoTag,
+                        color = if (playing) colors.primary else colors.onSurfaceVariant,
+                        maxLines = 1
+                    )
+                }
+            }
+            if (live) {
+                val frac = p!!.progress(nowMs).coerceIn(0.03f, 1f)
+                val trackColor = colors.onSurface.copy(alpha = 0.22f)
+                val fillColor = colors.primary
+                Spacer(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(3.dp)
+                        .drawBehind {
+                            val r = CornerRadius(size.height / 2f, size.height / 2f)
+                            drawRoundRect(color = trackColor, cornerRadius = r)
+                            drawRoundRect(
+                                color = fillColor,
+                                size = Size(size.width * frac, size.height),
+                                cornerRadius = r,
+                            )
+                        }
+                )
+            }
+        }
     }
 }
 
@@ -549,6 +893,13 @@ object LiveTvSearchBridge {
 
     /** The title waiting to be searched, or null. The search screen collects this. */
     val pending = kotlinx.coroutines.flow.MutableStateFlow<String?>(null)
+
+    /** True when Live TV fullscreen was launched directly from Global Search; Back returns to Search. */
+    @Volatile var returnToSearchRoute: Boolean = false
+
+    fun takeReturnToSearch(): Boolean = returnToSearchRoute.also { returnToSearchRoute = false }
+
+    fun clearReturnToSearch() { returnToSearchRoute = false }
 
     fun request(programTitle: String) {
         pending.value = cleanTitle(programTitle).ifBlank { programTitle.trim() }
@@ -673,7 +1024,7 @@ private fun ChannelQuickMenu(channel: LiveChannel, viewModel: LiveTvViewModel, p
                     }
                 }
             }
-            LaunchedEffect(Unit) { kotlinx.coroutines.delay(60); runCatching { first.requestFocus() } }
+            FranklinInitialFocusEffect(first)
         }
     }
 }

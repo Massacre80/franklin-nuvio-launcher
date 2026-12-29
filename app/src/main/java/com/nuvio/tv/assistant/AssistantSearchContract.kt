@@ -56,6 +56,11 @@ object AssistantSearchContract {
     const val COLUMN_PROGRESS = "franklin_progress"
     const val COLUMN_AIR_MS = "franklin_air_ms"
     const val COLUMN_SOURCE = "franklin_source"
+    const val COLUMN_RATING = "franklin_rating"
+    const val COLUMN_GENRES = "franklin_genres"
+    const val COLUMN_OVERVIEW = "franklin_overview"
+    const val COLUMN_NOW_START_MS = "franklin_now_start_ms"
+    const val COLUMN_MEDIA_TYPE = "franklin_media_type"
 
     @JvmField
     val COLUMNS: Array<String> = arrayOf(
@@ -80,7 +85,12 @@ object AssistantSearchContract {
         COLUMN_NOW_END_MS,
         COLUMN_PROGRESS,
         COLUMN_AIR_MS,
-        COLUMN_SOURCE
+        COLUMN_SOURCE,
+        COLUMN_RATING,
+        COLUMN_GENRES,
+        COLUMN_OVERVIEW,
+        COLUMN_NOW_START_MS,
+        COLUMN_MEDIA_TYPE
     )
 
     // franklin_kind values.

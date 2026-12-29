@@ -1,5 +1,11 @@
 package com.nuvio.tv.ui.screens.search
 
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.layout.ContentScale
@@ -11,12 +17,17 @@ import androidx.compose.ui.text.font.FontWeight
 import coil3.compose.AsyncImage
 import coil3.request.ImageRequest
 import coil3.request.allowHardware
+import coil3.request.crossfade
 import coil3.size.Precision
 import com.jio.franklin.ui.components.FranklinDropdownOption
 import com.jio.franklin.ui.components.FranklinFilterDropdown
+import com.jio.franklin.ui.components.FranklinFilterRow
+import com.jio.franklin.ui.components.FranklinIconButton
+import com.jio.franklin.ui.icons.FranklinIcons
 import com.jio.franklin.ui.components.FranklinPosterAspect
 import com.jio.franklin.ui.components.FranklinPosterCard
 import com.jio.franklin.ui.icons.FranklinHugeIcons
+import com.jio.franklin.ui.motion.FranklinMotion
 import com.jio.franklin.ui.theme.FranklinShapes
 import com.jio.franklin.ui.theme.FranklinTheme
 import com.nuvio.tv.domain.model.PosterShape
@@ -33,32 +44,27 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.relocation.BringIntoViewRequester
-import androidx.compose.foundation.relocation.bringIntoViewRequester
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.itemsIndexed
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
+import androidx.compose.foundation.lazy.layout.LazyLayoutCacheWindow
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.KeyboardArrowDown
-import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.Search
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.MenuDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.rememberUpdatedState
-import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -67,44 +73,22 @@ import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.focusRestorer
 import androidx.compose.ui.focus.onFocusChanged
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.key.onPreviewKeyEvent
-import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.draw.clip
-import com.nuvio.tv.ui.screens.detail.requestFocusAfterFrames
-import kotlinx.coroutines.delay
-import androidx.compose.ui.unit.IntSize
-import androidx.compose.ui.unit.dp
-import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.text.style.TextDirection
 import androidx.compose.ui.text.style.TextOverflow
-import com.nuvio.tv.ui.util.RtlKeyUtils
-import com.nuvio.tv.ui.util.contentTextDirection
-import androidx.compose.foundation.lazy.grid.GridCells
-import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
-import androidx.compose.foundation.lazy.grid.itemsIndexed
-import androidx.compose.foundation.lazy.grid.rememberLazyGridState
+import androidx.compose.ui.unit.dp
 import androidx.tv.material3.Border
-import com.nuvio.tv.ui.input.Card
-import androidx.tv.material3.CardDefaults
 import androidx.tv.material3.ExperimentalTvMaterial3Api
 import androidx.tv.material3.Icon
-import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.Text
-import androidx.compose.ui.res.stringResource
 import com.nuvio.tv.R
 import com.nuvio.tv.domain.model.MetaPreview
 import com.nuvio.tv.ui.components.EmptyScreenState
 import com.nuvio.tv.ui.components.LoadingIndicator
-import com.nuvio.tv.ui.components.LocalCardDepthStyle
-import com.nuvio.tv.ui.components.PosterCardStyle
-import com.nuvio.tv.ui.components.nuvioCardDepth
-import com.nuvio.tv.domain.model.CardDepthSurface
+import com.nuvio.tv.ui.util.RtlKeyUtils
 import com.nuvio.tv.ui.util.dpadVerticalFastScroll
-import com.nuvio.tv.ui.util.formatAddonTypeLabel
 import com.nuvio.tv.ui.util.localizedContentType
 import com.nuvio.tv.ui.util.localizedGenreLabel
 
@@ -117,7 +101,8 @@ internal fun DiscoverSection(
     focusResults: Boolean,
     showBuiltInHeader: Boolean = true,
     firstItemFocusRequester: FocusRequester,
-    focusedItemIndex: Int,
+    /** Read where it is needed, not passed as a value: it changes on every D-pad step. */
+    focusedItemIndex: () -> Int,
     shouldRestoreFocusedItem: Boolean,
     blockFilterFocus: Boolean = false,
     onRestoreFocusedItemHandled: () -> Unit,
@@ -128,18 +113,31 @@ internal fun DiscoverSection(
     onSelectGenre: (String?) -> Unit,
     onLoadMore: () -> Unit,
     onItemLongPress: (MetaPreview, String) -> Unit = { _, _ -> },
+    onRefresh: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
-    val selectedCatalog = uiState.discoverCatalogs.firstOrNull { it.key == uiState.selectedDiscoverCatalogKey }
+    val selectedCatalog = remember(uiState.discoverCatalogs, uiState.selectedDiscoverCatalogKey) {
+        uiState.discoverCatalogs.firstOrNull { it.key == uiState.selectedDiscoverCatalogKey }
+    }
     // Addon is a view filter over the catalogs (every catalog carries its addon), so it narrows the
     // Type and Catalog menus without a ViewModel round trip. null = all addons.
     var addonFilter by rememberSaveable { mutableStateOf<String?>(null) }
     val addons = remember(uiState.discoverCatalogs) {
         uiState.discoverCatalogs.distinctBy { it.addonId }.map { it.addonId to it.addonName }
     }
-    val scopedCatalogs = uiState.discoverCatalogs.filter { addonFilter == null || it.addonId == addonFilter }
-    val filteredCatalogs = scopedCatalogs.filter { it.type == uiState.selectedDiscoverType }
+    val scopedCatalogs = remember(uiState.discoverCatalogs, addonFilter) {
+        uiState.discoverCatalogs.filter { addonFilter == null || it.addonId == addonFilter }
+    }
+    val filteredCatalogs = remember(scopedCatalogs, uiState.selectedDiscoverType) {
+        scopedCatalogs.filter { it.type == uiState.selectedDiscoverType }
+    }
     val genres = selectedCatalog?.genres.orEmpty()
+    // Some add-ons stuff a list of years into the Stremio "genre" filter slot instead of real
+    // genres. When every option is a 4-digit year, present the filter honestly as "Year" and show
+    // the values verbatim (no genre localisation), so it no longer reads as a broken genre list.
+    val genresAreYears = remember(genres) {
+        genres.isNotEmpty() && genres.all { it.length == 4 && it.all(Char::isDigit) }
+    }
     var expandedPicker by remember { mutableStateOf<String?>(null) }
     val filterFocusRequester = remember { FocusRequester() }
     var gridHasFocus by remember { mutableStateOf(false) }
@@ -151,11 +149,36 @@ internal fun DiscoverSection(
     val localContext = LocalContext.current
     fun localizedTypeLabel(type: String): String = localizedContentType(localContext, type)
 
-    val availableTypes = scopedCatalogs.map { it.type }.distinct()
+    val availableTypes = remember(scopedCatalogs) { scopedCatalogs.map { it.type }.distinct() }
     val selectedTypeLabel = localizedTypeLabel(uiState.selectedDiscoverType)
     val selectedCatalogLabel = selectedCatalog?.catalogName ?: stringResource(R.string.discover_select_catalog)
-    val selectedGenreLabel = uiState.selectedDiscoverGenre?.let { localizedGenreLabel(it) } ?: stringResource(R.string.discover_genre_default)
+    val genreFilterLabel = stringResource(if (genresAreYears) R.string.discover_filter_year else R.string.discover_filter_genre)
+    val defaultGenreLabel = stringResource(if (genresAreYears) R.string.discover_year_default else R.string.discover_genre_default)
+    val selectedGenreLabel = uiState.selectedDiscoverGenre?.let { if (genresAreYears) it else localizedGenreLabel(it) } ?: defaultGenreLabel
     val allAddonsLabel = stringResource(R.string.discover_addon_all)
+    val addonOptions = remember(addons, uiState.discoverCatalogs, allAddonsLabel) {
+        val countsByAddon = uiState.discoverCatalogs.groupingBy { it.addonId }.eachCount()
+        buildList(addons.size + 1) {
+            add(FranklinDropdownOption(allAddonsLabel, ALL_ADDONS, trailing = uiState.discoverCatalogs.size.toString()))
+            addons.forEach { (id, name) ->
+                add(FranklinDropdownOption(name, id, trailing = (countsByAddon[id] ?: 0).toString()))
+            }
+        }
+    }
+    val typeOptions = remember(availableTypes, localContext) {
+        availableTypes.map { FranklinDropdownOption(localizedContentType(localContext, it), it) }
+    }
+    val catalogOptions = remember(filteredCatalogs, addonFilter, addons.size) {
+        filteredCatalogs.map {
+            FranklinDropdownOption(it.catalogName, it.key, trailing = it.addonName.takeIf { addonFilter == null && addons.size > 1 })
+        }
+    }
+    val genreOptions = remember(genres, defaultGenreLabel, genresAreYears, localContext) {
+        buildList(genres.size + 1) {
+            add(FranklinDropdownOption(defaultGenreLabel, DEFAULT_GENRE))
+            genres.forEach { add(FranklinDropdownOption(if (genresAreYears) it else localizedGenreLabel(localContext, it), it)) }
+        }
+    }
     val pillFocus = Modifier.focusProperties { canFocus = !blockFilterFocus }
     fun toggle(name: String): (Boolean) -> Unit = { open -> expandedPicker = if (open) name else null }
 
@@ -173,75 +196,73 @@ internal fun DiscoverSection(
             )
         }
 
-        // Paper Discover: one slim row of filter pills, the source summary at the right end.
+        // Paper Discover: one slim row of filter pills with shared spring sliding highlight,
+        // source summary at the right end.
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            if (addons.isNotEmpty()) {
+            FranklinFilterRow {
+                if (addons.isNotEmpty()) {
+                    FranklinFilterDropdown(
+                        label = stringResource(R.string.discover_filter_addon),
+                        value = addons.firstOrNull { it.first == addonFilter }?.second ?: allAddonsLabel,
+                        options = addonOptions,
+                        selectedValue = addonFilter ?: ALL_ADDONS,
+                        expanded = expandedPicker == "addon",
+                        onExpandedChange = toggle("addon"),
+                        onSelect = { option ->
+                            val id = option.value.takeUnless { it == ALL_ADDONS }
+                            addonFilter = id
+                            if (id != null && selectedCatalog?.addonId != id) {
+                                val inAddon = uiState.discoverCatalogs.filter { it.addonId == id }
+                                (inAddon.firstOrNull { it.type == uiState.selectedDiscoverType } ?: inAddon.firstOrNull())
+                                    ?.let { onSelectCatalog(it.key) }
+                            }
+                        },
+                        modifier = pillFocus.focusRequester(filterFocusRequester)
+                    )
+                }
                 FranklinFilterDropdown(
-                    label = stringResource(R.string.discover_filter_addon),
-                    value = addons.firstOrNull { it.first == addonFilter }?.second ?: allAddonsLabel,
-                    options = buildList {
-                        add(FranklinDropdownOption(allAddonsLabel, ALL_ADDONS, trailing = uiState.discoverCatalogs.size.toString()))
-                        addons.forEach { (id, name) ->
-                            add(FranklinDropdownOption(name, id, trailing = uiState.discoverCatalogs.count { it.addonId == id }.toString()))
-                        }
-                    },
-                    selectedValue = addonFilter ?: ALL_ADDONS,
-                    expanded = expandedPicker == "addon",
-                    onExpandedChange = toggle("addon"),
-                    onSelect = { option ->
-                        val id = option.value.takeUnless { it == ALL_ADDONS }
-                        addonFilter = id
-                        if (id != null && selectedCatalog?.addonId != id) {
-                            val inAddon = uiState.discoverCatalogs.filter { it.addonId == id }
-                            (inAddon.firstOrNull { it.type == uiState.selectedDiscoverType } ?: inAddon.firstOrNull())
-                                ?.let { onSelectCatalog(it.key) }
-                        }
-                    },
-                    modifier = pillFocus.focusRequester(filterFocusRequester)
+                    label = stringResource(R.string.discover_filter_type),
+                    value = selectedTypeLabel,
+                    options = typeOptions,
+                    selectedValue = uiState.selectedDiscoverType,
+                    expanded = expandedPicker == "type",
+                    onExpandedChange = toggle("type"),
+                    onSelect = { option -> onSelectType(option.value) },
+                    modifier = if (addons.isNotEmpty()) pillFocus else pillFocus.focusRequester(filterFocusRequester)
                 )
-            }
-            FranklinFilterDropdown(
-                label = stringResource(R.string.discover_filter_type),
-                value = selectedTypeLabel,
-                options = availableTypes.map { FranklinDropdownOption(localizedTypeLabel(it), it) },
-                selectedValue = uiState.selectedDiscoverType,
-                expanded = expandedPicker == "type",
-                onExpandedChange = toggle("type"),
-                onSelect = { option -> onSelectType(option.value) },
-                modifier = if (addons.isNotEmpty()) pillFocus else pillFocus.focusRequester(filterFocusRequester)
-            )
-            FranklinFilterDropdown(
-                label = stringResource(R.string.discover_filter_catalog),
-                value = selectedCatalogLabel,
-                // With several addons, each catalog row names its addon (two "Popular"s are told apart).
-                options = filteredCatalogs.map {
-                    FranklinDropdownOption(it.catalogName, it.key, trailing = it.addonName.takeIf { addonFilter == null && addons.size > 1 })
-                },
-                selectedValue = uiState.selectedDiscoverCatalogKey,
-                expanded = expandedPicker == "catalog",
-                onExpandedChange = toggle("catalog"),
-                onSelect = { option -> onSelectCatalog(option.value) },
-                modifier = pillFocus
-            )
-            if (genres.isNotEmpty()) {
                 FranklinFilterDropdown(
-                    label = stringResource(R.string.discover_filter_genre),
-                    value = selectedGenreLabel,
-                    options = buildList {
-                        add(FranklinDropdownOption(stringResource(R.string.discover_genre_default), DEFAULT_GENRE))
-                        addAll(genres.map { FranklinDropdownOption(localizedGenreLabel(it), it) })
-                    },
-                    selectedValue = uiState.selectedDiscoverGenre ?: DEFAULT_GENRE,
-                    expanded = expandedPicker == "genre",
-                    onExpandedChange = toggle("genre"),
-                    onSelect = { option -> onSelectGenre(option.value.takeUnless { it == DEFAULT_GENRE }) },
+                    label = stringResource(R.string.discover_filter_catalog),
+                    value = selectedCatalogLabel,
+                    options = catalogOptions,
+                    selectedValue = uiState.selectedDiscoverCatalogKey,
+                    expanded = expandedPicker == "catalog",
+                    onExpandedChange = toggle("catalog"),
+                    onSelect = { option -> onSelectCatalog(option.value) },
                     modifier = pillFocus
                 )
+                if (genres.isNotEmpty()) {
+                    FranklinFilterDropdown(
+                        label = genreFilterLabel,
+                        value = selectedGenreLabel,
+                        options = genreOptions,
+                        selectedValue = uiState.selectedDiscoverGenre ?: DEFAULT_GENRE,
+                        expanded = expandedPicker == "genre",
+                        onExpandedChange = toggle("genre"),
+                        onSelect = { option -> onSelectGenre(option.value.takeUnless { it == DEFAULT_GENRE }) },
+                        modifier = pillFocus
+                    )
+                }
             }
+            FranklinIconButton(
+                icon = FranklinIcons.Refresh,
+                contentDescription = stringResource(R.string.discover_refresh),
+                onClick = onRefresh,
+                modifier = pillFocus,
+            )
             Spacer(modifier = Modifier.weight(1f))
             selectedCatalog?.let { catalog ->
                 Text(
@@ -287,17 +308,11 @@ internal fun DiscoverSection(
                         color = FranklinTheme.colors.onSurface,
                         maxLines = 1
                     )
-                    val focusedItem = uiState.discoverResults.getOrNull(focusedItemIndex)?.takeIf { gridHasFocus }
-                    if (focusedItem != null) {
-                        Text(
-                            text = listOfNotNull(focusedItem.name, focusedItem.runtime?.takeIf { it.isNotBlank() })
-                                .joinToString(" · "),
-                            style = FranklinTheme.typography.caption,
-                            color = FranklinTheme.colors.onSurfaceMuted,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
+                    DiscoverFocusedMeta(
+                        results = uiState.discoverResults,
+                        focusedItemIndex = focusedItemIndex,
+                        gridHasFocus = gridHasFocus
+                    )
                 }
                 Box(modifier = Modifier.onFocusChanged { gridHasFocus = it.hasFocus }) {
                 DiscoverGrid(
@@ -350,10 +365,50 @@ internal fun DiscoverSection(
     }
 }
 
+/** The focused title's details at the right of the catalog header; the only reader of the focused index here. */
+@Composable
+private fun DiscoverFocusedMeta(
+    results: List<MetaPreview>,
+    focusedItemIndex: () -> Int,
+    gridHasFocus: Boolean
+) {
+    val focusedItem = results.getOrNull(focusedItemIndex())?.takeIf { gridHasFocus }
+    AnimatedContent(
+        targetState = focusedItem,
+        transitionSpec = {
+            (fadeIn(FranklinMotion.tween(FranklinMotion.Duration.Instant, FranklinMotion.Ease.Entrance)) +
+                slideInVertically(FranklinMotion.tween(FranklinMotion.Duration.Instant, FranklinMotion.Ease.Entrance)) { 8 })
+                .togetherWith(
+                    fadeOut(FranklinMotion.tween(100, FranklinMotion.Ease.Standard)) +
+                        slideOutVertically(FranklinMotion.tween(100, FranklinMotion.Ease.Standard)) { -6 }
+                    // No size animation: titles differ in width, and animating
+                    // it re-laid out this header row on every frame of each move.
+                ) using null
+        },
+        label = "discoverFocusedMeta"
+    ) { active ->
+        if (active != null) {
+            val details = listOfNotNull(
+                active.name,
+                active.releaseInfo?.take(4)?.takeIf { it.isNotBlank() },
+                active.imdbRating?.takeIf { it > 0f }?.let { "★ ${String.format(java.util.Locale.ROOT, "%.1f", it)}" },
+                active.runtime?.takeIf { it.isNotBlank() }
+            ).joinToString(" · ")
+            Text(
+                text = details,
+                style = FranklinTheme.typography.caption,
+                color = FranklinTheme.colors.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+    }
+}
+
 private const val ALL_ADDONS = "__all__"
 private const val DEFAULT_GENRE = "__default__"
 
-@OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class)
+@OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class, ExperimentalFoundationApi::class)
 @Composable
 internal fun DiscoverGrid(
     items: List<MetaPreview>,
@@ -361,7 +416,7 @@ internal fun DiscoverGrid(
     watchedSeriesIds: Set<String> = emptySet(),
     focusResults: Boolean,
     firstItemFocusRequester: FocusRequester,
-    focusedItemIndex: Int,
+    focusedItemIndex: () -> Int,
     shouldRestoreFocusedItem: Boolean,
     onRestoreFocusedItemHandled: () -> Unit,
     onItemFocused: (Int) -> Unit,
@@ -388,18 +443,24 @@ internal fun DiscoverGrid(
     }
     var localRestoreFocusedItemIndex by remember { mutableStateOf(-1) }
     var localShouldRestoreFocusedItem by remember { mutableStateOf(false) }
-    val effectiveFocusedItemIndex = if (localShouldRestoreFocusedItem) {
-        localRestoreFocusedItemIndex
-    } else {
-        focusedItemIndex
-    }
     val effectiveShouldRestoreFocusedItem = shouldRestoreFocusedItem || localShouldRestoreFocusedItem
     // The grid items read these through State: focusedItemIndex changes on every D-pad step, and a
     // plain Int captured by the item lambda gave the grid a new item lambda each step, which
     // recomposed every visible tile (24+) instead of none.
-    val restoreTargetState = rememberUpdatedState(
-        if (effectiveShouldRestoreFocusedItem) effectiveFocusedItemIndex else -1
-    )
+    // The focused index itself is read only while a restore is pending (derived state), so a
+    // D-pad step does not recompose this function at all; -1 = nothing to restore.
+    val currentFocusedItemIndex by rememberUpdatedState(focusedItemIndex)
+    val currentShouldRestore by rememberUpdatedState(shouldRestoreFocusedItem)
+    val restoreTargetState = remember {
+        derivedStateOf {
+            when {
+                localShouldRestoreFocusedItem -> localRestoreFocusedItemIndex
+                currentShouldRestore -> currentFocusedItemIndex()
+                else -> -1
+            }
+        }
+    }
+    val effectiveFocusedItemIndex = restoreTargetState.value
     val currentOnItemFocused by rememberUpdatedState(onItemFocused)
     val currentOnItemClick by rememberUpdatedState(onItemClick)
     val currentOnItemLongPress by rememberUpdatedState(onItemLongPress)
@@ -476,49 +537,30 @@ internal fun DiscoverGrid(
             }
     }
 
-    // Per-item FocusRequesters for focusRestorer on the grid.
-    // Pre-create the requester for the focused item so focusRestorer can use it
-    // even before the grid items are composed (first return from navigation).
-    val itemFocusRequesters = remember { mutableMapOf<Int, FocusRequester>() }
-    val focusedItemRequester = remember(focusedItemIndex) {
-        itemFocusRequesters.getOrPut(focusedItemIndex) { FocusRequester() }
-    }
-
-    // Column the user was navigating in at the moment fast-scroll engaged.
-    // Captured on drag-start (see onFastScrollingChanged below) because the
-    // originally-focused card will have scrolled out of visibleItemsInfo by
-    // the time landing runs — looking it up at landing time is unreliable
-    // and was causing focus to jump to a different column after long drags.
+    // Keep focus tracking O(1): only target the restored/landing index instead of allocating an
+    // unbounded map of FocusRequesters across every scrolled tile.
     var fastScrollStartColumn by remember { mutableStateOf<Int?>(null) }
+    val discoverCacheWindow = remember {
+        LazyLayoutCacheWindow(aheadFraction = 0.5f, behindFraction = 0.5f)
+    }
 
     LazyVerticalGrid(
         state = gridState,
         columns = GridCells.Fixed(columns),
+        cacheWindow = discoverCacheWindow,
         modifier = Modifier.fillMaxSize()
-            .focusRestorer { focusedItemRequester }
+            .focusRestorer()
             .dpadVerticalFastScroll(
                 scrollableState = gridState,
                 onFastScrollingChanged = { active ->
-                    // Only snapshot on drag-start. The modifier fires
-                    // active=false BEFORE it calls resolveVerticalLanding,
-                    // so clearing here would wipe the column right before
-                    // landing reads it. Next drag-start will overwrite.
                     if (active) {
                         fastScrollStartColumn = gridState.layoutInfo
                             .visibleItemsInfo
-                            .firstOrNull { it.index == focusedItemIndex }
+                            .firstOrNull { it.index == currentFocusedItemIndex() }
                             ?.column
                     }
                 },
                 resolveVerticalLanding = { sign ->
-                    // Keep the user on the column they were navigating in
-                    // so fast-scroll feels like a single vertical strip,
-                    // not a teleport to an arbitrary cell in the viewport.
-                    // Exclude the action (Load More / Loading) cell up front
-                    // — it lives at index == items.size and when items.size
-                    // % columns == 0 it lands at column 0 of a brand-new
-                    // tail row, which would otherwise hijack every column-0
-                    // landing and bounce focus to the last content cell.
                     val contentVisible = gridState.layoutInfo.visibleItemsInfo
                         .filter { it.index < items.size }
                     if (contentVisible.isEmpty()) {
@@ -536,13 +578,13 @@ internal fun DiscoverGrid(
                             sign > 0 -> contentVisible.last()
                             else -> contentVisible.first()
                         }
-                        val requester = itemFocusRequesters[target.index]
-                        runCatching { requester?.requestFocus() }
-                        null // Discover uses imperative requestFocus for now
+                        localRestoreFocusedItemIndex = target.index
+                        localShouldRestoreFocusedItem = true
+                        null
                     }
                 }
             ),
-        contentPadding = PaddingValues(bottom = NuvioTheme.spacing.xxl),
+        contentPadding = PaddingValues(start = 4.dp, end = 4.dp, top = 8.dp, bottom = NuvioTheme.spacing.xxl),
         horizontalArrangement = Arrangement.spacedBy(10.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
@@ -551,11 +593,10 @@ internal fun DiscoverGrid(
             key = { index, item -> item.id.ifEmpty { "discover_$index" } },
             contentType = { _, _ -> "content_card" }
         ) { index, item ->
-            val itemFocusReq = remember(index) { itemFocusRequesters.getOrPut(index) { FocusRequester() } }
             val focusReq = when {
                 index == restoreTargetState.value -> restoreFocusRequester
-                focusResults && index == 0 -> firstItemFocusRequester
-                else -> itemFocusReq
+                index == 0 -> firstItemFocusRequester
+                else -> null
             }
             val watched = run {
                 val isSeries = item.apiType.equals("series", ignoreCase = true) || item.apiType.equals("tv", ignoreCase = true)
@@ -578,15 +619,17 @@ internal fun DiscoverGrid(
                 aspectRatio = tileAspect,
                 onClick = { currentOnItemClick(index, item) },
                 onLongClick = { currentOnItemLongPress(item) },
+                // No animateItem(): a new catalog or genre would fade every tile out and in (old
+                // and new grids composed and blended together), and the card has its own layer.
                 modifier = Modifier
-                    .focusRequester(focusReq)
+                    .then(if (focusReq != null) Modifier.focusRequester(focusReq) else Modifier)
                     .onFocusChanged { if (it.isFocused) currentOnItemFocused(index) },
                 badge = if (watched) {
                     { DiscoverWatchedBadge() }
                 } else null
             ) {
-                // Hardware bitmap (no RenderThread texture upload while the grid scrolls) decoded
-                // at tile size (~282x423 px portrait, ~420x236 landscape) instead of the source size.
+                // Hardware bitmap decoded at tile size with crossfade(false) to avoid per-card alpha
+                // blending cost on Mali-G31 during fast grid scrolling.
                 val request = remember(imageUrl, gridShape) {
                     ImageRequest.Builder(context)
                         .data(imageUrl)
@@ -595,6 +638,7 @@ internal fun DiscoverGrid(
                         }
                         .precision(Precision.INEXACT)
                         .allowHardware(true)
+                        .crossfade(false)
                         .build()
                 }
                 AsyncImage(

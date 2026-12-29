@@ -1439,6 +1439,9 @@ class LiveTvPlaybackController @Inject constructor(
         // file first could fail on a recording joined into one file (its pieces aren't there).
         if (sourceLater) return
         archiveStartPending = catchupTitle != null
+        // Release the hardware decoder before allocating a new one; without this the Amlogic
+        // resource manager forcibly reclaims the old codec, causing stutter on channel switch.
+        if (p.playbackState != Player.STATE_IDLE) p.stop()
         p.setMediaSource(buildMediaSource(url, channel.headers, isLive = catchupTitle == null))
         p.prepare()
         p.playWhenReady = true

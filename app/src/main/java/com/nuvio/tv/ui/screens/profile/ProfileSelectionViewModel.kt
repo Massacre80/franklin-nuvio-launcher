@@ -51,7 +51,6 @@ class ProfileSelectionViewModel @Inject constructor(
     private val profileBackgroundRepository: ProfileBackgroundRepository,
     memberAccessRepository: MemberAccessRepository,
     private val profileLockStateDataStore: ProfileLockStateDataStore,
-    private val themeDataStore: com.nuvio.tv.data.local.ThemeDataStore,
     private val liveTvPreferences: com.nuvio.tv.livetv.data.LiveTvPreferences
 ) : ViewModel() {
     val activeProfileId: StateFlow<Int> = profileManager.activeProfileId
@@ -98,11 +97,6 @@ class ProfileSelectionViewModel @Inject constructor(
     private val _isPinOperationInProgress = MutableStateFlow(false)
     val isPinOperationInProgress: StateFlow<Boolean> = _isPinOperationInProgress.asStateFlow()
 
-    // Declared before init: the theme collector below can emit synchronously on
-    // Main.immediate when the theme stores are already cached.
-    private val _profileThemes = MutableStateFlow<Map<Int, com.nuvio.tv.domain.model.AppTheme>>(emptyMap())
-    val profileThemes: StateFlow<Map<Int, com.nuvio.tv.domain.model.AppTheme>> = _profileThemes.asStateFlow()
-
     init {
         refreshProfilePinStates()
         viewModelScope.launch {
@@ -117,22 +111,6 @@ class ProfileSelectionViewModel @Inject constructor(
                 } else {
                     profileBackgroundRepository.invalidateCache()
                 }
-            }
-        }
-        viewModelScope.launch {
-            profiles.flatMapLatest { profileList ->
-                if (profileList.isEmpty()) {
-                    flowOf(emptyMap())
-                } else {
-                    combine(
-                        profileList.map { profile ->
-                            themeDataStore.observeThemeForProfile(profile.id)
-                                .map { theme -> profile.id to (theme ?: com.nuvio.tv.domain.model.AppTheme.WHITE) }
-                        }
-                    ) { entries -> entries.toMap() }
-                }
-            }.collectLatest { themes ->
-                _profileThemes.value = themes
             }
         }
     }
@@ -321,6 +299,9 @@ class ProfileSelectionViewModel @Inject constructor(
             }
         }
     }
+
+    /** True when the PIN is, or would be, saved on this TV and not in an account. */
+    fun keepsPinOnThisTv(profileId: Int): Boolean = profileSyncService.keepsPinOnThisTv(profileId)
 
     fun isProfilePinEnabled(profileId: Int): Boolean {
         return profilePinEnabled.value[profileId] == true

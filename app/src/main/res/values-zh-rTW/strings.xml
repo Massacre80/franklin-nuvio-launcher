@@ -361,8 +361,6 @@
     <string name="appearance_amoled_mode_subtitle">應用程式背景使用純黑色</string>
     <string name="appearance_amoled_surfaces_mode">純黑表面</string>
     <string name="appearance_amoled_surfaces_mode_subtitle">同時讓卡片、面板和容器使用純黑色</string>
-    <string name="appearance_startup_splash">啟動閃屏</string>
-    <string name="appearance_startup_splash_subtitle">選擇個人資料後顯示標誌和載入指示器</string>
     <string name="appearance_font_and_language">字體與語言</string>
     <string name="appearance_font_and_language_subtitle">選擇應用程式使用的字體和語言</string>
     <string name="cd_selected">已選取</string>

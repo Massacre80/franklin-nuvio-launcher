@@ -168,6 +168,10 @@ fun TrailerSection(
             .padding(top = NuvioTheme.spacing.sm, bottom = NuvioTheme.spacing.sm)
     ) {
         LazyRow(
+            // Cards half a screen either side stay composed: a step along the row composes nothing.
+            cacheWindow = remember {
+                androidx.compose.foundation.lazy.layout.LazyLayoutCacheWindow(aheadFraction = 0.5f, behindFraction = 0.5f)
+            },
             state = listState,
             modifier = Modifier
                 .fillMaxWidth()
@@ -214,7 +218,7 @@ fun TrailerSection(
                         onClick = { onTrailerClick(item.trailer) },
                         posterCardStyle = landscapeStyle,
                         showLabel = true,
-                        imageCrossfade = true,
+                        imageCrossfade = false,
                         focusRequester = focusRequester,
                         upFocusRequester = upFocusRequester,
                         downFocusRequester = downFocusRequester,

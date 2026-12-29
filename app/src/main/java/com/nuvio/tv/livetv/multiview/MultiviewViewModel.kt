@@ -137,7 +137,7 @@ class MultiviewViewModel @Inject constructor(
         val name = com.nuvio.tv.livetv.ui.backupName(failed.name)
         if (name.length < 2) return null
         val note = com.nuvio.tv.livetv.ui.stationNote(failed.name)
-        return index[name].orEmpty().asSequence()
+        return index.find(name).asSequence()
             .filter { it.key != failed.key && it.key !in tried }
             .filter { c -> val b = com.nuvio.tv.livetv.ui.stationNote(c.name); note == null || b == null || note == b }
             .sortedBy { if (it.sourceId != failed.sourceId) 0 else 1 }

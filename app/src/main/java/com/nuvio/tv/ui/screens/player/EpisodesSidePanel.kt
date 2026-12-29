@@ -32,9 +32,9 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.Icon
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Text
+import androidx.tv.material3.Icon
+import androidx.tv.material3.MaterialTheme
+import androidx.tv.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -876,6 +876,18 @@ private fun EpisodeItem(
             verticalAlignment = Alignment.Top
         ) {
             // Thumbnail with episode badge
+            val context = LocalContext.current
+            val thumbnailRequest = remember(context, episode.thumbnail, shouldBlur) {
+                ImageRequest.Builder(context)
+                    .data(episode.thumbnail)
+                    .crossfade(true)
+                    .apply {
+                        if (shouldBlur) {
+                            transformations(com.nuvio.tv.ui.util.BlurTransformation())
+                        }
+                    }
+                    .build()
+            }
             Box(
                 modifier = Modifier
                     .width(130.dp)
@@ -884,15 +896,7 @@ private fun EpisodeItem(
                     .background(NuvioTheme.colors.SurfaceVariant)
             ) {
                 AsyncImage(
-                    model = ImageRequest.Builder(LocalContext.current)
-                        .data(episode.thumbnail)
-                        .crossfade(true)
-                        .apply {
-                            if (shouldBlur) {
-                                transformations(com.nuvio.tv.ui.util.BlurTransformation())
-                            }
-                        }
-                        .build(),
+                    model = thumbnailRequest,
                     contentDescription = episodeTitle,
                     modifier = Modifier.fillMaxSize(),
                     contentScale = ContentScale.Crop

@@ -340,8 +340,6 @@
     <string name="appearance_amoled_mode_subtitle">অ্যাপের ব্যাকগ্রাউন্ডের জন্য পিওর ব্ল্যাক ব্যবহার করুন</string>
     <string name="appearance_amoled_surfaces_mode">পিওর ব্ল্যাক সারফেস</string>
     <string name="appearance_amoled_surfaces_mode_subtitle">কার্ড, প্যানেল এবং কন্টেইনারগুলোও পিওর ব্ল্যাক করুন</string>
-    <string name="appearance_startup_splash">স্টার্টআপ স্প্ল্যাশ</string>
-    <string name="appearance_startup_splash_subtitle">প্রোফাইল সিলেক্ট করার পর লোগো এবং লোডিং ইন্ডিকেটর দেখান</string>
     <string name="appearance_font_and_language">ফন্ট এবং ভাষা</string>
     <string name="appearance_font_and_language_subtitle">অ্যাপজুড়ে ব্যবহার করার জন্য টাইপফেস এবং লোকেল বেছে নিন</string>
     <string name="cd_selected">নির্বাচিত</string>
@@ -1278,7 +1276,6 @@
     <string name="trakt_watch_progress_source_trakt">Trakt</string>
     <string name="trakt_library_source_title">লাইব্রেরি সোর্স</string>
     <string name="trakt_library_source_dialog_title">লাইব্রেরি সোর্স</string>
-    <string name="trakt_library_source_dialog_subtitle">লাইব্রেরির জন্য Nuvio কোনো সার্ভিস ব্যবহার করবে তা বাছুন। প্রতিটি সংযুক্ত সার্ভিসে প্লেব্যাক স্ক্রবল হবে</string>
     <string name="trakt_library_source_trakt">Trakt</string>
     <string name="trakt_library_source_trakt_selected">Trakt লাইব্রেরি নির্বাচিত</string>
     <string name="trakt_setting_on">চালু</string>

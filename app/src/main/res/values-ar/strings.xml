@@ -382,8 +382,6 @@
     <string name="appearance_amoled_mode_subtitle">استخدام اللون الأسود الخالص لخلفيات التطبيق</string>
     <string name="appearance_amoled_surfaces_mode">أسطح سوداء حالكة</string>
     <string name="appearance_amoled_surfaces_mode_subtitle">جعل البطاقات، والألواح، والحاويات باللون الأسود الحالك أيضًا</string>
-    <string name="appearance_startup_splash">شاشة البداية</string>
-    <string name="appearance_startup_splash_subtitle">إظهار الشعار ومؤشر التحميل بعد اختيار الملف الشخصي</string>
     <string name="appearance_font_and_language">الخط واللغة</string>
     <string name="appearance_font_and_language_subtitle">اختر نوع الخط واللغة المستخدمَين في التطبيق</string>
     <string name="cd_selected">محدد</string>
